@@ -191,7 +191,8 @@ func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 
 // seqUnread is where a day's ids start when the ones stored for it can't
 // be read and this session has given out none: above any a run numbering
-// from 1 reaches, so they don't repeat an earlier run's.
+// from 1 reaches, so they don't repeat an earlier run's. (Two runs that
+// both fail to read the same day still start here alike.)
 const seqUnread = 1 << 31
 
 // readSeq continues day's ids after the ones stored for it: a day first

@@ -72,8 +72,9 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 	}
 	b := newBackend(t, recs)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	// Each cut splits one unit's values, so a value read in the wrong unit
-	// lands on the wrong side of at least one of them.
+	// The cuts split s's values and fall between the other units' ranges
+	// (ns < 3 s < us < 00:40 < ms < Feb 10 < s), so a value read in the
+	// wrong unit lands on the wrong side of at least one of them.
 	cuts := []time.Time{
 		time.Date(2023, 12, 1, 0, 0, 0, 0, time.UTC), // s
 		time.Date(1970, 2, 10, 0, 0, 0, 0, time.UTC), // ms
