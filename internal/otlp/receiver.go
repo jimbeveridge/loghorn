@@ -18,6 +18,7 @@ import (
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -47,11 +48,15 @@ type Receiver struct {
 	dmu    sync.RWMutex
 	closed bool
 
-	mu       sync.Mutex // guards inflight, last
+	mu       sync.Mutex // guards inflight, last, srv, gsrv, lastHint
 	inflight int
 	last     time.Time
 
-	srv *http.Server
+	srv  *http.Server
+	gsrv *grpc.Server
+
+	wrongTransport func()    // nil: no hint
+	lastHint       time.Time // when wrongTransport last ran
 }
 
 // NewReceiver returns a receiver that passes every mapped log line to logs and
@@ -68,6 +73,28 @@ func NewReceiver(logs, spans func(line []byte), now func() time.Time) *Receiver 
 // record with a string body, before the remaining records are mapped for the
 // logs callback. Call it before Serve.
 func (r *Receiver) SetRunLines(f func(RunLine)) { r.runLines = f }
+
+// SetWrongTransport sets f to run when an HTTP listener sees a gRPC client
+// (an HTTP/2 prior-knowledge preface), at most once a minute by the receiver's
+// clock. Call it before Serve.
+func (r *Receiver) SetWrongTransport(f func()) { r.wrongTransport = f }
+
+// hintWrongTransport runs the wrong-transport callback unless it ran within
+// the last minute.
+func (r *Receiver) hintWrongTransport() {
+	if r.wrongTransport == nil {
+		return
+	}
+	now := r.now()
+	r.mu.Lock()
+	if !r.lastHint.IsZero() && now.Sub(r.lastHint) < time.Minute {
+		r.mu.Unlock()
+		return
+	}
+	r.lastHint = now
+	r.mu.Unlock()
+	r.wrongTransport()
+}
 
 // Serve starts serving on ln in a goroutine.
 func (r *Receiver) Serve(ln net.Listener) {
@@ -109,20 +136,52 @@ func (r *Receiver) Drain(idle, max time.Duration) {
 	r.dmu.Unlock()
 
 	r.mu.Lock()
-	srv := r.srv
+	srv, gsrv := r.srv, r.gsrv
 	r.mu.Unlock()
-	if srv == nil {
-		return
-	}
 	remaining := max - time.Since(start)
 	if remaining < 50*time.Millisecond {
 		remaining = 50 * time.Millisecond
+	}
+	if gsrv != nil {
+		stopped := make(chan struct{})
+		go func() { gsrv.GracefulStop(); close(stopped) }()
+		t := time.NewTimer(remaining)
+		select {
+		case <-stopped:
+			t.Stop()
+		case <-t.C:
+			gsrv.Stop()
+			<-stopped
+		}
+	}
+	if srv == nil {
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), remaining)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		_ = srv.Close()
 	}
+}
+
+// deliver passes the mapped lines to their callbacks. It reports false, having
+// delivered nothing, once Drain has closed the receiver.
+func (r *Receiver) deliver(runLines []RunLine, lines, spanLines [][]byte) bool {
+	r.dmu.RLock()
+	defer r.dmu.RUnlock()
+	if r.closed {
+		return false
+	}
+	for _, l := range runLines {
+		r.runLines(l)
+	}
+	for _, l := range lines {
+		r.logs(l)
+	}
+	for _, l := range spanLines {
+		r.spans(l)
+	}
+	return true
 }
 
 func (r *Receiver) begin() {
@@ -152,6 +211,15 @@ func listenerPort(req *http.Request) string {
 }
 
 func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// A gRPC client that reached the HTTP port opens with the HTTP/2
+	// prior-knowledge preface, which net/http hands over as method PRI. Say
+	// so once a minute so the user sees why their SDK keeps failing.
+	if req.Method == "PRI" {
+		r.hintWrongTransport()
+		w.Header().Set("Connection", "close")
+		http.Error(w, "OTLP/gRPC is not served on this port", http.StatusHTTPVersionNotSupported)
+		return
+	}
 	port := listenerPort(req)
 	if port == "" || (req.Host != "127.0.0.1:"+port && req.Host != "localhost:"+port) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
@@ -239,22 +307,10 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		resp = &colmetricspb.ExportMetricsServiceResponse{}
 	}
 
-	r.dmu.RLock()
-	if r.closed {
-		r.dmu.RUnlock()
+	if !r.deliver(runLines, lines, spanLines) {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return
 	}
-	for _, l := range runLines {
-		r.runLines(l)
-	}
-	for _, l := range lines {
-		r.logs(l)
-	}
-	for _, l := range spanLines {
-		r.spans(l)
-	}
-	r.dmu.RUnlock()
 
 	var out []byte
 	if isJSON {

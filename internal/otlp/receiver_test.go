@@ -3,6 +3,7 @@ package otlp
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -19,6 +20,8 @@ import (
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -525,5 +528,90 @@ func TestConcurrentPosts(t *testing.T) {
 	wg.Wait()
 	if s.count() != 160*2 {
 		t.Fatalf("delivered %d", s.count())
+	}
+}
+
+// grpcAttempt makes one gRPC Export against an HTTP-only address; it fails.
+func grpcAttempt(t *testing.T, addr string) {
+	t.Helper()
+	cc, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cc.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := collogspb.NewLogsServiceClient(cc).Export(ctx, twoRecords()); err == nil {
+		t.Fatal("gRPC export to an HTTP port succeeded")
+	}
+}
+
+func TestWrongTransportHint(t *testing.T) {
+	var n atomic.Int32
+	ln, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewReceiver(func([]byte) {}, nil, fixedNow)
+	r.SetWrongTransport(func() { n.Add(1) })
+	r.Serve(ln)
+	t.Cleanup(func() { r.Drain(0, 100*time.Millisecond) })
+	grpcAttempt(t, ln.Addr().String())
+	if n.Load() != 1 {
+		t.Fatalf("hint ran %d times; want 1", n.Load())
+	}
+}
+
+func TestWrongTransportHintThrottled(t *testing.T) {
+	var n atomic.Int32
+	var cmu sync.Mutex
+	clock := now
+	ln, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewReceiver(func([]byte) {}, nil, func() time.Time {
+		cmu.Lock()
+		defer cmu.Unlock()
+		return clock
+	})
+	r.SetWrongTransport(func() { n.Add(1) })
+	r.Serve(ln)
+	t.Cleanup(func() { r.Drain(0, 100*time.Millisecond) })
+	grpcAttempt(t, ln.Addr().String())
+	grpcAttempt(t, ln.Addr().String())
+	if n.Load() != 1 {
+		t.Fatalf("hint ran %d times in one minute; want 1", n.Load())
+	}
+	cmu.Lock()
+	clock = clock.Add(61 * time.Second)
+	cmu.Unlock()
+	grpcAttempt(t, ln.Addr().String())
+	if n.Load() != 2 {
+		t.Fatalf("hint ran %d times after 61s; want 2", n.Load())
+	}
+}
+
+func TestWrongTransportNotForHTTP(t *testing.T) {
+	var n atomic.Int32
+	ln, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewReceiver(func([]byte) {}, nil, fixedNow)
+	r.SetWrongTransport(func() { n.Add(1) })
+	r.Serve(ln)
+	t.Cleanup(func() { r.Drain(0, 100*time.Millisecond) })
+	base := "http://" + ln.Addr().String()
+	b := mustProto(t, twoRecords())
+	if resp, _ := post(t, base+"/v1/logs", ctProto, b, nil); resp.StatusCode != 200 {
+		t.Fatalf("protobuf post: %d", resp.StatusCode)
+	}
+	j, _ := protojson.Marshal(twoRecords())
+	if resp, _ := post(t, base+"/v1/logs", ctJSON, j, nil); resp.StatusCode != 200 {
+		t.Fatalf("json post: %d", resp.StatusCode)
+	}
+	if n.Load() != 0 {
+		t.Fatalf("hint ran %d times for HTTP traffic", n.Load())
 	}
 }

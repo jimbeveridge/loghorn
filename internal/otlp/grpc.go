@@ -1,0 +1,85 @@
+package otlp
+
+import (
+	"context"
+	"net"
+
+	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	_ "google.golang.org/grpc/encoding/gzip" // registers the gzip compressor so gzip requests decode
+	"google.golang.org/grpc/status"
+)
+
+// ServeGRPC starts an OTLP/gRPC server on ln in a goroutine. It may be called
+// with or without Serve; Drain stops both.
+//
+// There is no :authority or Origin check as on the HTTP side: the listener is
+// loopback-only, and a browser cannot speak gRPC to it (it cannot send the
+// HTTP/2 prior-knowledge preface or the required trailers), so the DNS
+// rebinding and cross-origin attacks the HTTP guard stops do not apply.
+func (r *Receiver) ServeGRPC(ln net.Listener) {
+	srv := grpc.NewServer(
+		grpc.MaxRecvMsgSize(MaxBody),
+		grpc.UnaryInterceptor(r.interceptor),
+	)
+	collogspb.RegisterLogsServiceServer(srv, grpcLogs{r: r})
+	coltracepb.RegisterTraceServiceServer(srv, grpcTraces{r: r})
+	colmetricspb.RegisterMetricsServiceServer(srv, grpcMetrics{})
+	r.mu.Lock()
+	r.gsrv = srv
+	r.mu.Unlock()
+	go func() { _ = srv.Serve(ln) }()
+}
+
+// interceptor counts every call as in flight, so Drain waits for it.
+func (r *Receiver) interceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+	r.begin()
+	defer r.end()
+	return h(ctx, req)
+}
+
+var errShuttingDown = status.Error(codes.Unavailable, "shutting down")
+
+type grpcLogs struct {
+	r *Receiver
+	collogspb.UnimplementedLogsServiceServer
+}
+
+func (s grpcLogs) Export(_ context.Context, req *collogspb.ExportLogsServiceRequest) (*collogspb.ExportLogsServiceResponse, error) {
+	var runLines []RunLine
+	if s.r.runLines != nil {
+		runLines = SplitRunLines(req)
+	}
+	lines := MapLogs(req, s.r.now())
+	if !s.r.deliver(runLines, lines, nil) {
+		return nil, errShuttingDown
+	}
+	return &collogspb.ExportLogsServiceResponse{}, nil
+}
+
+type grpcTraces struct {
+	r *Receiver
+	coltracepb.UnimplementedTraceServiceServer
+}
+
+func (s grpcTraces) Export(_ context.Context, req *coltracepb.ExportTraceServiceRequest) (*coltracepb.ExportTraceServiceResponse, error) {
+	var spanLines [][]byte
+	if s.r.spans != nil {
+		spanLines = MapSpans(req)
+	}
+	if !s.r.deliver(nil, nil, spanLines) {
+		return nil, errShuttingDown
+	}
+	return &coltracepb.ExportTraceServiceResponse{}, nil
+}
+
+type grpcMetrics struct {
+	colmetricspb.UnimplementedMetricsServiceServer
+}
+
+func (grpcMetrics) Export(context.Context, *colmetricspb.ExportMetricsServiceRequest) (*colmetricspb.ExportMetricsServiceResponse, error) {
+	return &colmetricspb.ExportMetricsServiceResponse{}, nil
+}
