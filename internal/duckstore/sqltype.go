@@ -134,11 +134,9 @@ func durationSQL(c string) string {
 	fracNs := "(CASE WHEN " + digits + " = '' THEN 0 ELSE CAST(trunc(CAST(" + digits + " AS DOUBLE) * (CAST(" + unit + " AS DOUBLE) / CAST('1e' || length(" + digits + ") AS DOUBLE))) AS HUGEINT) END)"
 	part := "(CASE WHEN length(" + whole + ") <= 20 THEN CAST(coalesce(nullif(" + whole + ", ''), '0') AS HUGEINT) * " + unit + " + " + fracNs + " END)"
 	parts := "list_transform(regexp_extract_all(" + s + ", " + lit(durPart) + ", 0), lambda x: " + part + ")"
-	limit := "(CASE WHEN starts_with(" + s + ", '-') THEN CAST(9223372036854775808 AS HUGEINT) ELSE CAST(9223372036854775807 AS HUGEINT) END)"
-	secs := "(CAST(d // 1000000000 AS DOUBLE) + CAST(d % 1000000000 AS DOUBLE) / CAST(1e9 AS DOUBLE))"
 	dur := "list_transform([" + parts + "], lambda p: list_transform([list_sum(p)], lambda d:" +
-		" CASE WHEN len(list_filter(p, lambda v: v IS NULL)) = 0 AND d <= " + limit +
-		" THEN (CASE WHEN starts_with(" + s + ", '-') THEN CAST(0 AS DOUBLE) - " + secs + " ELSE " + secs + " END) END)[1])[1]"
+		" CASE WHEN len(list_filter(p, lambda v: v IS NULL)) = 0 AND d <= " + durLimitSQL(s) +
+		" THEN " + durSecsSQL(s, "d") + " END)[1])[1]"
 	return "(CASE WHEN regexp_full_match(" + c + ", " + lit(durOne) + ") THEN " + durOneSQL(c) +
 		" WHEN " + s + " IN ('0', '+0', '-0') THEN CAST(0 AS DOUBLE)" +
 		" WHEN regexp_full_match(" + s + ", " + lit(`[-+]?(`+durPart+`)+`) + ") THEN " + dur +
@@ -155,14 +153,24 @@ const durOne = `[-+]?[0-9]{1,19}(ns|us|µs|μs|ms|s|m|h)`
 // times the unit, NULL past the general path's limit (int64 overflow, as
 // Go refuses), then the general path's seconds, negated for a leading '-'.
 func durOneSQL(s string) string {
-	limit := "(CASE WHEN starts_with(" + s + ", '-') THEN CAST(9223372036854775808 AS HUGEINT) ELSE CAST(9223372036854775807 AS HUGEINT) END)"
 	unit := "(CASE right(" + s + ", 2) WHEN 'ns' THEN 1 WHEN 'us' THEN 1000 WHEN 'µs' THEN 1000 WHEN 'μs' THEN 1000" +
 		" WHEN 'ms' THEN 1000000 ELSE (CASE right(" + s + ", 1) WHEN 's' THEN 1000000000 WHEN 'm' THEN 60000000000" +
 		" WHEN 'h' THEN 3600000000000 END) END)"
 	d := "(CAST(ltrim(rtrim(" + s + ", 'nsuµμmh'), '+-') AS HUGEINT) * " + unit + ")"
+	return "(CASE WHEN " + d + " <= " + durLimitSQL(s) + " THEN " + durSecsSQL(s, d) + " END)"
+}
+
+// durLimitSQL is the most nanoseconds duration string s may hold, as Go's
+// int64 allows: one more for a leading '-'.
+func durLimitSQL(s string) string {
+	return "(CASE WHEN starts_with(" + s + ", '-') THEN CAST(9223372036854775808 AS HUGEINT) ELSE CAST(9223372036854775807 AS HUGEINT) END)"
+}
+
+// durSecsSQL is d, a duration's nanoseconds without its sign, in seconds
+// as Duration.Seconds() gives them, negated when s starts with '-'.
+func durSecsSQL(s, d string) string {
 	secs := "(CAST(" + d + " // 1000000000 AS DOUBLE) + CAST(" + d + " % 1000000000 AS DOUBLE) / CAST(1e9 AS DOUBLE))"
-	return "(CASE WHEN " + d + " <= " + limit + " THEN (CASE WHEN starts_with(" + s + ", '-') THEN CAST(0 AS DOUBLE) - " +
-		secs + " ELSE " + secs + " END) END)"
+	return "(CASE WHEN starts_with(" + s + ", '-') THEN CAST(0 AS DOUBLE) - " + secs + " ELSE " + secs + " END)"
 }
 
 // epochIntSQL is schema's epoch() for an integer in unit (default ms).
