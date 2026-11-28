@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -82,7 +84,7 @@ func cmdStatus(args []string, env cliEnv) int {
 		} else {
 			fmt.Fprintf(env.stderr, "loghorn: serve on %s: %v\n", path, err)
 		}
-		dataDir, _ = datadir.Dir()
+		dataDir = downDataLine(env, path)
 	}
 	if line := incomingSummary(dataDir); line != "" {
 		fmt.Fprintln(env.stdout, line)
@@ -93,6 +95,22 @@ func cmdStatus(args []string, env cliEnv) int {
 		return 1
 	}
 	return 0
+}
+
+// downDataLine prints where serve would keep its data and listen, for a
+// serve that isn't running, and returns the data folder ("" when unknown).
+func downDataLine(env cliEnv, socket string) string {
+	dir, err := datadir.Dir()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return ""
+	}
+	note := ""
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		note = " (not created yet)"
+	}
+	fmt.Fprintf(env.stdout, "data: %s%s\nsocket: %s\n", dir, note, socket)
+	return dir
 }
 
 // incomingSummary describes the runs recorded while serve was down, or "".

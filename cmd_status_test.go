@@ -93,6 +93,16 @@ func TestStatusDown(t *testing.T) {
 	if code != 1 || !strings.Contains(errOut, "loghorn serve isn't running") || !strings.Contains(out, "export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4999\n") {
 		t.Fatalf("code %d stdout %q stderr %q", code, out, errOut)
 	}
+	if want := "data: " + e.data + "\nsocket: " + e.socket + "\n"; !strings.HasPrefix(out, want) {
+		t.Fatalf("down status should start with %q:\n%s", want, out)
+	}
+	missing := filepath.Join(e.data, "absent")
+	t.Setenv("LOGHORN_DATA_DIR", missing)
+	out, _, _ = dispatchIn(t, devNull(t), "status")
+	if want := "data: " + missing + " (not created yet)\n"; !strings.HasPrefix(out, want) {
+		t.Fatalf("missing folder: want prefix %q:\n%s", want, out)
+	}
+	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	out, _, code = dispatchIn(t, devNull(t), "status", "-env")
 	if code != 0 || out != otelExports("http://127.0.0.1:4999") {
 		t.Fatalf("-env down: code %d stdout %q", code, out)

@@ -103,7 +103,7 @@ Capture
 Read
   ui               open the web explorer in your browser
   query <url>      print a web view's data as TSV, CSV, Markdown, JSON, ...
-  status           show serve's state and the OTEL environment for apps
+  status           show serve's state, its data folder and the OTEL env
   config           show the config file in effect
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
