@@ -3716,7 +3716,7 @@ async function init() {
   watchTableShown();
   initNav({ rootLabel });
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
-  initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => state.range, getService: () => state.service });
+  initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getService: () => state.service });
   await refresh();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views

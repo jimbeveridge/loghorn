@@ -627,12 +627,13 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	recs, err := s.o.Store.AggregateRecords(name)
+	svc := q.Get("service")
+	recs, err := s.o.Store.AggregateRecords(name, svc, from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, Service: q.Get("service"), From: from, To: to})
+	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, Service: svc, From: from, To: to})
 	if !ok {
 		writeError(w, http.StatusNotFound, "no root spans with that name in range")
 		return

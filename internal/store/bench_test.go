@@ -19,6 +19,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/trace"
 )
 
 // TestSpeedAtScale times the web view's requests over a spike-2 sized day
@@ -112,6 +113,20 @@ func TestSpeedAtScale(t *testing.T) {
 		measure(label+" kinds", func() error { s.Kinds("log", "*", time.Time{}, time.Time{}); return nil })
 		measure(label+" schema (cache cold)", func() error { s.cache = map[[3]string]cached{}; _, err := s.Schema("*", "log", "stream1"); return err })
 		measure(label+" trace", func() error { s.TraceRecords(fmt.Sprintf("%032x", 1000)); return nil })
+		agg := func(name, service string, from, to time.Time) {
+			measure(label+" "+name, func() error {
+				recs, err := s.AggregateRecords("op0", service, from, to)
+				if err != nil {
+					return err
+				}
+				if _, ok := trace.Aggregate(recs, trace.AggOptions{Name: "op0", Service: service, From: from, To: to}); !ok {
+					return fmt.Errorf("no op0 roots")
+				}
+				return nil
+			})
+		}
+		agg("aggregate all services, all time", "*", time.Time{}, time.Time{})
+		agg("aggregate svc0, last hour", "svc0", start.Add(19*time.Hour), start.Add(20*time.Hour))
 	}
 	queries(s, "duckdb")
 	sizes := func(when string) {

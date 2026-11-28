@@ -497,12 +497,28 @@ func (s *Store) TraceRecords(traceID string) ([]record.Record, error) {
 	return s.e.Records(context.Background(), "trace_id = ?", id)
 }
 
-// AggregateRecords returns what trace.Aggregate needs for operation name:
-// the spans of every trace holding a span with that name, and the spans
-// those spans name as parents.
-func (s *Store) AggregateRecords(name string) ([]record.Record, error) {
+// AggregateRecords returns what trace.Aggregate needs for operation name
+// with the same service ("" or "*": every service) and from/to (zero: open,
+// both inclusive): the spans of every trace holding a candidate root (a span
+// with that name, in service and range), and the spans those candidates name
+// as parents. Only the candidates are scoped; their traces come whole.
+func (s *Store) AggregateRecords(name, service string, from, to time.Time) ([]record.Record, error) {
+	cand := "_source = 'otel' AND message = ?"
+	args := []any{name}
+	if service != "" && service != "*" {
+		cand += " AND _service = ?"
+		args = append(args, service)
+	}
+	if !from.IsZero() {
+		cand += " AND _time >= make_timestamp_ns(CAST(? AS BIGINT))"
+		args = append(args, from.UnixNano())
+	}
+	if !to.IsZero() {
+		cand += " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))"
+		args = append(args, to.UnixNano())
+	}
 	defer s.read()()
 	return s.e.Records(context.Background(),
-		"_source = 'otel' AND (trace_id IN (SELECT trace_id FROM all_records WHERE _source = 'otel' AND message = ? AND span_id IS NOT NULL AND trace_id IS NOT NULL)"+
-			" OR span_id IN (SELECT parent_span_id FROM all_records WHERE _source = 'otel' AND message = ? AND parent_span_id IS NOT NULL))", name, name)
+		"_source = 'otel' AND (trace_id IN (SELECT trace_id FROM all_records WHERE "+cand+" AND span_id IS NOT NULL AND trace_id IS NOT NULL)"+
+			" OR span_id IN (SELECT parent_span_id FROM all_records WHERE "+cand+" AND parent_span_id IS NOT NULL))", append(args, args...)...)
 }
