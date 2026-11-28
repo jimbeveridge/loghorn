@@ -464,8 +464,8 @@ func finite(n sql.NullFloat64) (float64, bool) {
 	return n.Float64, true
 }
 
-// metric is a's value from n: error rates, averages
-// and sums of non-integers are rounded to 15 significant digits (Round15).
+// metric is a's value from n: error rates, averages and sums of
+// non-integers are rounded to 15 significant digits (Round15).
 func (x *sqlRun) metric(a Aggregate, n sql.NullFloat64) (float64, bool) {
 	v, ok := finite(n)
 	if ok && (a.Op == "error_rate" || a.Op == "avg" || (a.Op == "sum" && metricField(x.s, a).Type != schema.TInt)) {

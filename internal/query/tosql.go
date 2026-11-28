@@ -57,8 +57,9 @@ const errorRateNote = `-- error_rate is the fraction of rows whose severity, tri
 `
 
 // errorSeverityRE matches an error severity (ERROR or higher) once
-// upper-cased, as RunSQL's error_rate counts it: the set, trimmed of Unicode white space (\t-\r, U+0085 and \p{Z} are
-// exactly unicode.IsSpace).
+// upper-cased, as RunSQL's error_rate counts it: the set, trimmed of
+// Unicode white space (\t-\r, U+0085 and \p{Z} are exactly
+// unicode.IsSpace).
 const errorSeverityRE = `'[\t-\r\x{85}\p{Z}]*(ERROR|CRITICAL|ALERT|EMERGENCY|FATAL)[\t-\r\x{85}\p{Z}]*'`
 
 // modelColumns are the table model's own columns; a field path equal to one
@@ -218,8 +219,8 @@ func aggInput(a Aggregate, s schema.Schema) (string, schema.Type, error) {
 }
 
 // aggSQL is aggregate a over column id of type t, as RunSQL computes it
-// (metricSQL, metric): avg, a float or duration sum and error_rate rounded to 15 significant
-// digits (round15SQL), pNN by nearest rank.
+// (metricSQL, metric): avg, a float or duration sum and error_rate
+// rounded to 15 significant digits (round15SQL), pNN by nearest rank.
 func (b *sqlBuilder) aggSQL(a Aggregate, id string, t schema.Type) string {
 	switch a.Op {
 	case "count":
@@ -257,9 +258,9 @@ func round15SQL(x string) string {
 }
 
 // rankOrder is the ORDER BY list RunSQL ranks groups by (rankStats): the
-// order metric (count
-// descending by default) with no value last, then count descending, then
-// the group text ascending (an empty value first, as its \x01 key sorts).
+// order metric (count descending by default) with no value last, then
+// count descending, then the group text ascending (an empty value first,
+// as its \x01 key sorts).
 func (b *sqlBuilder) rankOrder(o *Order, s schema.Schema, keys []sqlGroup) (string, error) {
 	by := Order{Op: "count"}
 	if o != nil {
@@ -424,8 +425,8 @@ func (b *sqlBuilder) graphSQL(q Query, s schema.Schema, r *Result, from string, 
 	return out.String(), nil
 }
 
-// heatmapSQL counts spans by bucket and band as RunSQL's heatmap does, with the
-// bucket and band edges r resolved.
+// heatmapSQL counts spans by bucket and band as RunSQL's heatmap does,
+// with the bucket and band edges r resolved.
 func (b *sqlBuilder) heatmapSQL(q Query, s schema.Schema, r *Result, from string, where []string) (string, error) {
 	if r == nil || r.Heatmap == nil || len(r.Heatmap.Bands) == 0 {
 		return "", errors.New("sql: a heatmap needs its run result")
@@ -477,10 +478,11 @@ func (b *sqlBuilder) heatmapSQL(q Query, s schema.Schema, r *Result, from string
 }
 
 // bucketExpr is the start of the bucket holding time column t: the last of
-// the run's bucket starts at or before it (axis makes the starts). Sizes up to 1h truncate the absolute time, as
-// time_bucket does (both align to UTC midnight). 6h and 1d count from local
-// midnight in time.Local, the last bucket of a day running to the next
-// midnight. starts are the run's bucket starts.
+// the run's bucket starts at or before it (axis makes the starts). Sizes
+// up to 1h truncate the absolute time, as time_bucket does (both align to
+// UTC midnight). 6h and 1d count from local midnight in time.Local, the
+// last bucket of a day running to the next midnight. starts are the run's
+// bucket starts.
 func (b *sqlBuilder) bucketExpr(name string, starts []time.Time, t string) (string, error) {
 	size, ok := bucketSizes[name]
 	if !ok {
@@ -648,7 +650,8 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 
 // rangeConds translates the range as stated: relative stays relative,
 // absolute stays absolute, this-run stays symbolic. A record with no time
-// is outside any range with a from, as in RunSQL, and inside one with only a to.
+// is outside any range with a from, as in RunSQL, and inside one with
+// only a to.
 func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 	var conds []string
 	hasFrom := false
@@ -809,7 +812,8 @@ func floatLit(f float64) (string, error) {
 }
 
 // cellConds narrows to one heatmap cell (from <= time < to, lo <=
-// duration_ms < hi), reading duration_ms as a raw number; only an int or float column holds that.
+// duration_ms < hi), reading duration_ms as a raw number; only an int or
+// float column holds that.
 func cellConds(c *HeatCell, s schema.Schema) ([]string, error) {
 	switch fieldType(s, durationField.Path) {
 	case schema.TInt, schema.TFloat:
