@@ -365,7 +365,7 @@ func TestEndToEndPino(t *testing.T) {
 	}
 }
 
-func TestRun50kUnder500ms(t *testing.T) {
+func TestQuery50kUnder500ms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")
 	}
@@ -402,7 +402,7 @@ func TestRun50kUnder500ms(t *testing.T) {
 	}
 }
 
-func TestRunFiltersBySource(t *testing.T) {
+func TestFiltersBySource(t *testing.T) {
 	recs := []record.Record{
 		{Seq: 1, Time: t0, Stream: "db", Source: "log", Fields: map[string]any{"a": "x"}},
 		{Seq: 2, Time: t0, Stream: "db", Source: "otel", Fields: map[string]any{"b": "y"}},
@@ -423,7 +423,7 @@ func TestRunFiltersBySource(t *testing.T) {
 	}
 }
 
-func TestRunServiceFilter(t *testing.T) {
+func TestServiceFilter(t *testing.T) {
 	a := rec(1, t0, "x")
 	a.Service = "a"
 	b := rec(2, t0, "x")
@@ -437,7 +437,7 @@ func TestRunServiceFilter(t *testing.T) {
 	}
 }
 
-func TestRunIntervalColumns(t *testing.T) {
+func TestIntervalColumns(t *testing.T) {
 	old := rec(1, t0.Add(-time.Hour), "x", "foo", "1")
 	in := rec(2, t0.Add(-time.Minute), "x", "bar", "1")
 	recs := []record.Record{old, in}
@@ -459,7 +459,7 @@ func TestRunIntervalColumns(t *testing.T) {
 }
 
 // A string in a sql-visualized column carries its colour tokens; others don't.
-func TestRunSQLTokens(t *testing.T) {
+func TestSQLTokens(t *testing.T) {
 	recs := []record.Record{rec(1, t0.Add(-time.Minute), "x", "q", "select 1", "n", "select 2")}
 	s := sch(schema.Field{Path: "q", Type: schema.TString, Visualizer: schema.VSQL}, schema.Field{Path: "n", Type: schema.TString, Visualizer: schema.VRaw})
 	res := run(t, recs, s, Query{Stream: "a", Columns: []string{"q", "n"}})
@@ -474,7 +474,7 @@ func TestRunSQLTokens(t *testing.T) {
 
 // A query that matches nothing still has the stream's default columns, so
 // the table keeps its headings.
-func TestRunNoMatchKeepsDefaultColumns(t *testing.T) {
+func TestNoMatchKeepsDefaultColumns(t *testing.T) {
 	recs := []record.Record{rec(1, t0.Add(-time.Minute), "x", "op", "SELECT", "msg", "hi")}
 	s := sch(schema.Field{Path: "op", Type: schema.TString}, schema.Field{Path: "msg", Type: schema.TString})
 	res := run(t, recs, s, Query{Stream: "a", Filters: []Filter{{Field: "op", Op: "empty"}}})
@@ -490,7 +490,7 @@ func TestRunNoMatchKeepsDefaultColumns(t *testing.T) {
 	}
 }
 
-func TestRunSpanRoot(t *testing.T) {
+func TestSpanRoot(t *testing.T) {
 	s := sch()
 	span := func(seq int, kv ...any) record.Record {
 		r := rec(seq, t0, "", kv...)
@@ -519,7 +519,7 @@ func TestRunSpanRoot(t *testing.T) {
 	}
 }
 
-func TestRunAllStreams(t *testing.T) {
+func TestAllStreams(t *testing.T) {
 	mk := func(seq int, src, stream string) record.Record {
 		r := rec(seq, t0, "x")
 		r.Source, r.Stream = src, stream
@@ -541,7 +541,7 @@ func TestRunAllStreams(t *testing.T) {
 
 // An empty stream has no columns to show; the page maps over them, so they
 // must encode as [], never null.
-func TestRunEmptySamplesColumnsNotNull(t *testing.T) {
+func TestEmptySamplesColumnsNotNull(t *testing.T) {
 	res := run(t, nil, schema.Schema{}, Query{Stream: "*", Source: "otel", Range: Range{From: "all"}})
 	b, err := json.Marshal(res)
 	if err != nil {

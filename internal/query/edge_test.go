@@ -276,7 +276,7 @@ func with(s schema.Schema, fs ...schema.Field) schema.Schema {
 
 // (a) A time outside TIMESTAMP_NS is stored as NULL: the record is still
 // returned, with a zero time, its text intact, last when newest come first
-// and first when oldest do.
+// and first when oldest do; a range with a from leaves it out.
 func TestEdgeOutOfRangeTime(t *testing.T) {
 	e := newEdgeEnv(t)
 	g := e.b.schema(t, "gamma", "log", "api")
@@ -296,6 +296,16 @@ func TestEdgeOutOfRangeTime(t *testing.T) {
 	res = e.ask(g, Query{Source: "log", Service: "gamma", Stream: "api", Sort: Sort{Field: "timestamp"}})
 	if got := fmt.Sprint(seqs(res)); got != "[241 242 243]" {
 		t.Errorf("oldest first: %v", got)
+	}
+	// A bounded range holds only records with a time: seq 241 has none.
+	res = e.ask(g, Query{Source: "log", Service: "gamma", Stream: "api", Range: Range{From: "2026-03-01T00:00:00Z", To: "2026-04-01T00:00:00Z"}})
+	if got := fmt.Sprint(seqs(res)); got != "[243 242]" || res.Matched != 2 {
+		t.Errorf("bounded range: %v matched %d, want [243 242] and 2", got, res.Matched)
+	}
+	// A range with only a to holds it, as it holds the zero time.
+	res = e.ask(g, Query{Source: "log", Service: "gamma", Stream: "api", Range: Range{To: "2026-04-01T00:00:00Z"}})
+	if got := fmt.Sprint(seqs(res)); got != "[243 242 241]" {
+		t.Errorf("range with only a to: %v, want [243 242 241]", got)
 	}
 }
 
@@ -424,6 +434,10 @@ func TestEdgeGraphAcrossDST(t *testing.T) {
 	if err != nil {
 		t.Skipf("no tzdata: %v", err)
 	}
+	// time.Local is process-wide, so this test must never run in parallel:
+	// t.Setenv panics if it does. TZ is also the zone DuckDB's sessions
+	// start in (lock_configuration rules out SET TimeZone).
+	t.Setenv("TZ", loc.String())
 	old := time.Local
 	time.Local = loc
 	t.Cleanup(func() { time.Local = old })

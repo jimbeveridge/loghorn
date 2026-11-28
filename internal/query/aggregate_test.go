@@ -211,6 +211,11 @@ func TestErrorRate(t *testing.T) {
 	if len(res.Rows) != 1 || fmt.Sprint(cellsOf(res, 0)) != "[4 0.5]" {
 		t.Errorf("error_rate rows = %+v, want one row [4 0.5]", res.Rows)
 	}
+	// With no records to count, the rate has no value (not 0).
+	res = run(t, recs, sch(), Query{View: "table", Search: "no record holds this", Aggregates: []Aggregate{{Op: "error_rate"}}})
+	if len(res.Rows) != 1 || res.Rows[0].Cells[1].V != nil {
+		t.Errorf("error_rate over no records: rows = %+v, want one row with no rate", res.Rows)
+	}
 	c := metricColumn(Aggregate{Op: "error_rate"}, sch())
 	if c.Path != "error_rate" || c.Type != schema.TFloat {
 		t.Errorf("column = %+v", c)

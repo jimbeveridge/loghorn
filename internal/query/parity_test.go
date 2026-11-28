@@ -72,7 +72,14 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 	}
 	b := newBackend(t, recs)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	cut := time.Date(2023, 12, 1, 0, 0, 0, 0, time.UTC)
+	// Each cut splits one unit's values, so a value read in the wrong unit
+	// lands on the wrong side of at least one of them.
+	cuts := []time.Time{
+		time.Date(2023, 12, 1, 0, 0, 0, 0, time.UTC), // s
+		time.Date(1970, 2, 10, 0, 0, 0, 0, time.UTC), // ms
+		time.Date(1970, 1, 1, 0, 40, 0, 0, time.UTC), // us
+		time.Date(1970, 1, 1, 0, 0, 3, 0, time.UTC),  // ns
+	}
 	for _, c := range []struct {
 		unit string
 		at   func(n int64) time.Time
@@ -83,13 +90,6 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 		{"ms", time.UnixMilli},
 		{"", time.UnixMilli},
 	} {
-		// The written answers: seq i+1 holds epochs[i], read in c.unit.
-		var after []int // records at or after the cut, newest record first
-		for i := len(epochs) - 1; i >= 0; i-- {
-			if !c.at(epochs[i]).Before(cut) {
-				after = append(after, i+1)
-			}
-		}
 		// One group per value, each of count 1, so ordered by the value's
 		// text: the tie after count is the group key.
 		var keys []string
@@ -110,11 +110,20 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 			}
 			return res
 		}
-		res := ask(Query{Stream: "api", Filters: []Filter{{Field: "receiveTimestamp", Op: ">=", Values: []string{"2023-12-01T00:00:00Z"}}}})
-		if fmt.Sprint(seqs(res)) != fmt.Sprint(after) && !(len(after) == 0 && len(res.Rows) == 0) {
-			t.Errorf("unit %q filter: %v, want %v", c.unit, seqs(res), after)
+		for _, cut := range cuts {
+			// The written answer: seq i+1 holds epochs[i], read in c.unit.
+			var after []int // records at or after the cut, newest record first
+			for i := len(epochs) - 1; i >= 0; i-- {
+				if !c.at(epochs[i]).Before(cut) {
+					after = append(after, i+1)
+				}
+			}
+			res := ask(Query{Stream: "api", Filters: []Filter{{Field: "receiveTimestamp", Op: ">=", Values: []string{cut.Format(time.RFC3339)}}}})
+			if fmt.Sprint(seqs(res)) != fmt.Sprint(after) {
+				t.Errorf("unit %q filter >= %s: %v, want %v", c.unit, cut.Format(time.RFC3339), seqs(res), after)
+			}
 		}
-		res = ask(Query{Stream: "api", Sort: Sort{Field: "receiveTimestamp", Desc: true}})
+		res := ask(Query{Stream: "api", Sort: Sort{Field: "receiveTimestamp", Desc: true}})
 		if got := fmt.Sprint(seqs(res)); got != "[6 5 4 3 2 1]" {
 			t.Errorf("unit %q sort: %v", c.unit, got)
 		}
