@@ -1,7 +1,9 @@
 # OTLP over gRPC for `-otel` — design
 
 Date: 2026-11-19
-Status: **deferred.** Written so it can be picked up later; not scheduled.
+Status: **superseded** by `2026-11-27-otlp-grpc-design.md`. This design
+predates `serve` and was written for the removed `-otel` flag; its one-port
+plan was dropped in favour of a separate 4317 listener.
 
 ## Intent
 

@@ -279,8 +279,7 @@ Each port is set, highest precedence first, by:
    `otlp-grpc-port`, `web-port`;
 3. the defaults 4318, 4317, 4380.
 
-(4317 is bound only once the gRPC receiver lands,
-`2026-11-19-otlp-grpc-design.md`.)
+(The gRPC receiver on 4317 is designed in `2026-11-27-otlp-grpc-design.md`.)
 
 `serve` listens on `/tmp/loghorn.sock` (`serve -socket PATH` overrides; on
 Windows the default is `%LOCALAPPDATA%\loghorn\loghorn.sock`). `/api/session`
@@ -438,7 +437,7 @@ Prints, in order:
 
 - whether `serve` is running: pid, start time, version, data folder,
   socket;
-- the ports it bound (web URL, OTLP/HTTP, and OTLP/gRPC once it exists);
+- the ports it bound (web URL, OTLP/HTTP, OTLP/gRPC);
 - incoming runs waiting to be adopted, if any;
 - sources and their freshness (phase 3, decision 14);
 - **the environment an OTEL client needs**, ready to paste:
