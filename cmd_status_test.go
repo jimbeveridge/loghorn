@@ -22,12 +22,18 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 export OTEL_LOGS_EXPORTER=otlp
 export OTEL_TRACES_EXPORTER=otlp
 export OTEL_METRICS_EXPORTER=none
+# gRPC exporters: OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc OTEL_EXPORTER_OTLP_INSECURE=true
 # and per app: export OTEL_SERVICE_NAME=<your service>
 `
 
 func TestOtelEnvText(t *testing.T) {
-	if got := otelEnv("http://127.0.0.1:4318"); got != wantEnv4318 {
+	if got := otelEnv("http://127.0.0.1:4318", "http://127.0.0.1:4317"); got != wantEnv4318 {
 		t.Fatalf("otelEnv =\n%s", got)
+	}
+	// A serve from before OTLP/gRPC: no gRPC line.
+	noGRPC := strings.Replace(wantEnv4318, strings.Split(wantEnv4318, "\n")[6]+"\n", "", 1)
+	if got := otelEnv("http://127.0.0.1:4318", ""); got != noGRPC {
+		t.Fatalf("otelEnv without gRPC =\n%s", got)
 	}
 	exports := strings.Join(strings.Split(wantEnv4318, "\n")[1:6], "\n") + "\n"
 	if got := otelExports("http://127.0.0.1:4318"); got != exports {
@@ -70,13 +76,15 @@ func TestStatusUp(t *testing.T) {
 		"data: " + sess.DataDir,
 		"incoming: 1 run recorded while serve was down",
 		"export OTEL_EXPORTER_OTLP_ENDPOINT=" + sess.OTLPEndpoint(),
+		"otlp/grpc: http://127.0.0.1:" + strconv.Itoa(sess.OTLPGRPCPort) + "\n",
+		"# gRPC exporters: OTEL_EXPORTER_OTLP_ENDPOINT=" + sess.OTLPGRPCEndpoint() + " OTEL_EXPORTER_OTLP_PROTOCOL=grpc OTEL_EXPORTER_OTLP_INSECURE=true\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("status lacks %q:\n%s%s", want, out, errOut)
 		}
 	}
-	if code != 0 {
-		t.Fatalf("code %d", code)
+	if code != 0 || sess.OTLPGRPCPort == 0 {
+		t.Fatalf("code %d, gRPC port %d", code, sess.OTLPGRPCPort)
 	}
 }
 
@@ -88,9 +96,10 @@ func TestStatusDown(t *testing.T) {
 	t.Setenv("LOGHORN_SOCKET", e.socket)
 	p := filepath.Join(e.home, ".config", "loghorn", "config.toml")
 	os.MkdirAll(filepath.Dir(p), 0o755)
-	os.WriteFile(p, []byte("[serve]\notlp-http-port = 4999\n"), 0o644)
+	os.WriteFile(p, []byte("[serve]\notlp-http-port = 4999\notlp-grpc-port = 4998\n"), 0o644)
 	out, errOut, code := dispatchIn(t, devNull(t), "status")
-	if code != 1 || !strings.Contains(errOut, "loghorn serve isn't running") || !strings.Contains(out, "export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4999\n") {
+	if code != 1 || !strings.Contains(errOut, "loghorn serve isn't running") || !strings.Contains(out, "export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4999\n") ||
+		!strings.Contains(out, "# gRPC exporters: OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4998 ") || strings.Contains(out, "otlp/grpc:") {
 		t.Fatalf("code %d stdout %q stderr %q", code, out, errOut)
 	}
 	if want := "data: " + e.data + "\nsocket: " + e.socket + "\n"; !strings.HasPrefix(out, want) {
@@ -104,7 +113,13 @@ func TestStatusDown(t *testing.T) {
 	}
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	out, _, code = dispatchIn(t, devNull(t), "status", "-env")
-	if code != 0 || out != otelExports("http://127.0.0.1:4999") {
+	const wantEnvDown = `export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4999
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_LOGS_EXPORTER=otlp
+export OTEL_TRACES_EXPORTER=otlp
+export OTEL_METRICS_EXPORTER=none
+`
+	if code != 0 || out != wantEnvDown {
 		t.Fatalf("-env down: code %d stdout %q", code, out)
 	}
 }

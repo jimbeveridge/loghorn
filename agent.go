@@ -41,8 +41,8 @@ func agentServeMessage(head, v, instead string) string {
 	return fmt.Sprintf(`%s: this looks like an AI coding agent's shell (%s is set).
 loghorn serve is meant to run all the time, started by you or a login service. One
 started from an agent's shell is left running after the agent's task, holding the
-data folder, the socket and ports %d/%d, so a later serve can't start and runs may go
+data folder, the socket and ports %d/%d/%d, so a later serve can't start and runs may go
 to the wrong place. %s
 To start it from here anyway, set %s=1.
-`, head, v, config.DefaultWebPort, config.DefaultOTLPHTTPPort, instead, allowAgentVar)
+`, head, v, config.DefaultWebPort, config.DefaultOTLPHTTPPort, config.DefaultOTLPGRPCPort, instead, allowAgentVar)
 }

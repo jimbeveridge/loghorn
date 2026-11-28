@@ -36,8 +36,9 @@ type Options struct {
 	DataDir string
 	Socket  string
 	WebPort int
-	// OTLPPort is the OTLP/HTTP port.
-	OTLPPort int
+	// OTLPPort is the OTLP/HTTP port, OTLPGRPCPort the OTLP/gRPC one.
+	OTLPPort     int
+	OTLPGRPCPort int
 	// Config is the user-level config; its Input frames and parses what
 	// arrives without a run's own settings (OTLP, stored days).
 	Config     config.Config
@@ -59,8 +60,8 @@ type Options struct {
 	storeOpened func() // tests: runs once the store is open, before binding
 }
 
-// PortError is a listener that could not be bound. Which is "web" or
-// "otlp-http".
+// PortError is a listener that could not be bound. Which is "web",
+// "otlp-http" or "otlp-grpc".
 type PortError struct {
 	Addr, Which string
 	Err         error
@@ -95,7 +96,8 @@ type Server struct {
 	closeErr  error
 }
 
-// Start opens the data folder, binds the socket and both ports, and serves.
+// Start opens the data folder, binds the socket and the three ports, and
+// serves.
 // Its errors are *logfile.LockedError (another serve has the data folder),
 // *sock.LiveError (another serve answers on the socket), *PortError, or a
 // plain error; in every case nothing is left running, bound or locked.
@@ -166,6 +168,13 @@ func Start(o Options) (*Server, error) {
 		undo()
 		return nil, &PortError{Addr: addr(o.OTLPPort), Which: "otlp-http", Err: err}
 	}
+	grpcLn, err := net.Listen("tcp", addr(o.OTLPGRPCPort))
+	if err != nil {
+		webLn.Close()
+		otlpLn.Close()
+		undo()
+		return nil, &PortError{Addr: addr(o.OTLPGRPCPort), Which: "otlp-grpc", Err: err}
+	}
 
 	s.sink, s.spanFn = s.logSink(), s.spanSink()
 	s.router = newRouter(s.sink, s.st, o.Config.Input, o.Now)
@@ -175,22 +184,28 @@ func Start(o Options) (*Server, error) {
 
 	webPort := webLn.Addr().(*net.TCPAddr).Port
 	otlpPort := otlpLn.Addr().(*net.TCPAddr).Port
+	grpcPort := grpcLn.Addr().(*net.TCPAddr).Port
+	s.rcv.SetWrongTransport(func() {
+		s.logf("a client sent OTLP/gRPC to the OTLP/HTTP port %d; send gRPC to %d, or use 'loghorn run -grpc'",
+			otlpPort, grpcPort)
+	})
 	started := o.Now().Round(0) // wall clock only, as /api/session reports it
 	s.session = sock.Session{
 		PID: os.Getpid(), Started: started, Version: o.Version,
 		DataDir: o.DataDir, Socket: o.Socket, Port: webPort, OTLPPort: otlpPort,
-		OneShot: o.OneShot,
+		OTLPGRPCPort: grpcPort, OneShot: o.OneShot,
 	}
 	s.handler = web.New(web.Options{
 		Store: s.st, ConfigBase: o.ConfigBase,
 		PID: os.Getpid(), Port: webPort, Started: started,
 		DataDir: o.DataDir, Socket: o.Socket, Version: o.Version, OTLPPort: otlpPort,
-		OneShot: o.OneShot,
+		OTLPGRPCPort: grpcPort, OneShot: o.OneShot,
 	})
 	s.webSrv = &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = s.webSrv.Serve(webLn) }()
 	s.serveSocket(sockLn)
 	s.rcv.Serve(otlpLn)
+	s.rcv.ServeGRPC(grpcLn)
 
 	s.wg.Add(1)
 	go s.background()

@@ -22,14 +22,13 @@ func writeUserConfig(t *testing.T, home, body string) string {
 
 func TestServeAndRunSections(t *testing.T) {
 	home := t.TempDir()
-	writeUserConfig(t, home, "[serve]\nweb-port = 5000\n\n[run]\nserve-down = \"fail\"\n")
+	writeUserConfig(t, home, "[serve]\nweb-port = 5000\notlp-grpc-port = 5317\n\n[run]\nserve-down = \"fail\"\n")
 	cfg, _, err := Loader{Home: home}.LoadUser()
 	if err != nil {
 		t.Fatal(err)
 	}
-	web, otlp := cfg.Serve.Resolved()
-	if web != 5000 || otlp != 4318 {
-		t.Fatalf("Resolved = %d, %d; want 5000, 4318", web, otlp)
+	if got, want := cfg.Serve.Resolved(), (Ports{Web: 5000, OTLPHTTP: 4318, OTLPGRPC: 5317}); got != want {
+		t.Fatalf("Resolved = %+v; want %+v", got, want)
 	}
 	if cfg.Run.Mode() != ServeDownFail {
 		t.Fatalf("Run.Mode = %q; want fail", cfg.Run.Mode())
@@ -37,9 +36,10 @@ func TestServeAndRunSections(t *testing.T) {
 }
 
 func TestServeDefaults(t *testing.T) {
-	web, otlp := Default().Serve.Resolved()
-	if web != 4380 || otlp != 4318 || DefaultWebPort != 4380 || DefaultOTLPHTTPPort != 4318 {
-		t.Fatalf("Resolved defaults = %d, %d", web, otlp)
+	got := Default().Serve.Resolved()
+	if want := (Ports{Web: 4380, OTLPHTTP: 4318, OTLPGRPC: 4317}); got != want ||
+		DefaultWebPort != 4380 || DefaultOTLPHTTPPort != 4318 || DefaultOTLPGRPCPort != 4317 {
+		t.Fatalf("Resolved defaults = %+v", got)
 	}
 	if Default().Run.Mode() != ServeDownRecord {
 		t.Fatalf("default serve-down = %q; want record", Default().Run.Mode())
@@ -57,10 +57,12 @@ func TestServeDownRejectsUnknown(t *testing.T) {
 
 func TestServePortRange(t *testing.T) {
 	home := t.TempDir()
-	writeUserConfig(t, home, "[serve]\nweb-port = 70000\n")
-	_, _, err := Loader{Home: home}.LoadUser()
-	if err == nil || !strings.Contains(err.Error(), "serve.web-port") {
-		t.Fatalf("err = %v; want a serve.web-port range error", err)
+	for _, key := range []string{"web-port", "otlp-grpc-port"} {
+		writeUserConfig(t, home, "[serve]\n"+key+" = 70000\n")
+		_, _, err := Loader{Home: home}.LoadUser()
+		if err == nil || !strings.Contains(err.Error(), "serve."+key) {
+			t.Fatalf("err = %v; want a serve.%s range error", err, key)
+		}
 	}
 }
 

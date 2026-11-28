@@ -193,9 +193,10 @@ func startOneShot(log io.Writer) (*serve.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	web, otlpPort := cfg.Serve.Resolved()
+	ports := cfg.Serve.Resolved()
 	srv, err := serve.Start(serve.Options{
-		DataDir: dataDir, Socket: sock.DefaultPath(), WebPort: web, OTLPPort: otlpPort,
+		DataDir: dataDir, Socket: sock.DefaultPath(),
+		WebPort: ports.Web, OTLPPort: ports.OTLPHTTP, OTLPGRPCPort: ports.OTLPGRPC,
 		Config: cfg, ConfigBase: base, Version: version(), Log: log, OneShot: true,
 	})
 	if err != nil {

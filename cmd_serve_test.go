@@ -54,7 +54,7 @@ func (e serveEnv) cmd(t *testing.T, ctx context.Context, args ...string) *exec.C
 // waits until its socket answers.
 func (e serveEnv) startServe(t *testing.T, extra ...string) (*exec.Cmd, *lockedBuf) {
 	t.Helper()
-	args := append([]string{"serve", "-web-port", "0", "-otlp-http-port", "0"}, extra...)
+	args := append([]string{"serve", "-web-port", "0", "-otlp-http-port", "0", "-otlp-grpc-port", "0"}, extra...)
 	cmd := e.cmd(t, context.Background(), args...)
 	stderr := &lockedBuf{}
 	cmd.Stderr = stderr
@@ -125,16 +125,20 @@ func TestServePortInUseMessage(t *testing.T) {
 	}
 	defer ln.Close()
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := e.cmd(t, ctx, "serve", "-web-port", "0", "-otlp-http-port", port)
-	out, _ := cmd.CombinedOutput()
-	if cmd.ProcessState.ExitCode() != 1 {
-		t.Fatalf("exit %d; output:\n%s", cmd.ProcessState.ExitCode(), out)
-	}
-	for _, want := range []string{"127.0.0.1:" + port + " is in use", "-otlp-http-port", "[serve] otlp-http-port"} {
-		if !strings.Contains(string(out), want) {
-			t.Fatalf("output lacks %q:\n%s", want, out)
+	for _, flag := range []string{"-otlp-http-port", "-otlp-grpc-port"} {
+		ports := map[string]string{"-otlp-http-port": "0", "-otlp-grpc-port": "0", flag: port}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := e.cmd(t, ctx, "serve", "-web-port", "0",
+			"-otlp-http-port", ports["-otlp-http-port"], "-otlp-grpc-port", ports["-otlp-grpc-port"])
+		out, _ := cmd.CombinedOutput()
+		cancel()
+		if cmd.ProcessState.ExitCode() != 1 {
+			t.Fatalf("%s: exit %d; output:\n%s", flag, cmd.ProcessState.ExitCode(), out)
+		}
+		for _, want := range []string{"127.0.0.1:" + port + " is in use", flag, "[serve] " + flag[1:]} {
+			if !strings.Contains(string(out), want) {
+				t.Fatalf("%s: output lacks %q:\n%s", flag, want, out)
+			}
 		}
 	}
 }

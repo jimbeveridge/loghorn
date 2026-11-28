@@ -118,12 +118,13 @@ service:
 loghorn serve
 ```
 
-`serve` receives OTLP/HTTP on `127.0.0.1:4318`, serves the web explorer on
-`127.0.0.1:4380`, and listens on the unix socket `/tmp/loghorn.sock`, where every
-other command finds it. It keeps its data in a per-user folder (see *Where data
-lives*), not in the current directory, and stops cleanly on `SIGTERM` or `Ctrl-C`. It
-fails at once, with a message naming the setting to change, when a port is taken,
-another `serve` holds the data folder, or another answers on the socket.
+`serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`,
+serves the web explorer on `127.0.0.1:4380`, and listens on the unix socket
+`/tmp/loghorn.sock`, where every other command finds it. It keeps its data in a
+per-user folder (see *Where data lives*), not in the current directory, and stops
+cleanly on `SIGTERM` or `Ctrl-C`. It fails at once, with a message naming the
+setting to change, when a port is taken, another `serve` holds the data folder, or
+another answers on the socket.
 
 `serve` refuses to start from an AI coding agent's shell (it sees `CLAUDECODE`,
 `AI_AGENT` or `CODEX_SANDBOX` set): an agent would leave it holding the data folder
@@ -291,6 +292,7 @@ severity     = "auto"   # auto | string | numeric
 [serve]                 # read from the user-level file only
 web-port       = 4380
 otlp-http-port = 4318
+otlp-grpc-port = 4317
 
 [run]                   # read from the user-level file only
 serve-down = "record"   # record | skip | fail
@@ -304,8 +306,8 @@ serve-down = "record"   # record | skip | fail
   `camel` and `snake` restrict it to one.
 - **`severity`** — `auto` accepts a string name or a numeric code; `string` and
   `numeric` restrict it to one.
-- **`[serve]`** — the ports `serve` binds; `serve -web-port` and `-otlp-http-port`
-  override them for one start. Clients ask `serve` which ports it bound, so they follow
+- **`[serve]`** — the ports `serve` binds; `serve -web-port`, `-otlp-http-port` and
+  `-otlp-grpc-port` override them for one start. Clients ask `serve` which ports it bound, so they follow
   an override.
 - **`[run] serve-down`** — what `run` does when `serve` isn't running (see above).
 
@@ -361,7 +363,7 @@ adopts them.
 need `$LOGHORN_SOCKET`:
 
 ```sh
-loghorn serve -socket /tmp/loghorn-b.sock -data ~/lh-b -web-port 4390 -otlp-http-port 4328
+loghorn serve -socket /tmp/loghorn-b.sock -data ~/lh-b -web-port 4390 -otlp-http-port 4328 -otlp-grpc-port 4327
 LOGHORN_SOCKET=/tmp/loghorn-b.sock loghorn run -- make test
 ```
 
@@ -492,7 +494,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
 
 | Command | Flags |
 |---|---|
-| `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-log FILE` |
+| `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
 | `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
 | `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run` |
 | `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows, 10 s) |

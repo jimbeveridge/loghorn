@@ -118,6 +118,8 @@ type Session struct {
 	Socket   string    `json:"socket"`
 	Port     int       `json:"port"`
 	OTLPPort int       `json:"otlpPort"`
+	// OTLPGRPCPort is zero from a serve older than OTLP/gRPC.
+	OTLPGRPCPort int `json:"otlpGrpcPort,omitempty"`
 	// OneShot is a serve started inside 'loghorn run -serve': it stops when
 	// that run ends.
 	OneShot bool `json:"oneShot,omitempty"`
@@ -129,6 +131,12 @@ func (s Session) WebURL() string { return "http://127.0.0.1:" + strconv.Itoa(s.P
 // OTLPEndpoint is the OTLP/HTTP base URL, as OTEL_EXPORTER_OTLP_ENDPOINT takes
 // it.
 func (s Session) OTLPEndpoint() string { return "http://127.0.0.1:" + strconv.Itoa(s.OTLPPort) }
+
+// OTLPGRPCEndpoint is the OTLP/gRPC address, as OTEL_EXPORTER_OTLP_ENDPOINT
+// takes it with OTEL_EXPORTER_OTLP_PROTOCOL=grpc.
+func (s Session) OTLPGRPCEndpoint() string {
+	return "http://127.0.0.1:" + strconv.Itoa(s.OTLPGRPCPort)
+}
 
 // Probe asks the serve on path for its session. Nothing answering is
 // ErrNotRunning (errors.Is); a serve that answers badly is another error.

@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,8 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
@@ -161,7 +165,18 @@ func TestRunLinesUseRunInputAndService(t *testing.T) {
 
 func postOTLPLog(t *testing.T, s *Server, runID, body string) {
 	t.Helper()
-	req := &collogspb.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{
+	b, _ := proto.Marshal(otlpLogReq(runID, body))
+	resp, err := http.Post(s.Session().OTLPEndpoint()+"/v1/logs", "application/x-protobuf", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+}
+
+// otlpLogReq is one log record of service api, run runID.
+func otlpLogReq(runID, body string) *collogspb.ExportLogsServiceRequest {
+	return &collogspb.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{
 		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
 			{Key: "service.name", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "api"}}},
 			{Key: "loghorn.run.id", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: runID}}},
@@ -171,13 +186,67 @@ func postOTLPLog(t *testing.T, s *Server, runID, body string) {
 			Body:         &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: body}},
 		}}}},
 	}}}
-	b, _ := proto.Marshal(req)
-	resp, err := http.Post(s.Session().OTLPEndpoint()+"/v1/logs", "application/x-protobuf", bytes.NewReader(b))
+}
+
+// grpcExport sends one log record over OTLP/gRPC to port.
+func grpcExport(port int, runID, body string) error {
+	cc, err := grpc.NewClient(net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer cc.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = collogspb.NewLogsServiceClient(cc).Export(ctx, otlpLogReq(runID, body))
+	return err
+}
+
+func TestServeBindsGRPCPort(t *testing.T) {
+	o1 := testOpts(t)
+	o2 := o1
+	o2.DataDir, o2.ConfigBase = t.TempDir(), t.TempDir()
+	o2.Socket = filepath.Join(filepath.Dir(o1.Socket), "s2.sock")
+	o2.Log = &syncBuf{}
+	s1, s2 := start(t, o1), start(t, o2)
+	p1, p2 := s1.Session().OTLPGRPCPort, s2.Session().OTLPGRPCPort
+	if p1 == 0 || p2 == 0 || p1 == p2 {
+		t.Fatalf("gRPC ports %d, %d", p1, p2)
+	}
+	if err := grpcExport(p1, "", "over grpc"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the gRPC record in loghorn.log", func() bool { return strings.Contains(logFile(t, o1.DataDir), "over grpc") })
+}
+
+func TestGRPCPortInUse(t *testing.T) {
+	o := testOpts(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
+	o.OTLPGRPCPort = ln.Addr().(*net.TCPAddr).Port
+	_, err = Start(o)
+	ln.Close()
+	var pe *PortError
+	if !errors.As(err, &pe) || pe.Which != "otlp-grpc" {
+		t.Fatalf("Start = %v; want *PortError for otlp-grpc", err)
+	}
+	if _, err := os.Lstat(o.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+	// Nothing is left locked or bound: the same data folder, socket and
+	// gRPC port start.
+	start(t, o)
+}
+
+func TestServeLogsWrongTransport(t *testing.T) {
+	o := testOpts(t)
+	s := start(t, o)
+	sess := s.Session()
+	_ = grpcExport(sess.OTLPPort, "", "wrong port") // fails: HTTP port
+	want := fmt.Sprintf("sent OTLP/gRPC to the OTLP/HTTP port %d; send gRPC to %d", sess.OTLPPort, sess.OTLPGRPCPort)
+	waitFor(t, "the wrong-transport hint", func() bool { return strings.Contains(o.Log.(*syncBuf).String(), want) })
 }
 
 func TestOTLPDedupePerRun(t *testing.T) {

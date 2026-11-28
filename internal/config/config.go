@@ -70,25 +70,33 @@ type Config struct {
 const (
 	DefaultWebPort      = 4380
 	DefaultOTLPHTTPPort = 4318
+	DefaultOTLPGRPCPort = 4317
 )
 
 // ServeConfig is [serve]: the ports loghorn serve binds. Zero means the
 // default. Only the user-level file is read for it (see LoadUser).
 type ServeConfig struct {
 	OTLPHTTPPort int `toml:"otlp-http-port,omitzero"`
+	OTLPGRPCPort int `toml:"otlp-grpc-port,omitzero"`
 	WebPort      int `toml:"web-port,omitzero"`
 }
 
-// Resolved returns the web and OTLP/HTTP ports with defaults applied.
-func (c ServeConfig) Resolved() (web, otlp int) {
-	web, otlp = c.WebPort, c.OTLPHTTPPort
-	if web == 0 {
-		web = DefaultWebPort
+// Ports are serve's three ports.
+type Ports struct{ Web, OTLPHTTP, OTLPGRPC int }
+
+// Resolved returns serve's ports with defaults applied.
+func (c ServeConfig) Resolved() Ports {
+	p := Ports{Web: c.WebPort, OTLPHTTP: c.OTLPHTTPPort, OTLPGRPC: c.OTLPGRPCPort}
+	if p.Web == 0 {
+		p.Web = DefaultWebPort
 	}
-	if otlp == 0 {
-		otlp = DefaultOTLPHTTPPort
+	if p.OTLPHTTP == 0 {
+		p.OTLPHTTP = DefaultOTLPHTTPPort
 	}
-	return web, otlp
+	if p.OTLPGRPC == 0 {
+		p.OTLPGRPC = DefaultOTLPGRPCPort
+	}
+	return p
 }
 
 // What loghorn run does when serve isn't running ([run] serve-down).
@@ -314,7 +322,8 @@ func (c Config) validate(path string) error {
 	for _, p := range []struct {
 		key  string
 		port int
-	}{{"serve.web-port", c.Serve.WebPort}, {"serve.otlp-http-port", c.Serve.OTLPHTTPPort}} {
+	}{{"serve.web-port", c.Serve.WebPort}, {"serve.otlp-http-port", c.Serve.OTLPHTTPPort},
+		{"serve.otlp-grpc-port", c.Serve.OTLPGRPCPort}} {
 		if p.port < 0 || p.port > 65535 {
 			return fmt.Errorf("%s: %s = %d is not a port (1-65535, or 0 for the default)", path, p.key, p.port)
 		}

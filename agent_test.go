@@ -35,10 +35,10 @@ func TestServeRefusesAgent(t *testing.T) {
 	e := newServeEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := e.cmd(t, ctx, "serve", "-web-port", "0", "-otlp-http-port", "0")
+	cmd := e.cmd(t, ctx, "serve", "-web-port", "0", "-otlp-http-port", "0", "-otlp-grpc-port", "0")
 	cmd.Env = append(cmd.Env, "CLAUDECODE=1")
 	out, _ := cmd.CombinedOutput()
-	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "CLAUDECODE") || !strings.Contains(string(out), "LOGHORN_ALLOW_AGENT") || !strings.Contains(string(out), "left running after the agent") {
+	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "CLAUDECODE") || !strings.Contains(string(out), "LOGHORN_ALLOW_AGENT") || !strings.Contains(string(out), "left running after the agent") || !strings.Contains(string(out), "ports 4380/4318/4317") {
 		t.Fatalf("exit %d; output %s", cmd.ProcessState.ExitCode(), out)
 	}
 	if _, err := os.Lstat(e.socket); err == nil {
@@ -48,7 +48,7 @@ func TestServeRefusesAgent(t *testing.T) {
 
 func TestServeAllowedAgent(t *testing.T) {
 	e := newServeEnv(t)
-	cmd := e.cmd(t, context.Background(), "serve", "-web-port", "0", "-otlp-http-port", "0")
+	cmd := e.cmd(t, context.Background(), "serve", "-web-port", "0", "-otlp-http-port", "0", "-otlp-grpc-port", "0")
 	cmd.Env = append(cmd.Env, "CLAUDECODE=1", "LOGHORN_ALLOW_AGENT=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestServeAllowedAgent(t *testing.T) {
 
 func TestRunServeUnderAgentIsIgnored(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t))
+	e.userPorts(t, freePort(t), freePort(t), freePort(t))
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "CLAUDECODE=1"}, "run", "-serve", "--", "echo", "hi")
 	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "ignoring -serve") || !strings.Contains(r.stderr, "is meant to run all the time") || !strings.Contains(r.stderr, "CLAUDECODE") {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
@@ -80,7 +80,7 @@ func TestRunServeUnderAgentIsIgnored(t *testing.T) {
 
 func TestRunServeNoTerminalDoesNotWait(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t))
+	e.userPorts(t, freePort(t), freePort(t), freePort(t))
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-serve", "--", "sh", "-c",
 		`echo '{"labels":{"schema":"app"},"message":"no-tty"}'; exit 4`)
 	if r.code != 4 || !strings.Contains(r.stderr, "no terminal") {

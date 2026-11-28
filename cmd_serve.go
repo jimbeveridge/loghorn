@@ -36,6 +36,7 @@ func cmdServe(args []string, env cliEnv) int {
 	socket := fs.String("socket", "", "unix socket clients find serve by (default $"+sock.EnvVar+", else /tmp/loghorn.sock)")
 	webPort := fs.Int("web-port", -1, fmt.Sprintf("web explorer port (default [serve] web-port, else %d; 0 picks a free one)", config.DefaultWebPort))
 	otlpPort := fs.Int("otlp-http-port", -1, fmt.Sprintf("OTLP/HTTP port (default [serve] otlp-http-port, else %d; 0 picks a free one)", config.DefaultOTLPHTTPPort))
+	grpcPort := fs.Int("otlp-grpc-port", -1, fmt.Sprintf("OTLP/gRPC port (default [serve] otlp-grpc-port, else %d; 0 picks a free one)", config.DefaultOTLPGRPCPort))
 	logPath := fs.String("log", "", "append serve's own log to this file instead of stderr")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
@@ -64,12 +65,15 @@ func cmdServe(args []string, env cliEnv) int {
 	if *socket == "" {
 		*socket = sock.DefaultPath()
 	}
-	wp, op := cfg.Serve.Resolved()
+	ports := cfg.Serve.Resolved()
 	if *webPort >= 0 {
-		wp = *webPort
+		ports.Web = *webPort
 	}
 	if *otlpPort >= 0 {
-		op = *otlpPort
+		ports.OTLPHTTP = *otlpPort
+	}
+	if *grpcPort >= 0 {
+		ports.OTLPGRPC = *grpcPort
 	}
 	log := env.stderr
 	if *logPath != "" {
@@ -88,7 +92,8 @@ func cmdServe(args []string, env cliEnv) int {
 	}
 
 	srv, err := serve.Start(serve.Options{
-		DataDir: *data, Socket: *socket, WebPort: wp, OTLPPort: op,
+		DataDir: *data, Socket: *socket,
+		WebPort: ports.Web, OTLPPort: ports.OTLPHTTP, OTLPGRPCPort: ports.OTLPGRPC,
 		Config: cfg, ConfigBase: base, Version: version(), Log: log,
 	})
 	if err != nil {
@@ -96,8 +101,8 @@ func cmdServe(args []string, env cliEnv) int {
 		return 1
 	}
 	sess := srv.Session()
-	fmt.Fprintf(log, "loghorn serve: web %s  otlp %s  socket %s  data %s\n",
-		sess.WebURL(), sess.OTLPEndpoint(), sess.Socket, sess.DataDir)
+	fmt.Fprintf(log, "loghorn serve: web %s  otlp %s  grpc %s  socket %s  data %s\n",
+		sess.WebURL(), sess.OTLPEndpoint(), sess.OTLPGRPCEndpoint(), sess.Socket, sess.DataDir)
 	if *logPath == "" && env.stdin != nil && term.IsTerminal(int(env.stdin.Fd())) {
 		fmt.Fprint(log, foregroundHint)
 	}
@@ -129,8 +134,11 @@ func startError(err error, cfgPath string) string {
 	switch {
 	case errors.As(err, &pe):
 		flagName, key, what := "-web-port", "web-port", "web"
-		if pe.Which == "otlp-http" {
+		switch pe.Which {
+		case "otlp-http":
 			flagName, key, what = "-otlp-http-port", "otlp-http-port", "OTLP"
+		case "otlp-grpc":
+			flagName, key, what = "-otlp-grpc-port", "otlp-grpc-port", "OTLP/gRPC"
 		}
 		return fmt.Sprintf("%s is in use (%v); choose another %s port with %s or [serve] %s in %s",
 			pe.Addr, pe.Err, what, flagName, key, cfgPath)

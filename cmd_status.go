@@ -34,10 +34,17 @@ export OTEL_METRICS_EXPORTER=none
 `
 }
 
-// otelEnv is otelExports with a heading and the per-app line.
-func otelEnv(endpoint string) string {
+// otelEnv is otelExports with a heading, the gRPC alternative (left out
+// when grpcEndpoint is "", a serve from before OTLP/gRPC) and the per-app
+// line.
+func otelEnv(endpoint, grpcEndpoint string) string {
+	grpc := ""
+	if grpcEndpoint != "" {
+		grpc = "# gRPC exporters: OTEL_EXPORTER_OTLP_ENDPOINT=" + grpcEndpoint +
+			" OTEL_EXPORTER_OTLP_PROTOCOL=grpc OTEL_EXPORTER_OTLP_INSECURE=true\n"
+	}
 	return "# OpenTelemetry clients: send logs and traces to loghorn\n" +
-		otelExports(endpoint) +
+		otelExports(endpoint) + grpc +
 		"# and per app: export OTEL_SERVICE_NAME=<your service>\n"
 }
 
@@ -55,17 +62,21 @@ func cmdStatus(args []string, env cliEnv) int {
 	sess, err := sock.Probe(path)
 	up := err == nil
 
-	endpoint := ""
+	endpoint, grpcEndpoint := "", ""
 	if up {
 		endpoint = sess.OTLPEndpoint()
+		if sess.OTLPGRPCPort != 0 {
+			grpcEndpoint = sess.OTLPGRPCEndpoint()
+		}
 	} else {
 		cfg, _, cerr := config.LoadUser()
 		if cerr != nil {
 			fmt.Fprintln(env.stderr, "loghorn:", cerr)
 			return 2
 		}
-		_, port := cfg.Serve.Resolved()
-		endpoint = "http://127.0.0.1:" + strconv.Itoa(port)
+		ports := cfg.Serve.Resolved()
+		endpoint = "http://127.0.0.1:" + strconv.Itoa(ports.OTLPHTTP)
+		grpcEndpoint = "http://127.0.0.1:" + strconv.Itoa(ports.OTLPGRPC)
 	}
 	if *envOnly {
 		fmt.Fprint(env.stdout, otelExports(endpoint))
@@ -82,6 +93,9 @@ func cmdStatus(args []string, env cliEnv) int {
 			inside, sess.PID, sess.Started.Local().Format("2006-01-02 15:04:05"), sess.Version)
 		fmt.Fprintf(env.stdout, "data: %s\nsocket: %s\nweb: %s\notlp/http: %s\n",
 			sess.DataDir, sess.Socket, sess.WebURL(), sess.OTLPEndpoint())
+		if sess.OTLPGRPCPort != 0 {
+			fmt.Fprintf(env.stdout, "otlp/grpc: %s\n", sess.OTLPGRPCEndpoint())
+		}
 	} else {
 		if errors.Is(err, sock.ErrNotRunning) {
 			fmt.Fprintln(env.stderr, "loghorn: "+notRunningMessage(path))
@@ -94,7 +108,7 @@ func cmdStatus(args []string, env cliEnv) int {
 		fmt.Fprintln(env.stdout, line)
 	}
 	fmt.Fprintln(env.stdout)
-	fmt.Fprint(env.stdout, otelEnv(endpoint))
+	fmt.Fprint(env.stdout, otelEnv(endpoint, grpcEndpoint))
 	if !up {
 		return 1
 	}
