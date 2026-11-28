@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -77,6 +78,7 @@ func cmdRun(args []string, env cliEnv) int {
 	service := fs.String("service", "", "service name for the recorded output (default the command's OTEL_SERVICE_NAME, else <repo>-<command>)")
 	oneShot := fs.Bool("serve", false, "with no serve running, start one inside run for this run and keep serving the web view until Ctrl-C")
 	serveDownFlag := fs.String("serve-down", "", "when serve isn't running: record (to the data folder, for serve to adopt), skip (record nothing) or fail (don't run the command); default [run] serve-down, else record")
+	grpc := fs.Bool("grpc", false, "point the command's OpenTelemetry SDK at serve's OTLP/gRPC port, for apps whose code builds a gRPC exporter")
 	pos, code, ok := parseCmd(fs, args, false)
 	if !ok {
 		return code
@@ -127,12 +129,12 @@ func cmdRun(args []string, env cliEnv) int {
 		fmt.Fprintf(env.stderr, "loghorn: warning: the running serve is the one inside another 'loghorn run -serve' (pid %d); it stops when that run ends, and this run's records after that are lost. Start 'loghorn serve' for one that stays up.\n", sess.PID)
 	}
 	if err == nil {
-		target = connectServe(sess, svc, runID, cfg.Input, env.stderr)
+		target = connectServe(sess, svc, runID, cfg.Input, *grpc, env.stderr)
 	} else {
 		var code int
 		if target, code, ok = serveDown(path, err, downMode, incoming.Meta{
 			RunID: runID, Service: svc, Input: cfg.Input, Started: time.Now(),
-		}, env.stderr); !ok {
+		}, *grpc, env.stderr); !ok {
 			return code
 		}
 	}
@@ -351,15 +353,24 @@ func runChild(o opts, cfg config.Config, rec *recorder.Recorder, target runTarge
 }
 
 // connectServe sends the run's records to serve and points the command's
-// OpenTelemetry SDK at serve's OTLP port.
-func connectServe(sess sock.Session, svc, runID string, in config.Input, stderr io.Writer) runTarget {
+// OpenTelemetry SDK at serve's OTLP port: the gRPC one with grpc, unless that
+// serve predates OTLP/gRPC, in which case it warns and uses the HTTP one.
+func connectServe(sess sock.Session, svc, runID string, in config.Input, grpc bool, stderr io.Writer) runTarget {
 	sh := shipper.New(sess.OTLPEndpoint(), shipper.Resource{Service: svc, RunID: runID, Input: in}, func(err error) {
 		fmt.Fprintf(stderr, "loghorn: serve stopped answering (%v); output still passes through\n", err)
 	})
 	fmt.Fprintf(stderr, "loghorn: recording to serve as %s (run %s); web view at %s\n", svc, runID, sess.WebURL())
+	childEnv := otlp.ChildEnv(os.Environ(), sess.OTLPEndpoint(), runID, false)
+	switch {
+	case !grpc:
+	case sess.OTLPGRPCPort == 0:
+		fmt.Fprintf(stderr, "loghorn: serve %s doesn't accept OTLP/gRPC; restart it to record this command's OTLP\n", sess.Version)
+	default:
+		childEnv = otlp.ChildEnv(os.Environ(), sess.OTLPGRPCEndpoint(), runID, true)
+	}
 	return runTarget{
 		sink:     sh.Line,
-		childEnv: otlp.ChildEnv(os.Environ(), sess.OTLPEndpoint(), runID),
+		childEnv: childEnv,
 		finish: func() {
 			if n := sh.Close(3 * time.Second); n > 0 {
 				fmt.Fprintf(stderr, "loghorn: %d lines were not recorded\n", n)
@@ -389,7 +400,7 @@ func serveDownMode(flagValue string, env cliEnv) (mode string, code int, ok bool
 // fail stops before the command starts (ok false, code 1); skip runs it
 // without recording; record writes the run to the data folder's incoming/
 // for serve to adopt, and degrades to skip when that can't be set up.
-func serveDown(path string, err error, mode string, m incoming.Meta, stderr io.Writer) (runTarget, int, bool) {
+func serveDown(path string, err error, mode string, m incoming.Meta, grpc bool, stderr io.Writer) (runTarget, int, bool) {
 	why := notRunningMessage(path)
 	if !errors.Is(err, sock.ErrNotRunning) {
 		why = fmt.Sprintf("serve on %s: %v", path, err)
@@ -406,7 +417,7 @@ func serveDown(path string, err error, mode string, m incoming.Meta, stderr io.W
 	dataDir, derr := datadir.Dir()
 	if derr == nil {
 		var t runTarget
-		if t, derr = connectIncoming(dataDir, m, stderr); derr == nil {
+		if t, derr = connectIncoming(dataDir, m, grpc, stderr); derr == nil {
 			return t, 0, true
 		}
 	}
@@ -416,8 +427,10 @@ func serveDown(path string, err error, mode string, m incoming.Meta, stderr io.W
 
 // connectIncoming records the run into its own folder under the data folder's
 // incoming/, and receives the command's own OTLP on a private port, storing
-// it there too.
-func connectIncoming(dataDir string, m incoming.Meta, stderr io.Writer) (runTarget, error) {
+// it there too. With grpc it also receives OTLP/gRPC on a second private port
+// and points the command at that one; the HTTP port stays, for the hint when a
+// command sends gRPC without -grpc.
+func connectIncoming(dataDir string, m incoming.Meta, grpc bool, stderr io.Writer) (runTarget, error) {
 	logs, spans, err := incoming.Create(dataDir, m)
 	if err != nil {
 		return runTarget{}, err
@@ -428,6 +441,15 @@ func connectIncoming(dataDir string, m incoming.Meta, stderr io.Writer) (runTarg
 		logs.Close()
 		return runTarget{}, err
 	}
+	var gln net.Listener
+	if grpc {
+		if gln, err = otlp.Listen(); err != nil {
+			ln.Close()
+			spans.Close()
+			logs.Close()
+			return runTarget{}, err
+		}
+	}
 	dir := filepath.Join(dataDir, incoming.Dir, m.RunID)
 	fmt.Fprintf(stderr, "loghorn: serve isn't running; recording this run to %s (apps sending OTLP on their own aren't recorded until serve starts)\n", dir)
 
@@ -437,17 +459,30 @@ func connectIncoming(dataDir string, m incoming.Meta, stderr io.Writer) (runTarg
 			logOnce.Do(func() { fmt.Fprintln(stderr, "loghorn: log file stopped:", err) })
 		}
 	}
+	var hintOnce sync.Once
+	childEnv := otlp.ChildEnv(os.Environ(), "http://"+ln.Addr().String(), m.RunID, false)
+	if grpc {
+		childEnv = otlp.ChildEnv(os.Environ(), "http://"+gln.Addr().String(), m.RunID, true)
+	}
 	var rcv *otlp.Receiver
 	return runTarget{
 		sink:     sink,
-		childEnv: otlp.ChildEnv(os.Environ(), "http://"+ln.Addr().String(), m.RunID),
+		childEnv: childEnv,
 		attach: func(rec *recorder.Recorder) {
 			rcv = otlp.NewReceiver(rec.OTLP, func(line []byte) {
 				if err := spans.Write(line); err != nil {
 					spanOnce.Do(func() { fmt.Fprintln(stderr, "loghorn: span file stopped:", err) })
 				}
 			}, nil)
+			rcv.SetWrongTransport(func() {
+				hintOnce.Do(func() {
+					fmt.Fprintln(stderr, "loghorn: the command sent OTLP over gRPC; rerun with -grpc to record it")
+				})
+			})
 			rcv.Serve(ln)
+			if gln != nil {
+				rcv.ServeGRPC(gln)
+			}
 		},
 		finish: func() {
 			if rcv != nil {
@@ -455,6 +490,9 @@ func connectIncoming(dataDir string, m incoming.Meta, stderr io.Writer) (runTarg
 				rcv.Drain(500*time.Millisecond, 3*time.Second)
 			} else {
 				ln.Close()
+				if gln != nil {
+					gln.Close()
+				}
 			}
 			spans.Close()
 			logs.Close()

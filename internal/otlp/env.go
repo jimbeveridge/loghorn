@@ -22,8 +22,14 @@ func NewRunID(now time.Time) string {
 // existing one in place or is appended, so no key appears twice. A generic
 // OTEL_EXPORTER_OTLP_ENDPOINT already set (and non-empty) is the user's and is
 // kept; OTEL_RESOURCE_ATTRIBUTES gains loghorn.run.id.
-func ChildEnv(environ []string, endpoint, runID string) []string {
-	out := make([]string, 0, len(environ)+9)
+//
+// With grpc, endpoint is the OTLP/gRPC address: the per-signal endpoints are
+// the endpoint itself (no /v1/ path), the protocols are grpc, and the
+// per-signal INSECURE variables are true. The generic INSECURE is set only
+// when loghorn also sets the generic endpoint, so a user's own (possibly TLS)
+// generic collector is not forced to plaintext.
+func ChildEnv(environ []string, endpoint, runID string, grpc bool) []string {
+	out := make([]string, 0, len(environ)+12)
 	seen := map[string]bool{}
 	value := map[string]string{}
 	for _, kv := range environ {
@@ -40,8 +46,19 @@ func ChildEnv(environ []string, endpoint, runID string) []string {
 		"OTEL_TRACES_EXPORTER":               "otlp",
 		"LOGHORN_RUN_ID":                     runID,
 	}
+	if grpc {
+		set["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = endpoint
+		set["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = endpoint
+		set["OTEL_EXPORTER_OTLP_LOGS_PROTOCOL"] = "grpc"
+		set["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"] = "grpc"
+		set["OTEL_EXPORTER_OTLP_LOGS_INSECURE"] = "true"
+		set["OTEL_EXPORTER_OTLP_TRACES_INSECURE"] = "true"
+	}
 	if value["OTEL_EXPORTER_OTLP_ENDPOINT"] == "" {
 		set["OTEL_EXPORTER_OTLP_ENDPOINT"] = endpoint
+		if grpc {
+			set["OTEL_EXPORTER_OTLP_INSECURE"] = "true"
+		}
 	}
 	attrs := "loghorn.run.id=" + runID
 	if v := value["OTEL_RESOURCE_ATTRIBUTES"]; v != "" {
@@ -64,6 +81,7 @@ func ChildEnv(environ []string, endpoint, runID string) []string {
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "OTEL_LOGS_EXPORTER",
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_TRACES_EXPORTER",
 		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_RESOURCE_ATTRIBUTES", "LOGHORN_RUN_ID",
+		"OTEL_EXPORTER_OTLP_LOGS_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE", "OTEL_EXPORTER_OTLP_INSECURE",
 	} {
 		if v, ok := set[k]; ok && !seen[k] {
 			out = append(out, k+"="+v)

@@ -13,9 +13,12 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	otellog "go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -32,6 +35,8 @@ func runHelper(name string) int {
 		return 0
 	case "otel-child":
 		return otelChild()
+	case "otel-grpc-child":
+		return otelGRPCChild()
 	}
 	fmt.Fprintln(os.Stderr, "unknown helper", name)
 	return 99
@@ -40,24 +45,7 @@ func runHelper(name string) int {
 func otelChild() int {
 	fmt.Println(`{"severity":"INFO","message":"before","labels":{"schema":"app"}}`)
 	fmt.Println("plain before")
-	// Wait until the stdout lines are stored (by serve, or in this run's
-	// incoming folder when serve is down), so the OTLP record cannot overtake
-	// them.
-	data := os.Getenv("LOGHORN_DATA_DIR")
-	logs := []string{
-		filepath.Join(data, "loghorn.log"),
-		filepath.Join(data, "incoming", os.Getenv("LOGHORN_RUN_ID"), "loghorn.log"),
-	}
-	deadline := time.Now().Add(5 * time.Second)
-wait:
-	for time.Now().Before(deadline) {
-		for _, p := range logs {
-			if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "plain before") {
-				break wait
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitStdoutStored()
 	ctx := context.Background()
 	exp, err := otlploghttp.New(ctx)
 	if err != nil {
@@ -80,6 +68,68 @@ wait:
 		fmt.Fprintln(os.Stderr, "traces:", err)
 		return 97
 	}
+	fmt.Println(`{"severity":"INFO","message":"after","labels":{"schema":"app"}}`)
+	fmt.Println("plain after")
+	return 3
+}
+
+// waitStdoutStored waits until the child's stdout lines are stored (by serve,
+// or in this run's incoming folder when serve is down), so its OTLP record
+// cannot overtake them.
+func waitStdoutStored() {
+	data := os.Getenv("LOGHORN_DATA_DIR")
+	logs := []string{
+		filepath.Join(data, "loghorn.log"),
+		filepath.Join(data, "incoming", os.Getenv("LOGHORN_RUN_ID"), "loghorn.log"),
+	}
+	deadline := time.Now().Add(5 * time.Second)
+wait:
+	for time.Now().Before(deadline) {
+		for _, p := range logs {
+			if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "plain before") {
+				break wait
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// otelGRPCChild is otelChild over gRPC: its exporters are configured only from
+// the environment run -grpc set.
+func otelGRPCChild() int {
+	fmt.Println(`{"severity":"INFO","message":"before","labels":{"schema":"app"}}`)
+	fmt.Println("plain before")
+	waitStdoutStored()
+	// A bounded context: without -grpc the exporters retry against a port
+	// that never answers gRPC.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lexp, err := otlploggrpc.New(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "log exporter:", err)
+		return 98
+	}
+	provider := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(lexp)))
+	var r otellog.Record
+	r.SetTimestamp(time.Now())
+	r.SetBody(attribute.StringValue("hello otel"))
+	r.SetSeverity(otellog.SeverityError)
+	r.SetEventName("test.event")
+	r.AddAttributes(attribute.String("event.name", "test.event"), attribute.Int("http.response.status_code", 200))
+	provider.Logger("e2e").Emit(ctx, r)
+	_ = provider.ForceFlush(ctx)
+	_ = provider.Shutdown(ctx)
+
+	texp, err := otlptracegrpc.New(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "trace exporter:", err)
+		return 97
+	}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(texp))
+	_, span := tp.Tracer("e2e").Start(ctx, "e2e.span")
+	span.End()
+	_ = tp.ForceFlush(ctx)
+	_ = tp.Shutdown(ctx)
 	fmt.Println(`{"severity":"INFO","message":"after","labels":{"schema":"app"}}`)
 	fmt.Println("plain after")
 	return 3

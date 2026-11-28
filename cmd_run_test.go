@@ -3,8 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
 // run runs the binary to completion (at most 30 s) in this environment, in a
@@ -99,6 +105,52 @@ func TestRunChildOTLPReachesServe(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if log = readFile(t, filepath.Join(e.data, "loghorn.log")); strings.Contains(log, `"message":"after"`) {
 		t.Fatalf("a JSON stdout line was stored after the child's own OTLP arrived:\n%s", log)
+	}
+}
+
+func TestRunGRPCChildOTLPReachesServe(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-grpc-child", "OTEL_SERVICE_NAME=e2e"}, "run", "-grpc", "--", os.Args[0])
+	if r.code != 3 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	log := e.waitLog(t, "hello otel", "plain before", "plain after", `"message":"before"`)
+	waitFile(t, filepath.Join(e.data, "loghorn.traces.jsonl"), "e2e.span")
+	time.Sleep(300 * time.Millisecond)
+	if log = readFile(t, filepath.Join(e.data, "loghorn.log")); strings.Contains(log, `"message":"after"`) {
+		t.Fatalf("a JSON stdout line was stored after the child's own OTLP arrived:\n%s", log)
+	}
+}
+
+func TestRunGRPCOldServeWarns(t *testing.T) {
+	e := newServeEnv(t)
+	otlpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+	}))
+	defer otlpSrv.Close()
+	otlpPort := otlpSrv.Listener.Addr().(*net.TCPAddr).Port
+	ln, err := sock.Listen(e.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
+		// A serve from before OTLP/gRPC: no otlpGrpcPort.
+		json.NewEncoder(w).Encode(map[string]any{
+			"pid": os.Getpid(), "version": "v0.old", "dataDir": e.data, "socket": e.socket,
+			"port": otlpPort, "otlpPort": otlpPort,
+		})
+	})
+	hs := &http.Server{Handler: mux}
+	go hs.Serve(ln)
+	defer hs.Close()
+	r := e.run(t, nil, nil, "run", "-grpc", "--", "echo", "hi")
+	if r.code != 0 || r.stdout != "hi\n" {
+		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "doesn't accept OTLP/gRPC; restart it") {
+		t.Fatalf("stderr = %q", r.stderr)
 	}
 }
 
@@ -207,6 +259,31 @@ func TestServeDownChildOTLPRecorded(t *testing.T) {
 	}
 	waitFile(t, filepath.Join(dirs[0], "loghorn.log"), "hello otel", "plain before")
 	waitFile(t, filepath.Join(dirs[0], "loghorn.traces.jsonl"), "e2e.span")
+}
+
+func TestServeDownGRPCChildOTLPRecorded(t *testing.T) {
+	e := newServeEnv(t)
+	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-grpc-child", "OTEL_SERVICE_NAME=e2e"}, "run", "-grpc", "--", os.Args[0])
+	if r.code != 3 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	dirs := e.incomingDirs(t)
+	if len(dirs) != 1 {
+		t.Fatalf("incoming = %v", dirs)
+	}
+	waitFile(t, filepath.Join(dirs[0], "loghorn.log"), "hello otel", "plain before")
+	waitFile(t, filepath.Join(dirs[0], "loghorn.traces.jsonl"), "e2e.span")
+}
+
+func TestRunWithoutGRPCHintsOnGRPCChild(t *testing.T) {
+	e := newServeEnv(t)
+	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-grpc-child", "OTEL_SERVICE_NAME=e2e"}, "run", "--", os.Args[0])
+	if r.code != 3 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if n := strings.Count(r.stderr, "the command sent OTLP over gRPC; rerun with -grpc"); n != 1 {
+		t.Fatalf("hint printed %d times; want once:\n%s", n, r.stderr)
+	}
 }
 
 func TestServeDownSkip(t *testing.T) {

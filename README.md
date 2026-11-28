@@ -159,6 +159,15 @@ that are JSON objects are no longer stored, since they are most likely the same 
 logged twice. If `serve` stops answering mid-run, the output keeps flowing and loghorn
 says how many lines were not recorded.
 
+Apps whose code builds a gRPC exporter (so the SDK's protocol setting doesn't switch it to
+HTTP) need `-grpc`: it points the command at `serve`'s OTLP/gRPC port instead. It sets the
+logs and traces endpoints to `http://127.0.0.1:<grpc port>` with no path, their protocols to
+`grpc` and `OTEL_EXPORTER_OTLP_LOGS_INSECURE` / `OTEL_EXPORTER_OTLP_TRACES_INSECURE` to `true`;
+`OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_INSECURE` are set only when you haven't
+set your own generic endpoint. Without `-grpc`, a command that sends gRPC to the HTTP port
+gets a hint (in `serve`'s log, or on stderr when `serve` isn't running). A `serve` older than
+OTLP/gRPC support is warned about, and the command still runs.
+
 **Record a pipe** — the input is copied to stdout and recorded the same way:
 
 ```sh
@@ -495,7 +504,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
 | Command | Flags |
 |---|---|
 | `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
-| `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
+| `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
 | `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run` |
 | `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows, 10 s) |
 | `ui` | `-print` |

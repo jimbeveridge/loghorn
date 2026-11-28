@@ -34,7 +34,7 @@ func envMap(t *testing.T, env []string) map[string]string {
 }
 
 func TestChildEnvFresh(t *testing.T) {
-	got := ChildEnv([]string{"PATH=/bin"}, "http://127.0.0.1:4000", "R")
+	got := ChildEnv([]string{"PATH=/bin"}, "http://127.0.0.1:4000", "R", false)
 	want := []string{
 		"PATH=/bin",
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4000/v1/logs",
@@ -55,7 +55,7 @@ func TestChildEnvFresh(t *testing.T) {
 }
 
 func TestChildEnvKeepsResourceAttributes(t *testing.T) {
-	m := envMap(t, ChildEnv([]string{"OTEL_RESOURCE_ATTRIBUTES=service.name=api,team=x"}, "http://127.0.0.1:1", "R"))
+	m := envMap(t, ChildEnv([]string{"OTEL_RESOURCE_ATTRIBUTES=service.name=api,team=x"}, "http://127.0.0.1:1", "R", false))
 	if got, want := m["OTEL_RESOURCE_ATTRIBUTES"], "service.name=api,team=x,loghorn.run.id=R"; got != want {
 		t.Errorf("OTEL_RESOURCE_ATTRIBUTES = %q, want %q", got, want)
 	}
@@ -65,14 +65,14 @@ func TestChildEnvLeavesGenericEndpoint(t *testing.T) {
 	m := envMap(t, ChildEnv([]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318",
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://x/v1/logs",
-	}, "http://127.0.0.1:1", "R"))
+	}, "http://127.0.0.1:1", "R", false))
 	if got := m["OTEL_EXPORTER_OTLP_ENDPOINT"]; got != "http://collector:4318" {
 		t.Errorf("generic endpoint = %q, want kept", got)
 	}
 	if got := m["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]; got != "http://127.0.0.1:1/v1/logs" {
 		t.Errorf("logs endpoint = %q, want replaced", got)
 	}
-	m = envMap(t, ChildEnv([]string{"OTEL_EXPORTER_OTLP_ENDPOINT="}, "http://127.0.0.1:1", "R"))
+	m = envMap(t, ChildEnv([]string{"OTEL_EXPORTER_OTLP_ENDPOINT="}, "http://127.0.0.1:1", "R", false))
 	if got := m["OTEL_EXPORTER_OTLP_ENDPOINT"]; got != "http://127.0.0.1:1" {
 		t.Errorf("empty generic endpoint = %q, want replaced", got)
 	}
@@ -85,7 +85,7 @@ func TestChildEnvTraces(t *testing.T) {
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://collector:4318/v1/traces",
 		"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=grpc",
 	}
-	got := ChildEnv(in, "http://127.0.0.1:9", "R")
+	got := ChildEnv(in, "http://127.0.0.1:9", "R", false)
 	m := envMap(t, got)
 	for k, want := range map[string]string{
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:9/v1/traces",
@@ -101,5 +101,58 @@ func TestChildEnvTraces(t *testing.T) {
 		if !strings.HasPrefix(got[i], k+"=") {
 			t.Errorf("got[%d] = %q, want key %s", i, got[i], k)
 		}
+	}
+}
+
+func TestChildEnvGRPC(t *testing.T) {
+	const ep = "http://127.0.0.1:4317"
+	got := ChildEnv([]string{"PATH=/bin"}, ep, "R", true)
+	m := envMap(t, got)
+	for k, want := range map[string]string{
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":   ep,
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": ep,
+		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL":   "grpc",
+		"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "grpc",
+		"OTEL_EXPORTER_OTLP_LOGS_INSECURE":   "true",
+		"OTEL_EXPORTER_OTLP_TRACES_INSECURE": "true",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":        ep,
+		"OTEL_EXPORTER_OTLP_INSECURE":        "true",
+		"OTEL_LOGS_EXPORTER":                 "otlp",
+		"OTEL_TRACES_EXPORTER":               "otlp",
+		"OTEL_RESOURCE_ATTRIBUTES":           "loghorn.run.id=R",
+		"LOGHORN_RUN_ID":                     "R",
+	} {
+		if m[k] != want {
+			t.Errorf("%s = %q, want %q", k, m[k], want)
+		}
+	}
+	if len(got) != 13 {
+		t.Errorf("got %d entries, want 13: %q", len(got), got)
+	}
+}
+
+func TestChildEnvGRPCKeepsUserGenericEndpoint(t *testing.T) {
+	m := envMap(t, ChildEnv([]string{"OTEL_EXPORTER_OTLP_ENDPOINT=https://collector:4317"}, "http://127.0.0.1:4317", "R", true))
+	if got := m["OTEL_EXPORTER_OTLP_ENDPOINT"]; got != "https://collector:4317" {
+		t.Errorf("generic endpoint = %q, want kept", got)
+	}
+	if v, ok := m["OTEL_EXPORTER_OTLP_INSECURE"]; ok {
+		t.Errorf("generic INSECURE = %q, want absent", v)
+	}
+	for _, k := range []string{"OTEL_EXPORTER_OTLP_LOGS_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE"} {
+		if m[k] != "true" {
+			t.Errorf("%s = %q, want true", k, m[k])
+		}
+	}
+}
+
+func TestChildEnvGRPCOverridesUserInsecure(t *testing.T) {
+	got := ChildEnv([]string{"A=1", "OTEL_EXPORTER_OTLP_TRACES_INSECURE=false"}, "http://127.0.0.1:4317", "R", true)
+	m := envMap(t, got)
+	if m["OTEL_EXPORTER_OTLP_TRACES_INSECURE"] != "true" {
+		t.Errorf("traces INSECURE = %q, want true", m["OTEL_EXPORTER_OTLP_TRACES_INSECURE"])
+	}
+	if got[1] != "OTEL_EXPORTER_OTLP_TRACES_INSECURE=true" {
+		t.Errorf("not replaced in place: %q", got)
 	}
 }
