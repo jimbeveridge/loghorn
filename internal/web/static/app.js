@@ -1288,6 +1288,7 @@ function clearResults() {
   forgetHeatSelection();
   drawHeat();
   $("more").hidden = true;
+  $("top-note").hidden = true;
   $("summary").textContent = "no " + (state.source === "otel" ? "spans" : "log records") + " in range";
 }
 
@@ -1495,6 +1496,7 @@ function shownTable() {
 function renderResult(result) {
   const view = result.view || "samples";
   $("more").hidden = true; // render shows it for a samples batch that has more
+  $("top-note").hidden = true; // renderTable shows it when Top cut the groups
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
   if (view === "table") renderTable(result);
@@ -1553,6 +1555,15 @@ function renderTable(result) {
   let foot = n.toLocaleString() + " " + (n === 1 ? "group" : "groups") + " · " + result.matched.toLocaleString() + " records match";
   if (result.truncated) foot += " · showing the top " + result.rows.length.toLocaleString();
   $("summary").textContent = foot;
+  // Under the last row too: the summary is easy to miss, and a group that
+  // ranks below Top looks absent rather than cut.
+  const note = $("top-note");
+  note.hidden = !result.truncated;
+  if (result.truncated) {
+    note.textContent = "Showing the top " + result.rows.length.toLocaleString() + " of " + n.toLocaleString() +
+      " groups, by " + metricLabel(state.order) + (state.order && state.order.asc ? " ascending" : "") +
+      ". Raise Top to see more.";
+  }
   applyWidths();
 }
 
@@ -1614,8 +1625,6 @@ function appendRows(rows, columns) {
   }
 }
 
-// renderSamplesFooter shows the counts, and the Load next button while the
-// sorted matches go on past the rows shown.
 // renderSamplesFooter shows the counts, and the batch buttons: Load next
 // while the sorted matches go on past this batch, First after the first.
 function renderSamplesFooter(result) {
