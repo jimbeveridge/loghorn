@@ -10,6 +10,8 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"golang.org/x/term"
+
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/datadir"
 	"github.com/jimbeveridge/loghorn/internal/logfile"
@@ -96,6 +98,9 @@ func cmdServe(args []string, env cliEnv) int {
 	sess := srv.Session()
 	fmt.Fprintf(log, "loghorn serve: web %s  otlp %s  socket %s  data %s\n",
 		sess.WebURL(), sess.OTLPEndpoint(), sess.Socket, sess.DataDir)
+	if *logPath == "" && env.stdin != nil && term.IsTerminal(int(env.stdin.Fd())) {
+		fmt.Fprint(log, foregroundHint)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	<-ctx.Done()
@@ -107,6 +112,11 @@ func cmdServe(args []string, env cliEnv) int {
 	fmt.Fprintln(log, "loghorn serve: stopped")
 	return 0
 }
+
+// foregroundHint tells someone who started serve in a terminal why the prompt
+// didn't come back. A login service or -log never shows it.
+const foregroundHint = "loghorn serve: running in the foreground until Ctrl-C; " +
+	"'loghorn service install' runs it in the background at login\n"
 
 // startError words serve.Start's failure for the person reading the log.
 func startError(err error, cfgPath string) string {
