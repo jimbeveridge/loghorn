@@ -59,6 +59,7 @@ type Options struct {
 	Socket   string
 	Version  string
 	OTLPPort int
+	OneShot  bool // started inside 'loghorn run -serve'
 }
 
 type server struct {
@@ -248,6 +249,7 @@ type sessionJSON struct {
 	DataDir    string     `json:"dataDir"`
 	Socket     string     `json:"socket"`
 	OTLPPort   int        `json:"otlpPort"`
+	OneShot    bool       `json:"oneShot,omitempty"`
 	// Error is why the counts are missing (zero): the store couldn't be
 	// read.
 	Error string `json:"error,omitempty"`
@@ -267,6 +269,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		Latest: timePtr(in.Latest), Count: in.Count, ConfigBase: s.o.ConfigBase,
 		PID: s.o.PID, Cwd: s.o.Cwd, Port: s.o.Port, Started: s.o.Started,
 		Version: s.o.Version, DataDir: s.o.DataDir, Socket: s.o.Socket, OTLPPort: s.o.OTLPPort,
+		OneShot: s.o.OneShot,
 	})
 }
 

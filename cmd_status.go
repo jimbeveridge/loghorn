@@ -74,8 +74,12 @@ func cmdStatus(args []string, env cliEnv) int {
 
 	dataDir := sess.DataDir
 	if up {
-		fmt.Fprintf(env.stdout, "serve: running (pid %d, since %s, version %s)\n",
-			sess.PID, sess.Started.Local().Format("2006-01-02 15:04:05"), sess.Version)
+		inside := ""
+		if sess.OneShot {
+			inside = " inside 'loghorn run -serve', until that run ends"
+		}
+		fmt.Fprintf(env.stdout, "serve: running%s (pid %d, since %s, version %s)\n",
+			inside, sess.PID, sess.Started.Local().Format("2006-01-02 15:04:05"), sess.Version)
 		fmt.Fprintf(env.stdout, "data: %s\nsocket: %s\nweb: %s\notlp/http: %s\n",
 			sess.DataDir, sess.Socket, sess.WebURL(), sess.OTLPEndpoint())
 	} else {

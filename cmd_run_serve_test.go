@@ -189,3 +189,38 @@ func TestRunServeOneCtrlCStopsAll(t *testing.T) {
 		t.Fatalf("run kept serving after Ctrl-C: %q", errw.String())
 	}
 }
+
+// A run that finds another run's one-shot serve warns that it may go away,
+// with or without -serve, and status says which kind of serve is up.
+func TestRunWarnsOnOtherRunsOneShot(t *testing.T) {
+	e := newServeEnv(t)
+	e.userPorts(t, freePort(t), freePort(t))
+	cmd := e.cmd(t, context.Background(), "run", "-serve", "--", "sh", "-c", "echo started; sleep 30")
+	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=")
+	errw := newWatchWriter("recording to serve")
+	cmd.Stderr = errw
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	select {
+	case <-errw.seen:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no recording line; stderr %q", errw.String())
+	}
+	if strings.Contains(errw.String(), "warning") {
+		t.Fatalf("the run that owns serve warned: %q", errw.String())
+	}
+	want := "inside another 'loghorn run -serve' (pid " + strconv.Itoa(cmd.Process.Pid) + ")"
+	for _, args := range [][]string{{"run", "-serve", "--", "echo", "hi"}, {"run", "--", "echo", "hi"}} {
+		r := e.run(t, nil, nil, args...)
+		if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, want) || !strings.Contains(r.stderr, "recording to serve as") {
+			t.Fatalf("%v: code %d stdout %q stderr %q", args, r.code, r.stdout, r.stderr)
+		}
+	}
+	if r := e.run(t, nil, nil, "status"); !strings.Contains(r.stdout, "serve: running inside 'loghorn run -serve'") {
+		t.Fatalf("status stdout %q", r.stdout)
+	}
+	cmd.Process.Signal(syscall.SIGTERM)
+	e.waitExit(t, cmd, errw)
+}

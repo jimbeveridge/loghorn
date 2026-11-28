@@ -123,6 +123,9 @@ func cmdRun(args []string, env cliEnv) int {
 	default:
 		fmt.Fprintln(env.stderr, "loghorn: -serve ignored: something is on the socket but isn't answering")
 	}
+	if err == nil && srv == nil && sess.OneShot {
+		fmt.Fprintf(env.stderr, "loghorn: warning: the running serve is the one inside another 'loghorn run -serve' (pid %d); it stops when that run ends, and this run's records after that are lost. Start 'loghorn serve' for one that stays up.\n", sess.PID)
+	}
 	if err == nil {
 		target = connectServe(sess, svc, runID, cfg.Input, env.stderr)
 	} else {
@@ -193,7 +196,7 @@ func startOneShot(log io.Writer) (*serve.Server, error) {
 	web, otlpPort := cfg.Serve.Resolved()
 	srv, err := serve.Start(serve.Options{
 		DataDir: dataDir, Socket: sock.DefaultPath(), WebPort: web, OTLPPort: otlpPort,
-		Config: cfg, ConfigBase: base, Version: version(), Log: log,
+		Config: cfg, ConfigBase: base, Version: version(), Log: log, OneShot: true,
 	})
 	if err != nil {
 		return nil, errors.New(startError(err, cfgPath))

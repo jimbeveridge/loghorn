@@ -43,8 +43,11 @@ type Options struct {
 	Config     config.Config
 	ConfigBase string // svcconf base for the page's saved settings
 	Version    string
-	Log        io.Writer        // serve's own log; nil = stderr
-	Now        func() time.Time // nil = time.Now
+	Log        io.Writer // serve's own log; nil = stderr
+	// OneShot marks a serve inside 'loghorn run -serve', which stops with
+	// that run; /api/session reports it so other runs can warn.
+	OneShot bool
+	Now     func() time.Time // nil = time.Now
 
 	// AdoptEvery is how often runs recorded while serve was down are adopted
 	// and idle runs forgotten; 0 = a minute. SocketCheckEvery is how often the
@@ -176,11 +179,13 @@ func Start(o Options) (*Server, error) {
 	s.session = sock.Session{
 		PID: os.Getpid(), Started: started, Version: o.Version,
 		DataDir: o.DataDir, Socket: o.Socket, Port: webPort, OTLPPort: otlpPort,
+		OneShot: o.OneShot,
 	}
 	s.handler = web.New(web.Options{
 		Store: s.st, ConfigBase: o.ConfigBase,
 		PID: os.Getpid(), Port: webPort, Started: started,
 		DataDir: o.DataDir, Socket: o.Socket, Version: o.Version, OTLPPort: otlpPort,
+		OneShot: o.OneShot,
 	})
 	s.webSrv = &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = s.webSrv.Serve(webLn) }()

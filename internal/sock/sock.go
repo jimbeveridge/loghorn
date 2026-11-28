@@ -118,6 +118,9 @@ type Session struct {
 	Socket   string    `json:"socket"`
 	Port     int       `json:"port"`
 	OTLPPort int       `json:"otlpPort"`
+	// OneShot is a serve started inside 'loghorn run -serve': it stops when
+	// that run ends.
+	OneShot bool `json:"oneShot,omitempty"`
 }
 
 // WebURL is the web page's address.
