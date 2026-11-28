@@ -49,7 +49,7 @@ func (e *Engine) write(batch []record.Record) {
 // tried. Those records are counted as skipped, leaving the files to be
 // imported again from text; a record refused for its own data is not, or
 // every start would import it again. Each distinct error is warned about
-// once.
+// once, and the warning says later skips for it go unreported.
 func (e *Engine) writeRows(p *part, batch []record.Record, batchErr error) {
 	skipped := 0
 	var first error
@@ -67,7 +67,7 @@ func (e *Engine) writeRows(p *part, batch []record.Record, batchErr error) {
 			e.mu.Lock()
 			e.skipped += len(batch)
 			e.mu.Unlock()
-			e.warnKeyed("skip:"+firstLine(err), fmt.Sprintf("loghorn: DuckDB skipped %d record(s): it could not store them (%v); the text log keeps them", len(batch), firstLine(err)))
+			e.warnKeyed("skip:"+firstLine(err), fmt.Sprintf("loghorn: DuckDB skipped %d record(s): it could not store them (%v); the text log keeps them, and later records it fails this way are skipped without another warning", len(batch), firstLine(err)))
 			return
 		}
 		skipped++
@@ -76,7 +76,7 @@ func (e *Engine) writeRows(p *part, batch []record.Record, batchErr error) {
 		}
 	}
 	if skipped > 0 {
-		e.warnKeyed("skip:"+firstLine(first), fmt.Sprintf("loghorn: DuckDB skipped %d record(s) it could not store (%v); the text log keeps them", skipped, firstLine(first)))
+		e.warnKeyed("skip:"+firstLine(first), fmt.Sprintf("loghorn: DuckDB skipped %d record(s) it could not store (%v); the text log keeps them, and later records refused this way are skipped without another warning", skipped, firstLine(first)))
 	}
 }
 

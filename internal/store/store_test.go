@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
@@ -431,6 +432,31 @@ func TestSeqSurvivesMaxSeqError(t *testing.T) {
 	}
 	if len(seen) != 4 {
 		t.Errorf("%d distinct ids, want 4", len(seen))
+	}
+	// The day's ids couldn't be read and none were given out yet, so they
+	// start above any an earlier run numbering from 1 reached.
+	for id := range seen {
+		if id&(1<<32-1) <= seqUnread {
+			t.Errorf("id %d: day part %d, want above %d", id, id&(1<<32-1), seqUnread)
+		}
+	}
+}
+
+// TestInfoAnswersWhileReadsWait: while the read lock can't be had (a -sql
+// query holds it and an archive waits for it), Info still answers in time
+// for sock.Probe's 2 s, with the mode and run start and an error.
+func TestInfoAnswersWhileReadsWait(t *testing.T) {
+	start := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	s := New(ModeLive, start)
+	defer s.Close()
+	s.tryRead = func() (func(), bool) { return nil, false }
+	began := time.Now()
+	in, err := s.Info()
+	if took := time.Since(began); took > 1500*time.Millisecond {
+		t.Errorf("Info took %v while the lock was taken", took)
+	}
+	if !errors.Is(err, errBusy) || in.Mode != ModeLive || !in.RunStart.Equal(start) {
+		t.Errorf("Info = %+v, %v; want the mode, run start and errBusy", in, err)
 	}
 }
 

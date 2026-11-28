@@ -199,6 +199,15 @@ func (e *Engine) ReadLock() (unlock func()) {
 	return e.schemaMu.RUnlock
 }
 
+// TryReadLock is ReadLock without waiting: ok is false while the writer
+// holds the lock or waits to take it.
+func (e *Engine) TryReadLock() (unlock func(), ok bool) {
+	if !e.schemaMu.TryRLock() {
+		return nil, false
+	}
+	return e.schemaMu.RUnlock, true
+}
+
 // DB is the session's database, for read queries.
 func (e *Engine) DB() *sql.DB { return e.db }
 

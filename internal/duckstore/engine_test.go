@@ -444,8 +444,8 @@ func TestRowRetryStopsOnSameError(t *testing.T) {
 		if tries != want {
 			t.Errorf("file=%v: %d row checks, want %d (no row-by-row loop)", file, tries, want)
 		}
-		if len(warns) != 1 || !strings.Contains(warns[0], "skipped") {
-			t.Errorf("file=%v: warnings %q, want one", file, warns)
+		if len(warns) != 1 || !strings.Contains(warns[0], "skipped") || !strings.Contains(warns[0], "without another warning") {
+			t.Errorf("file=%v: warnings %q, want one that says later skips go unwarned", file, warns)
 		}
 		e.mu.Lock()
 		skipped := e.skipped
@@ -458,6 +458,26 @@ func TestRowRetryStopsOnSameError(t *testing.T) {
 		e.wmu.Unlock()
 		e.Close()
 	}
+}
+
+// TestTryReadLock: TryReadLock fails while the writer holds the lock, and
+// works once it lets go.
+func TestTryReadLock(t *testing.T) {
+	e, err := OpenMemory(config.Input{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	e.schemaMu.Lock()
+	if _, ok := e.TryReadLock(); ok {
+		t.Error("TryReadLock took the lock the writer holds")
+	}
+	e.schemaMu.Unlock()
+	unlock, ok := e.TryReadLock()
+	if !ok {
+		t.Fatal("TryReadLock failed on a free lock")
+	}
+	unlock()
 }
 
 // TestConfigLockedAfterHarden: once hardened, no SQL can change DuckDB's

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -61,6 +62,7 @@ type Store struct {
 	waitFor  func(time.Duration) bool // the engine's Sync; tests replace it
 	maxSeq   func(int) (int, error)   // the engine's MaxSeq; tests replace it
 	warn     func(string)             // the engine's Warn; tests replace it
+	tryRead  func() (func(), bool)    // the engine's TryReadLock; tests replace it
 
 	mu       sync.Mutex
 	seq      map[int]int     // per day number: the last sequence used
@@ -98,7 +100,7 @@ func NewWithInput(mode Mode, runStart time.Time, in config.Input) *Store {
 }
 
 func wrap(e *duckstore.Engine, mode Mode, runStart time.Time) *Store {
-	return &Store{e: e, mode: mode, runStart: runStart, now: time.Now, waitFor: e.Sync, maxSeq: e.MaxSeq, warn: e.Warn,
+	return &Store{e: e, mode: mode, runStart: runStart, now: time.Now, waitFor: e.Sync, maxSeq: e.MaxSeq, warn: e.Warn, tryRead: e.TryReadLock,
 		seq: map[int]int{}, seqRead: map[int]bool{},
 		fallback: record.DefaultService, cache: map[[3]string]cached{}}
 }
@@ -187,16 +189,25 @@ func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 	put(r)
 }
 
+// seqUnread is where a day's ids start when the ones stored for it can't
+// be read and this session has given out none: above any a run numbering
+// from 1 reaches, so they don't repeat an earlier run's.
+const seqUnread = 1 << 31
+
 // readSeq continues day's ids after the ones stored for it: a day first
 // seen here may hold ids from an earlier run (a clock that was ahead). When
 // they can't be read, the day's ids continue after the highest given out
-// this session, and the next record asks again. Caller holds s.mu.
+// this session (from seqUnread if none), and the next record asks again.
+// Caller holds s.mu.
 func (s *Store) readSeq(day int) {
 	m, err := s.maxSeq(day)
 	if err != nil {
 		if !s.seqWarn {
 			s.seqWarn = true
 			s.warn("loghorn: DuckDB: reading the stored record ids failed (" + firstLine(err) + "); numbering after this run's")
+		}
+		if s.seq[day] == 0 {
+			s.seq[day] = seqUnread
 		}
 		return
 	}
@@ -214,10 +225,16 @@ func (s *Store) Close() error {
 }
 
 // read waits briefly for records added before it, then keeps the writer
-// from changing the views (archiving a day) until unlock. Within
-// readWait of a wait that timed out the writer is still behind, so reads
-// don't wait again: a request making two reads waits once.
+// from changing the views (archiving a day) until unlock.
 func (s *Store) read() (unlock func()) {
+	s.catchUp()
+	return s.e.ReadLock()
+}
+
+// catchUp waits briefly for records added before a read. Within readWait
+// of a wait that timed out the writer is still behind, so reads don't wait
+// again: a request making two reads waits once.
+func (s *Store) catchUp() {
 	s.mu.Lock()
 	behind := time.Since(s.timedOut) < readWait
 	s.mu.Unlock()
@@ -226,8 +243,15 @@ func (s *Store) read() (unlock func()) {
 		s.timedOut = time.Now()
 		s.mu.Unlock()
 	}
-	return s.e.ReadLock()
 }
+
+// infoWait bounds how long Info waits for the read lock: sock.Probe gives
+// /api/session 2 s, and a -sql query can hold the lock for SQLTimeout
+// while an archive waits to take it (and new readers queue behind that).
+const infoWait = time.Second
+
+// errBusy is Info's answer when the read lock stays taken past infoWait.
+var errBusy = errors.New("the store is busy (a day is being archived); counts are left out")
 
 // Records returns every record written so far, oldest first (for tests and
 // tools); it waits for records already added to be written.
@@ -242,9 +266,21 @@ func (s *Store) Records() []record.Record {
 }
 
 // Info returns the session summary. Earliest/Latest ignore zero times.
+// Mode and RunStart are set even with an error, and Info returns within
+// about readWait+infoWait plus the count, so serve stays findable.
 func (s *Store) Info() (Info, error) {
-	defer s.read()()
 	in := Info{Mode: s.mode, RunStart: s.runStart}
+	s.catchUp()
+	deadline := time.Now().Add(infoWait)
+	unlock, ok := s.tryRead()
+	for !ok {
+		if time.Now().After(deadline) {
+			return in, errBusy
+		}
+		time.Sleep(10 * time.Millisecond)
+		unlock, ok = s.tryRead()
+	}
+	defer unlock()
 	var n int64
 	var lo, hi *time.Time
 	if err := s.e.DB().QueryRow("SELECT count(*), min(_time), max(_time) FROM all_records").Scan(&n, &lo, &hi); err != nil {
