@@ -237,6 +237,7 @@ func TestGRPCPortInUse(t *testing.T) {
 	}
 	// Nothing is left locked or bound: the same data folder, socket and
 	// gRPC port start.
+	o.OTLPGRPCPort = 0
 	start(t, o)
 }
 

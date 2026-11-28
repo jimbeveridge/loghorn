@@ -125,8 +125,13 @@ func TestRunGRPCChildOTLPReachesServe(t *testing.T) {
 
 func TestRunGRPCOldServeWarns(t *testing.T) {
 	e := newServeEnv(t)
+	got := make(chan struct{}, 1)
 	otlpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
+		select {
+		case got <- struct{}{}:
+		default:
+		}
 	}))
 	defer otlpSrv.Close()
 	otlpPort := otlpSrv.Listener.Addr().(*net.TCPAddr).Port
@@ -151,6 +156,11 @@ func TestRunGRPCOldServeWarns(t *testing.T) {
 	}
 	if !strings.Contains(r.stderr, "doesn't accept OTLP/gRPC; restart it") {
 		t.Fatalf("stderr = %q", r.stderr)
+	}
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command's stdout never reached the OTLP server")
 	}
 }
 

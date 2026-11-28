@@ -153,6 +153,12 @@ func TestGRPCDrainWaitsForInflight(t *testing.T) {
 		callDone <- err
 	}()
 	<-entered
+	rcv.mu.Lock()
+	n := rcv.inflight
+	rcv.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("inflight = %d with a gRPC call blocked; want 1", n)
+	}
 	drained := make(chan struct{})
 	go func() { rcv.Drain(50*time.Millisecond, 3*time.Second); close(drained) }()
 	select {
@@ -203,7 +209,9 @@ func TestDrainWaitsForBothTransports(t *testing.T) {
 	}
 	rcv.Serve(ln)
 	cc := startGRPC(t, rcv)
+	httpDone := make(chan struct{})
 	go func() {
+		defer close(httpDone)
 		post(t, "http://"+ln.Addr().String()+"/v1/logs", ctProto, mustProto(t, req(nil, nil, &logspb.LogRecord{TimeUnixNano: 1, Body: sv("h")})), nil)
 	}()
 	go func() {
@@ -228,5 +236,10 @@ func TestDrainWaitsForBothTransports(t *testing.T) {
 	case <-drained:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Drain did not return after release")
+	}
+	select {
+	case <-httpDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the HTTP post never finished")
 	}
 }
