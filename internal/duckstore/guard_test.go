@@ -135,9 +135,10 @@ func TestGuardCTEScope(t *testing.T) {
 		`WITH records AS (SELECT * FROM records) SELECT * FROM records`,
 		`WITH a AS (SELECT * FROM b), b AS (SELECT 1) SELECT * FROM a`,
 		`WITH RECURSIVE records AS (SELECT * FROM records UNION ALL SELECT * FROM records) SELECT 1`,
+		`WITH RECURSIVE r AS (WITH records AS (SELECT 1 x) SELECT x FROM records UNION ALL SELECT x+1 FROM r WHERE x < 3) SELECT * FROM r, records`,
 	} {
-		if err := CheckReadOnly(context.Background(), g.e.DB(), q); err == nil {
-			t.Errorf("allowed: %s", q)
+		if err := CheckReadOnly(context.Background(), g.e.DB(), q); err == nil || !strings.Contains(err.Error(), "is not allowed") {
+			t.Errorf("%s: %v, want a refusal", q, err)
 		}
 	}
 	for _, q := range []string{
@@ -146,6 +147,7 @@ func TestGuardCTEScope(t *testing.T) {
 		`WITH a AS (SELECT 1), b AS (SELECT * FROM a) SELECT * FROM b`,
 		`WITH a AS (SELECT 1) SELECT (SELECT count(*) FROM a), * FROM a WHERE 1 IN (FROM a)`,
 		`WITH RECURSIVE r AS (SELECT 1 x UNION ALL SELECT x+1 FROM r WHERE x < 3) SELECT * FROM r`,
+		`WITH RECURSIVE r AS (WITH a AS (SELECT 1 x) SELECT x FROM a UNION ALL SELECT x+1 FROM r, a WHERE r.x < 3) SELECT * FROM r`,
 	} {
 		if err := CheckReadOnly(context.Background(), g.e.DB(), q); err != nil {
 			t.Errorf("%s: refused: %v", q, err)

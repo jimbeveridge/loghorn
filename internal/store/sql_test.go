@@ -231,7 +231,7 @@ func TestSQLTrailingTextRefused(t *testing.T) {
 		}
 	}
 	_, err := s.SQL(context.Background(), `SELECT range FROM range(1000000); -- trailing`, 10)
-	if err == nil || err.Error() != "the query must be one SELECT; remove trailing text after it" {
+	if err == nil || err != errTrailingText {
 		t.Errorf("error %v", err)
 	}
 	// What the guard allows still runs inside the wrapper.

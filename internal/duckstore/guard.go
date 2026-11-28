@@ -108,12 +108,20 @@ func checkRefs(x any, ctes map[string]bool) error {
 				}
 				return fmt.Errorf("table %q is not allowed: read logs.\"<stream>\" or spans.\"<stream>\" (SELECT * FROM loghorn.tables lists them)", name)
 			}
-		case "RECURSIVE_CTE_NODE":
+		}
+		ctes, err := withCTEs(v, ctes)
+		if err != nil {
+			return err
+		}
+		if typ == "RECURSIVE_CTE_NODE" {
 			// The recursive part reads the CTE itself; the anchor (left)
 			// does not.
 			name, _ := v["cte_name"].(string)
 			inner := withName(ctes, name)
 			for k, c := range v {
+				if k == "cte_map" {
+					continue
+				}
 				scope := inner
 				if k == "left" {
 					scope = ctes
@@ -123,20 +131,6 @@ func checkRefs(x any, ctes map[string]bool) error {
 				}
 			}
 			return nil
-		}
-		if m, ok := v["cte_map"].(map[string]any); ok {
-			list, _ := m["map"].([]any)
-			for _, e := range list {
-				e, _ := e.(map[string]any)
-				k, _ := e["key"].(string)
-				if !plainName.MatchString(k) {
-					return fmt.Errorf("WITH name %q is not allowed: use a plain name (letters, digits, _)", k)
-				}
-				if err := checkRefs(e["value"], ctes); err != nil {
-					return err
-				}
-				ctes = withName(ctes, k)
-			}
 		}
 		for k, c := range v {
 			if k == "cte_map" {
@@ -154,6 +148,28 @@ func checkRefs(x any, ctes map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// withCTEs checks the WITH clause of query node v, if it has one, and
+// returns ctes with its names added: each CTE sees only those before it.
+func withCTEs(v map[string]any, ctes map[string]bool) (map[string]bool, error) {
+	m, ok := v["cte_map"].(map[string]any)
+	if !ok {
+		return ctes, nil
+	}
+	list, _ := m["map"].([]any)
+	for _, e := range list {
+		e, _ := e.(map[string]any)
+		k, _ := e["key"].(string)
+		if !plainName.MatchString(k) {
+			return nil, fmt.Errorf("WITH name %q is not allowed: use a plain name (letters, digits, _)", k)
+		}
+		if err := checkRefs(e["value"], ctes); err != nil {
+			return nil, err
+		}
+		ctes = withName(ctes, k)
+	}
+	return ctes, nil
 }
 
 // withName is ctes and name, leaving ctes as it was.

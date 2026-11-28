@@ -29,8 +29,9 @@ type SQLResult struct {
 // behind that archive, waiting.
 const SQLTimeout = 10 * time.Second
 
-// errTrailingText is the answer to a query the row cap cannot wrap.
-var errTrailingText = errors.New("the query must be one SELECT; remove trailing text after it")
+// errTrailingText is the answer to a query the row cap cannot wrap: most
+// often text after it, but any statement that can't run as a subquery.
+var errTrailingText = errors.New("the query can't take the row cap: it must be one SELECT that works as a subquery, with nothing after it (not even a comment)")
 
 // SQL runs a read-only query over the table model of query.SQLHeader:
 // logs."<stream>", spans."<stream>" and "*" of each, built from the stored
