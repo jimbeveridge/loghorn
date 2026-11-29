@@ -57,6 +57,7 @@ func (w *webServer) store() *store.Store {
 func (w *webServer) close() {
 	if w != nil {
 		w.srv.Close()
+		w.st.Close()
 	}
 }
 
@@ -74,14 +75,14 @@ func startView(port int, cwd string, mode store.Mode, in config.Input) *webServe
 	if msg := repoConfigNotice(cwd, base); msg != "" {
 		fmt.Fprintln(os.Stderr, msg)
 	}
-	// Lines are rebuilt for display with the input config they were
-	// normalized with.
-	st := store.NewWithInput(mode, time.Time{}, in)
 	ln, err := web.Listen(port)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "loghorn:", err)
 		os.Exit(1)
 	}
+	// Lines are rebuilt for display with the input config they were
+	// normalized with.
+	st := store.NewWithInput(mode, time.Time{}, in)
 	handler := web.New(web.Options{
 		Store: st, ConfigBase: base,
 		PID: os.Getpid(), Cwd: cwd, Port: ln.Addr().(*net.TCPAddr).Port, Started: time.Now(),

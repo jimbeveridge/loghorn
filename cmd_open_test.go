@@ -131,6 +131,18 @@ func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 	}
 }
 
+// TestOpenViewCloseClosesTheStore: closing open's view closes its store too,
+// so DuckDB's spill folder goes with it.
+func TestOpenViewCloseClosesTheStore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ws := startView(0, t.TempDir(), store.ModeHistorical, config.Input{})
+	ws.close()
+	if _, err := ws.st.Info(); err == nil {
+		t.Fatal("store still open after the view closed")
+	}
+}
+
 // TestOpenViewUsesTheInputConfig: loghorn open's store rebuilds lines for
 // display with the input config the recorder normalized them with, so a
 // shown record matches its stored fields (review §5.3).
