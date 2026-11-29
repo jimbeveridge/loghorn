@@ -253,14 +253,46 @@ type sessionJSON struct {
 	Error string `json:"error,omitempty"`
 }
 
+// storeInfo is Store.Info, replaced by tests.
+var storeInfo = (*store.Store).Info
+
+// sessionInfoWait bounds how long /api/session waits for the counts:
+// sock.Probe gives the whole answer 2 s.
+const sessionInfoWait = time.Second
+
+// errStoreBusy is session's error when the counts took too long.
+var errStoreBusy = errors.New("the store is busy (archiving or a long query); counts unavailable")
+
+// sessionInfo is the store's Info, or errStoreBusy when the store's lock
+// keeps it waiting (the midnight archive waits behind a long query, and
+// every read waits behind the archive). The count goes on in the
+// background and is dropped.
+func (s *server) sessionInfo() (store.Info, error) {
+	type answer struct {
+		in  store.Info
+		err error
+	}
+	ch := make(chan answer, 1)
+	go func() {
+		in, err := storeInfo(s.o.Store)
+		ch <- answer{in, err}
+	}()
+	select {
+	case a := <-ch:
+		return a.in, a.err
+	case <-time.After(sessionInfoWait):
+		return store.Info{}, errStoreBusy
+	}
+}
+
 // session answers 200 with serve's identity even when the store can't be
 // read (counts zero, the reason in error): sock.Probe finds serve here.
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
-	in, err := s.o.Store.Info()
+	in, err := s.sessionInfo()
 	msg := ""
 	if err != nil {
 		msg = err.Error()
-		in = store.Info{Mode: in.Mode, RunStart: in.RunStart}
+		in = store.Info{Mode: s.o.Store.Mode(), RunStart: s.o.Store.RunStart()}
 	}
 	writeJSON(w, http.StatusOK, sessionJSON{Error: msg,
 		Mode: in.Mode, RunStart: timePtr(in.RunStart), Earliest: timePtr(in.Earliest),

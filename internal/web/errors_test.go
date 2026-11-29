@@ -121,3 +121,35 @@ func TestTooManyBucketsIsABadRequest(t *testing.T) {
 		t.Fatalf("%d %s, want 400 asking for a coarser bucket", resp.StatusCode, b)
 	}
 }
+
+// TestSessionAnswersWhileTheStoreIsBusy: a count that waits (the midnight
+// archive holds the store's lock while a long query runs) must not hold up
+// /api/session past sock.Probe's 2 s: it answers with serve's identity and
+// says the counts are missing.
+func TestSessionAnswersWhileTheStoreIsBusy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	release := make(chan struct{})
+	defer close(release)
+	old := storeInfo
+	storeInfo = func(*store.Store) (store.Info, error) { <-release; return store.Info{}, nil }
+	defer func() { storeInfo = old }()
+	st := store.New(store.ModeLive, time.Now())
+	defer st.Close()
+	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir(), PID: os.Getpid(), Port: 4380}))
+	defer srv.Close()
+	start := time.Now()
+	resp, err := srv.Client().Get(srv.URL + "/api/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got sessionJSON
+	json.NewDecoder(resp.Body).Decode(&got)
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Errorf("answered after %v", took)
+	}
+	if resp.StatusCode != http.StatusOK || got.PID != os.Getpid() || got.Error == "" {
+		t.Errorf("%d %+v, want 200 with the pid and an error", resp.StatusCode, got)
+	}
+}

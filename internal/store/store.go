@@ -260,6 +260,9 @@ func (s *Store) Info() (Info, error) {
 // RunStart is when this run began (zero for stored days); it reads nothing.
 func (s *Store) RunStart() time.Time { return s.runStart }
 
+// Mode is the store's mode; it reads nothing.
+func (s *Store) Mode() Mode { return s.mode }
+
 // Streams returns per-stream counts sorted by name, then source.
 func (s *Store) Streams() ([]StreamCount, error) {
 	defer s.read()()
