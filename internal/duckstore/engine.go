@@ -8,9 +8,7 @@ package duckstore
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -130,18 +128,23 @@ func (e *Engine) harden() error {
 		tmp = filepath.Join(dir, ".duckdb-tmp")
 	} else {
 		// In memory there is no data folder: spill to a folder of this
-		// engine's own under the system temp folder, not to .tmp in the
-		// working directory. DuckDB makes it only when it first spills, so a
-		// missing TMPDIR fails just that query, and Close removes it.
-		var b [8]byte
-		rand.Read(b[:])
-		t := filepath.Join(os.TempDir(), "loghorn-duckdb-"+hex.EncodeToString(b[:]))
-		e.tmpDir = t
-		dir, tmp = t+string(filepath.Separator), t
+		// engine's own (made 0700, so spilled records aren't readable by
+		// other users of a shared /tmp), removed at Close, not to .tmp in
+		// the working directory. When the system temp folder can't take it
+		// (TMPDIR missing or unwritable), the engine doesn't spill: a query
+		// past memory_limit fails, and nothing else does.
+		if t, err := os.MkdirTemp("", "loghorn-duckdb-"); err == nil {
+			e.tmpDir = t
+			dir, tmp = t+string(filepath.Separator), t
+		}
 	}
-	stmts = append(stmts,
-		"SET allowed_directories = ["+lit(dir)+"]",
-		"SET temp_directory = "+lit(tmp))
+	if dir == "" {
+		stmts = append(stmts, "SET temp_directory = ''")
+	} else {
+		stmts = append(stmts,
+			"SET allowed_directories = ["+lit(dir)+"]",
+			"SET temp_directory = "+lit(tmp))
+	}
 	// Last: once the configuration is locked, no SQL can undo the above.
 	// Nothing may SET anything after this (open's memory_limit runs first).
 	stmts = append(stmts, "SET enable_external_access = false", "SET lock_configuration = true")

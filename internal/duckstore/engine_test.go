@@ -404,10 +404,9 @@ func TestMemoryEngineSpillsToItsOwnTempDir(t *testing.T) {
 	}
 }
 
-// TestMemoryEngineOpensWithoutATempDir: the spill folder is DuckDB's to make
-// when it first spills, so a missing or unwritable TMPDIR fails only a query
-// that must spill, not every in-memory store, and nothing is left behind by
-// an engine that never spilled.
+// TestMemoryEngineOpensWithoutATempDir: a missing or unwritable TMPDIR turns
+// spilling off rather than failing every in-memory store (store.New panics
+// on that).
 func TestMemoryEngineOpensWithoutATempDir(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	e, err := OpenMemory(config.Input{}, nil)
@@ -419,8 +418,11 @@ func TestMemoryEngineOpensWithoutATempDir(t *testing.T) {
 	if err := e.DB().QueryRow("SELECT current_setting('temp_directory')").Scan(&dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("temp folder %s made before anything spilled: %v", dir, err)
+	if dir != "" {
+		t.Errorf("temp_directory %q, want spilling off", dir)
+	}
+	if _, err := e.DB().Exec("SELECT 1"); err != nil {
+		t.Fatal(err)
 	}
 }
 
