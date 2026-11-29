@@ -8,7 +8,9 @@ package duckstore
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,12 +130,12 @@ func (e *Engine) harden() error {
 		tmp = filepath.Join(dir, ".duckdb-tmp")
 	} else {
 		// In memory there is no data folder: spill to a folder of this
-		// engine's own, removed at Close, not to .tmp in the working
-		// directory.
-		t, err := os.MkdirTemp("", "loghorn-duckdb-")
-		if err != nil {
-			return fmt.Errorf("duckdb: temp folder: %w", err)
-		}
+		// engine's own under the system temp folder, not to .tmp in the
+		// working directory. DuckDB makes it only when it first spills, so a
+		// missing TMPDIR fails just that query, and Close removes it.
+		var b [8]byte
+		rand.Read(b[:])
+		t := filepath.Join(os.TempDir(), "loghorn-duckdb-"+hex.EncodeToString(b[:]))
 		e.tmpDir = t
 		dir, tmp = t+string(filepath.Separator), t
 	}
