@@ -2,6 +2,8 @@ package duckstore
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,6 +147,36 @@ func TestOutOfRangeTimeKeepsTheBatch(t *testing.T) {
 	var n, nulls int
 	if err := e.DB().QueryRow("SELECT count(*), count(*) FILTER (WHERE _time IS NULL) FROM loghorn_db.main.records").Scan(&n, &nulls); err != nil || n != 3 || nulls != 2 {
 		t.Fatalf("file holds %d records, %d without a time (%v); want 3 and 2", n, nulls, err)
+	}
+}
+
+// TestTimeBoundsAreDuckDBs: the bounds are what DuckDB stores, found by
+// probing the writer: 1678-01-01 is the first time it takes (anything
+// earlier is refused, which would skip the record), and MaxInt64 ns is
+// stored as infinity. Outside them the record is kept with a NULL time.
+func TestTimeBoundsAreDuckDBs(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	times := []time.Time{
+		time.Date(1677, 12, 31, 23, 59, 59, 999999999, time.UTC), // NULL
+		time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Unix(0, math.MaxInt64-1).UTC(),
+		time.Unix(0, math.MaxInt64).UTC(), // NULL
+	}
+	var recs []record.Record
+	for i, tm := range times {
+		r := logRec(t, "api", "s", ``)
+		r.Time = tm
+		recs = append(recs, withSeq(r, i+1))
+	}
+	addSync(t, e, recs...)
+	var n, nulls int
+	var kept string
+	err := e.DB().QueryRow(`SELECT count(*), count(*) FILTER (WHERE _time IS NULL),
+		coalesce(string_agg(epoch_ns(_time)::VARCHAR, ' ' ORDER BY _time), '') FROM loghorn_db.main.records`).Scan(&n, &nulls, &kept)
+	want := fmt.Sprint(times[1].UnixNano(), " ", times[2].UnixNano())
+	if err != nil || n != 4 || nulls != 2 || kept != want {
+		t.Fatalf("%d records, %d without a time, times %q (%v); want 4, 2, %q", n, nulls, kept, err, want)
 	}
 }
 

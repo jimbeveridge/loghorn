@@ -162,8 +162,8 @@ func nullStr(s string) any {
 // minTime and maxTime bound what _time (TIMESTAMP_NS) can hold. A time
 // outside them is stored as NULL, as a missing time is; _raw keeps it.
 var (
-	minTime = time.Unix(0, math.MinInt64+1).UTC()
-	maxTime = time.Unix(0, math.MaxInt64).UTC()
+	minTime = time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC) // earlier is refused, whole record and all
+	maxTime = time.Unix(0, math.MaxInt64-1).UTC()         // MaxInt64 ns is infinity
 )
 
 // TimeFits reports whether t is a real time _time can hold. A record whose
