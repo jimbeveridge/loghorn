@@ -218,6 +218,27 @@ func marked(dir string) bool {
 	return err == nil
 }
 
+// TestAddWhileClosingClearsTheMark: a record added after Close has begun is
+// not written, so the files no longer hold every record from text and are
+// not marked complete.
+func TestAddWhileClosingClearsTheMark(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	e.MarkComplete()
+	// What Close does, with an Add slipping in once closing is set.
+	e.mu.Lock()
+	e.closing = true
+	e.cond.Broadcast()
+	e.mu.Unlock()
+	e.Add(withSeq(logRec(t, "api", "s", ``), 1))
+	<-e.wdone
+	e.closeFiles()
+	e.closeDB()
+	if marked(dir) {
+		t.Error("files marked complete without a record added while closing")
+	}
+}
+
 // TestImportedMark: a clean Close of complete files marks them, beside the
 // database file; records kept out of the file this run (a full queue, a
 // failed write) leave them unmarked, and TakeImported clears the mark

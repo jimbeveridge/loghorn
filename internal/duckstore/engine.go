@@ -232,7 +232,9 @@ func (e *Engine) add(r record.Record, wait bool) {
 	}
 	e.added++
 	if e.closing {
+		// Not written: the files no longer hold every record (no mark).
 		e.committed++
+		e.skipped++
 		return
 	}
 	if len(e.queue) >= e.maxQueue {
