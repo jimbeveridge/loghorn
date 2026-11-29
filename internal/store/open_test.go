@@ -254,6 +254,27 @@ func TestImportedMarkClearedWhileOpen(t *testing.T) {
 	}
 }
 
+// TestImportedMarkWithoutTheDatabase: a mark left beside a database file that
+// was deleted (to start fresh) says nothing about the new, empty file, so the
+// text is imported again.
+func TestImportedMarkWithoutTheDatabase(t *testing.T) {
+	dir := textDir(t)
+	w := openStore(t, dir, ModeLive)
+	want := total(w.s)
+	w.s.Close()
+	if _, err := os.Stat(filepath.Join(dir, duckstore.ImportedFile)); err != nil {
+		t.Fatalf("a clean close left no mark: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, duckstore.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	again := openStore(t, dir, ModeLive)
+	defer again.s.Close()
+	if n := total(again.s); n != want || n == 0 {
+		t.Errorf("after deleting %s: %d records, want the %d in the text", duckstore.FileName, n, want)
+	}
+}
+
 // TestIDsAfterTheClockStepsBack: records stored for a later day while the
 // clock was ahead keep their ids when the clock comes back and reaches that
 // day again: the day's sequence continues from the stored ids (review §4).
