@@ -148,6 +148,7 @@ func TestOpenViewCloseClosesTheStore(t *testing.T) {
 // shown record matches its stored fields (review §5.3).
 func TestOpenViewUsesTheInputConfig(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	in := config.Input{Severity: config.SeverityNumeric}
 	ws := startView(0, t.TempDir(), store.ModeHistorical, in)
 	defer ws.srv.Close()
