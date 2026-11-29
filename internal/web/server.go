@@ -273,8 +273,9 @@ func (s *server) sessionInfo() (store.Info, error) {
 		err error
 	}
 	ch := make(chan answer, 1)
+	info := storeInfo
 	go func() {
-		in, err := storeInfo(s.o.Store)
+		in, err := info(s.o.Store)
 		ch <- answer{in, err}
 	}()
 	select {
