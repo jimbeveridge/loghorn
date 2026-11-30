@@ -42,7 +42,8 @@ must stay available so structure can be pulled out later.
   D-026 are superseded.
 - **D-031** adds `loghorn query -sql`: read-only SQL through serve over
   views in the CLI query spec's table model. **D-032**: search folds case
-  by Unicode rules.
+  by Unicode rules. **D-034**: each run's input config is kept in
+  `loghorn.runs.json`.
 - The author's review of this branch is fixed for §1 to §6;
   `docs/PROJECT_STATUS.md` lists the commits by section.
 - The Go query engine (`query.Run`) and `schema.Infer` are removed
@@ -61,6 +62,7 @@ must stay available so structure can be pulled out later.
 | Reads: `Relation` (JSON → typed per record), records, tallies | `internal/duckstore/read.go`, `sqltype.go` |
 | `loghorn.duckdb` (the `records` table, tallies) and the mark file `loghorn.duckdb.imported` | `internal/duckstore/files.go` |
 | Parquet archive of closed days, in `duckdb-archive/` | `internal/duckstore/archive.go` |
+| Each run's input config, `loghorn.runs.json` (D-034): used when a record is rebuilt or imported again | `internal/duckstore/runs.go`; remembered by `internal/serve/router.go` and `adopt.go` |
 | Store façade and modes; first import from text | `internal/store/store.go`, `internal/store/open.go` |
 | Query → SQL with today's semantics | `internal/query/sqlrun.go` (`RunSQL`) |
 | Where the store opens and closes: `loghorn serve` owns the DuckDB files in the data folder, opens them before binding, closes them before releasing the folder's lock | `internal/serve/serve.go` (`openStore`, `Close`) |

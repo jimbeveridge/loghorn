@@ -253,14 +253,47 @@ type sessionJSON struct {
 	Error string `json:"error,omitempty"`
 }
 
+// storeInfo is Store.Info, replaced by tests.
+var storeInfo = (*store.Store).Info
+
+// sessionInfoWait bounds how long /api/session waits for the counts:
+// sock.Probe gives the whole answer 2 s.
+const sessionInfoWait = time.Second
+
+// errStoreBusy is session's error when the counts took too long.
+var errStoreBusy = errors.New("the store is busy (archiving or a long query); counts unavailable")
+
+// sessionInfo is the store's Info, or errStoreBusy when the store's lock
+// keeps it waiting (the midnight archive waits behind a long query, and
+// every read waits behind the archive). The count goes on in the
+// background and is dropped.
+func (s *server) sessionInfo() (store.Info, error) {
+	type answer struct {
+		in  store.Info
+		err error
+	}
+	ch := make(chan answer, 1)
+	info := storeInfo
+	go func() {
+		in, err := info(s.o.Store)
+		ch <- answer{in, err}
+	}()
+	select {
+	case a := <-ch:
+		return a.in, a.err
+	case <-time.After(sessionInfoWait):
+		return store.Info{}, errStoreBusy
+	}
+}
+
 // session answers 200 with serve's identity even when the store can't be
 // read (counts zero, the reason in error): sock.Probe finds serve here.
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
-	in, err := s.o.Store.Info()
+	in, err := s.sessionInfo()
 	msg := ""
 	if err != nil {
 		msg = err.Error()
-		in = store.Info{Mode: in.Mode, RunStart: in.RunStart}
+		in = store.Info{Mode: s.o.Store.Mode(), RunStart: s.o.Store.RunStart()}
 	}
 	writeJSON(w, http.StatusOK, sessionJSON{Error: msg,
 		Mode: in.Mode, RunStart: timePtr(in.RunStart), Earliest: timePtr(in.Earliest),
@@ -511,6 +544,11 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.o.Store.Query(r.Context(), sch, q, s.o.Now())
+	if errors.Is(err, query.ErrTooManyBuckets) {
+		// The one request error that depends on the records found.
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		// Validate has refused what the request got wrong; what fails
 		// here is the engine.

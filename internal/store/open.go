@@ -151,9 +151,10 @@ func (s *Store) importText(o Options, today int) (n int, complete bool) {
 	return after - before, complete
 }
 
-// load reads text files of day into s, ids carrying that day. A day is
-// read on its own, so its untimed records take times from that day only:
-// leading ones the day's first time, and with none they stay untimed.
+// load reads text files of day into s, ids carrying that day, each run's
+// records with its remembered input config. A day is read on its own, so
+// its untimed records take times from that day only: leading ones the
+// day's first time, and with none they stay untimed.
 func (s *Store) load(paths []string, day int, in config.Input) error {
 	s.mu.Lock()
 	s.last, s.pending = time.Time{}, nil
@@ -173,7 +174,7 @@ func (s *Store) load(paths []string, day int, in config.Input) error {
 			l := bytes.Clone(rec)
 			if r, ok := record.NormalizeSpan(l); ok {
 				s.add(r, time.Time{}, day, true)
-			} else if r, ok := record.Normalize(p.ParseLine(l), in); ok {
+			} else if r, ok := s.parse(p, in, l); ok {
 				s.add(r, time.Time{}, day, true)
 			}
 		})

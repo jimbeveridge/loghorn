@@ -23,6 +23,7 @@ func (s *Server) adopt() {
 		if in == (config.Input{}) {
 			in = s.o.Config.Input
 		}
+		s.st.RememberRun(p.Meta.RunID, in)
 		rec := recorder.New(recorder.Options{
 			Sink: taggedSink(s.sink, p.Meta.Service, p.Meta.RunID), Store: s.st, Input: in, Service: p.Meta.Service,
 		})

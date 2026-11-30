@@ -53,6 +53,7 @@ type Engine struct {
 	wc        *sql.Conn // the writer's connection
 	in        config.Input
 	parser    *adapter.Parser // for in; stateless, so shared by rebuilds
+	runs      *runInputs      // each run's own input (RunsFile)
 	warn      func(string)
 
 	mu        sync.Mutex
@@ -128,18 +129,23 @@ func (e *Engine) harden() error {
 		tmp = filepath.Join(dir, ".duckdb-tmp")
 	} else {
 		// In memory there is no data folder: spill to a folder of this
-		// engine's own, removed at Close, not to .tmp in the working
-		// directory.
-		t, err := os.MkdirTemp("", "loghorn-duckdb-")
-		if err != nil {
-			return fmt.Errorf("duckdb: temp folder: %w", err)
+		// engine's own (made 0700, so spilled records aren't readable by
+		// other users of a shared /tmp), removed at Close, not to .tmp in
+		// the working directory. When the system temp folder can't take it
+		// (TMPDIR missing or unwritable), the engine doesn't spill: a query
+		// past memory_limit fails, and nothing else does.
+		if t, err := os.MkdirTemp("", "loghorn-duckdb-"); err == nil {
+			e.tmpDir = t
+			dir, tmp = t+string(filepath.Separator), t
 		}
-		e.tmpDir = t
-		dir, tmp = t+string(filepath.Separator), t
 	}
-	stmts = append(stmts,
-		"SET allowed_directories = ["+lit(dir)+"]",
-		"SET temp_directory = "+lit(tmp))
+	if dir == "" {
+		stmts = append(stmts, "SET temp_directory = ''")
+	} else {
+		stmts = append(stmts,
+			"SET allowed_directories = ["+lit(dir)+"]",
+			"SET temp_directory = "+lit(tmp))
+	}
 	// Last: once the configuration is locked, no SQL can undo the above.
 	// Nothing may SET anything after this (open's memory_limit runs first).
 	stmts = append(stmts, "SET enable_external_access = false", "SET lock_configuration = true")
@@ -172,6 +178,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 		warned: map[string]bool{}}
 	e.cond = sync.NewCond(&e.mu)
 	e.maxQueue = MaxQueue
+	e.loadRuns("")
 	if err := e.exec("SET memory_limit = " + lit(memoryLimit)); err != nil {
 		e.closeDB()
 		return nil, err
@@ -227,7 +234,9 @@ func (e *Engine) add(r record.Record, wait bool) {
 	}
 	e.added++
 	if e.closing {
+		// Not written: the files no longer hold every record (no mark).
 		e.committed++
+		e.skipped++
 		return
 	}
 	if len(e.queue) >= e.maxQueue {

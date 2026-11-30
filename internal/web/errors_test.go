@@ -2,9 +2,11 @@ package web
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -83,5 +85,71 @@ func TestSessionAnswersWhenCountFails(t *testing.T) {
 	}
 	if got.Socket == "" || got.DataDir == "" || got.Version == "" || got.Mode == "" || got.RunStart == nil || got.Count != 0 {
 		t.Errorf("identity incomplete: %+v", got)
+	}
+}
+
+// TestTooManyBucketsIsABadRequest: how many buckets a graph needs depends on
+// the records found, so Validate can't refuse it; it is still the request's
+// fault (pick a coarser bucket), so it answers 400, not 500.
+func TestTooManyBucketsIsABadRequest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	log := filepath.Join(t.TempDir(), "two.log")
+	lines := `{"severity":"INFO","time":"2026-11-17T17:00:00Z","logging.googleapis.com/labels":{"schema":"app"},"message":"a"}
+{"severity":"INFO","time":"2026-11-17T19:00:00Z","logging.googleapis.com/labels":{"schema":"app"},"message":"b"}
+`
+	if err := os.WriteFile(log, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(store.ModeHistorical, time.Time{})
+	defer st.Close()
+	if err := store.Preload(st, []string{log}, config.Input{}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir()}))
+	defer srv.Close()
+	req, _ := http.NewRequest("POST", srv.URL+"/api/query",
+		strings.NewReader(`{"stream":"app","source":"log","range":{"from":"all"},"view":"graph","bucket":"1s"}`))
+	req.Header.Set("Origin", srv.URL)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(b), "coarser") {
+		t.Fatalf("%d %s, want 400 asking for a coarser bucket", resp.StatusCode, b)
+	}
+}
+
+// TestSessionAnswersWhileTheStoreIsBusy: a count that waits (the midnight
+// archive holds the store's lock while a long query runs) must not hold up
+// /api/session past sock.Probe's 2 s: it answers with serve's identity and
+// says the counts are missing.
+func TestSessionAnswersWhileTheStoreIsBusy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	release := make(chan struct{})
+	defer close(release)
+	old := storeInfo
+	storeInfo = func(*store.Store) (store.Info, error) { <-release; return store.Info{}, nil }
+	defer func() { storeInfo = old }()
+	st := store.New(store.ModeLive, time.Now())
+	defer st.Close()
+	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir(), PID: os.Getpid(), Port: 4380}))
+	defer srv.Close()
+	start := time.Now()
+	resp, err := srv.Client().Get(srv.URL + "/api/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got sessionJSON
+	json.NewDecoder(resp.Body).Decode(&got)
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Errorf("answered after %v", took)
+	}
+	if resp.StatusCode != http.StatusOK || got.PID != os.Getpid() || got.Error == "" {
+		t.Errorf("%d %+v, want 200 with the pid and an error", resp.StatusCode, got)
 	}
 }

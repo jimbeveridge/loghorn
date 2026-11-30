@@ -36,6 +36,7 @@ func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, erro
 		e.closeDB()
 		return nil, err
 	}
+	e.loadRuns(filepath.Join(o.Dir, RunsFile))
 	if err := e.loadArchives(); err != nil {
 		e.closeDB()
 		return nil, err
@@ -81,13 +82,19 @@ const ImportedFile = FileName + ".imported"
 // TakeImported reports whether dir's files are marked as holding every
 // record, and clears the mark. Until a clean Close sets it again, a crash,
 // a failed write or a session kept in memory leaves it cleared, so the next
-// open imports the text again. A mark that can't be cleared counts as unset.
+// open imports the text again. A mark that can't be cleared counts as unset,
+// and so does a mark without its database file (deleted to start fresh):
+// the file opened next is a new, empty one.
 func TakeImported(dir string) bool {
 	path := filepath.Join(dir, ImportedFile)
 	if _, err := os.Stat(path); err != nil {
 		return false
 	}
-	return os.Remove(path) == nil
+	if os.Remove(path) != nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, FileName))
+	return err == nil
 }
 
 // MarkComplete says the files hold every record from text, so a clean Close

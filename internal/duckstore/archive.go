@@ -165,6 +165,7 @@ func (e *Engine) archiveAtMidnight(batch []record.Record) {
 
 func (e *Engine) archive(today int) error {
 	e.arch.lastDay = max(e.arch.lastDay, today)
+	e.expireRuns(today - e.files.KeepDays)
 	if e.failed {
 		return nil // the files aren't being written: leave them be
 	}

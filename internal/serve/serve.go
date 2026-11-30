@@ -3,9 +3,11 @@
 // data folder, and serves the web page and its API on TCP and on the unix
 // socket clients find it by.
 //
-// Start takes the data folder's lock, binds every listener, and only then
-// starts serving, so a second serve, a port in use or a live socket fails
-// before anything is served or written there. serve never forks: whoever
+// Start takes the data folder's lock, opens the store (importing the text
+// logs if it must), binds every listener, and only then starts serving. A
+// second serve fails before anything is written; a port in use or a live
+// socket fails before anything is served, though the store may have
+// imported and archived by then. serve never forks: whoever
 // started it (a terminal, launchd, systemd) owns its lifetime and stops it
 // with SIGTERM, which ends in Close.
 package serve
@@ -127,7 +129,9 @@ func Start(o Options) (*Server, error) {
 	// then nothing is bound, so run and status find serve not running at
 	// once, rather than a socket that accepts and never answers.
 	if w, err := logs.Companion(logfile.SpansBase, logfile.SpansSuffix); err != nil {
-		s.logf("span file: %v; spans are kept in memory only", err)
+		// Spans still go to DuckDB, but with no text copy: the import
+		// after a crash (D-027) can't bring them back.
+		s.logf("span file: %v; spans are stored in DuckDB only, so a crash loses them", err)
 	} else {
 		s.spans = w
 	}
@@ -286,6 +290,7 @@ func (s *Server) openStore() {
 	}
 	s.logf("DuckDB: %v; records are kept in memory only", err)
 	s.st = store.NewWithInput(store.ModeLive, s.o.Now(), s.o.Config.Input)
+	s.st.LoadRuns(s.o.DataDir)
 	s.preload()
 }
 
@@ -320,7 +325,9 @@ func (s *Server) spanSink() func(line []byte) {
 	return func(line []byte) {
 		if s.spans != nil {
 			if err := s.spans.Write(line); err != nil {
-				once.Do(func() { s.logf("span file stopped: %v", err) })
+				once.Do(func() {
+					s.logf("span file stopped: %v; later spans are stored in DuckDB only, so a crash loses them", err)
+				})
 			}
 		}
 		if r, ok := record.NormalizeSpan(line); ok {

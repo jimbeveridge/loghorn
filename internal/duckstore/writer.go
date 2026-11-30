@@ -13,6 +13,7 @@ import (
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
+	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -144,12 +145,17 @@ func firstLine(err error) string {
 }
 
 // rebuild turns a stored _raw back into its record's fields, the same way
-// the record was first built.
+// the record was first built: with its run's input config (see InputFor).
 func (e *Engine) rebuild(source string, raw []byte) (record.Record, bool) {
 	if source == record.SourceOtel {
 		return record.NormalizeSpan(raw)
 	}
-	return record.Normalize(e.parser.ParseLine(raw), e.in)
+	in := e.InputFor(raw)
+	p := e.parser
+	if in != e.in {
+		p = adapter.New(in)
+	}
+	return record.Normalize(p.ParseLine(raw), in)
 }
 
 func nullStr(s string) any {
@@ -162,8 +168,8 @@ func nullStr(s string) any {
 // minTime and maxTime bound what _time (TIMESTAMP_NS) can hold. A time
 // outside them is stored as NULL, as a missing time is; _raw keeps it.
 var (
-	minTime = time.Unix(0, math.MinInt64+1).UTC()
-	maxTime = time.Unix(0, math.MaxInt64).UTC()
+	minTime = time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC) // earlier is refused, whole record and all
+	maxTime = time.Unix(0, math.MaxInt64-1).UTC()         // MaxInt64 ns is infinity
 )
 
 // TimeFits reports whether t is a real time _time can hold. A record whose

@@ -404,6 +404,28 @@ func TestMemoryEngineSpillsToItsOwnTempDir(t *testing.T) {
 	}
 }
 
+// TestMemoryEngineOpensWithoutATempDir: a missing or unwritable TMPDIR turns
+// spilling off rather than failing every in-memory store (store.New panics
+// on that).
+func TestMemoryEngineOpensWithoutATempDir(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	e, err := OpenMemory(config.Input{}, nil)
+	if err != nil {
+		t.Fatalf("OpenMemory with a missing TMPDIR: %v", err)
+	}
+	defer e.Close()
+	var dir string
+	if err := e.DB().QueryRow("SELECT current_setting('temp_directory')").Scan(&dir); err != nil {
+		t.Fatal(err)
+	}
+	if dir != "" {
+		t.Errorf("temp_directory %q, want spilling off", dir)
+	}
+	if _, err := e.DB().Exec("SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestRowRetryStopsOnSameError: when DuckDB refuses a batch everywhere and
 // its first two rows alone fail the same way, the fault isn't in the rows:
 // the batch is skipped (and counted) without a row-by-row retry, and each

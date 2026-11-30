@@ -2,6 +2,8 @@ package duckstore
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,6 +150,36 @@ func TestOutOfRangeTimeKeepsTheBatch(t *testing.T) {
 	}
 }
 
+// TestTimeBoundsAreDuckDBs: the bounds are what DuckDB stores, found by
+// probing the writer: 1678-01-01 is the first time it takes (anything
+// earlier is refused, which would skip the record), and MaxInt64 ns is
+// stored as infinity. Outside them the record is kept with a NULL time.
+func TestTimeBoundsAreDuckDBs(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	times := []time.Time{
+		time.Date(1677, 12, 31, 23, 59, 59, 999999999, time.UTC), // NULL
+		time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Unix(0, math.MaxInt64-1).UTC(),
+		time.Unix(0, math.MaxInt64).UTC(), // NULL
+	}
+	var recs []record.Record
+	for i, tm := range times {
+		r := logRec(t, "api", "s", ``)
+		r.Time = tm
+		recs = append(recs, withSeq(r, i+1))
+	}
+	addSync(t, e, recs...)
+	var n, nulls int
+	var kept string
+	err := e.DB().QueryRow(`SELECT count(*), count(*) FILTER (WHERE _time IS NULL),
+		coalesce(string_agg(epoch_ns(_time)::VARCHAR, ' ' ORDER BY _time), '') FROM loghorn_db.main.records`).Scan(&n, &nulls, &kept)
+	want := fmt.Sprint(times[1].UnixNano(), " ", times[2].UnixNano())
+	if err != nil || n != 4 || nulls != 2 || kept != want {
+		t.Fatalf("%d records, %d without a time, times %q (%v); want 4, 2, %q", n, nulls, kept, err, want)
+	}
+}
+
 // TestBadRowSkipsOnlyItself: a row DuckDB refuses for its data, in memory
 // as well as in the file, is skipped with a warning; the rest of the batch
 // is stored, the files stay in use (review §1.1), and the row isn't counted
@@ -184,6 +216,27 @@ func TestBadRowSkipsOnlyItself(t *testing.T) {
 func marked(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, ImportedFile))
 	return err == nil
+}
+
+// TestAddWhileClosingClearsTheMark: a record added after Close has begun is
+// not written, so the files no longer hold every record from text and are
+// not marked complete.
+func TestAddWhileClosingClearsTheMark(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	e.MarkComplete()
+	// What Close does, with an Add slipping in once closing is set.
+	e.mu.Lock()
+	e.closing = true
+	e.cond.Broadcast()
+	e.mu.Unlock()
+	e.Add(withSeq(logRec(t, "api", "s", ``), 1))
+	<-e.wdone
+	e.closeFiles()
+	e.closeDB()
+	if marked(dir) {
+		t.Error("files marked complete without a record added while closing")
+	}
 }
 
 // TestImportedMark: a clean Close of complete files marks them, beside the

@@ -254,6 +254,27 @@ func TestImportedMarkClearedWhileOpen(t *testing.T) {
 	}
 }
 
+// TestImportedMarkWithoutTheDatabase: a mark left beside a database file that
+// was deleted (to start fresh) says nothing about the new, empty file, so the
+// text is imported again.
+func TestImportedMarkWithoutTheDatabase(t *testing.T) {
+	dir := textDir(t)
+	w := openStore(t, dir, ModeLive)
+	want := total(w.s)
+	w.s.Close()
+	if _, err := os.Stat(filepath.Join(dir, duckstore.ImportedFile)); err != nil {
+		t.Fatalf("a clean close left no mark: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, duckstore.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	again := openStore(t, dir, ModeLive)
+	defer again.s.Close()
+	if n := total(again.s); n != want || n == 0 {
+		t.Errorf("after deleting %s: %d records, want the %d in the text", duckstore.FileName, n, want)
+	}
+}
+
 // TestIDsAfterTheClockStepsBack: records stored for a later day while the
 // clock was ahead keep their ids when the clock comes back and reaches that
 // day again: the day's sequence continues from the stored ids (review §4).
@@ -279,5 +300,57 @@ func TestIDsAfterTheClockStepsBack(t *testing.T) {
 	got := seqs(s)
 	if len(got) != 2 || got[0] == got[1] {
 		t.Fatalf("ids %v, want two distinct", got)
+	}
+}
+
+const (
+	runID   = "20261123T100000Z-ab12"
+	runText = `{"loghorn.run.id":"` + runID + `","timestamp":"2026-11-23T10:00:00Z","severity":"ERROR","message":"m","labels":{"schema":"api"}}`
+)
+
+var numericIn = config.Input{Severity: config.SeverityNumeric}
+
+func storedSeverity(t *testing.T, s *Store) string {
+	t.Helper()
+	var sev string
+	if err := s.e.DB().QueryRow("SELECT severity FROM all_records").Scan(&sev); err != nil {
+		t.Fatal(err)
+	}
+	return sev
+}
+
+// TestImportUsesTheRunsInput: after a crash, a run's records are imported
+// from text with the input config the run built them with, not serve's
+// (independent review #1).
+func TestImportUsesTheRunsInput(t *testing.T) {
+	dir := t.TempDir()
+	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour), runText)
+	w := openStore(t, dir, ModeLive)
+	w.s.RememberRun(runID, numericIn)
+	w.s.Close()
+	os.Remove(filepath.Join(dir, duckstore.ImportedFile)) // as after a crash
+	again := openStore(t, dir, ModeLive)
+	defer again.s.Close()
+	if got := storedSeverity(t, again.s); got != "DEFAULT" {
+		t.Errorf("re-imported severity %q, want the run's DEFAULT", got)
+	}
+}
+
+// TestPreloadUsesTheRunsInput: serve's memory fallback reads the runs file
+// and preloads the text with each run's input config.
+func TestPreloadUsesTheRunsInput(t *testing.T) {
+	dir := t.TempDir()
+	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour), runText)
+	w := openStore(t, dir, ModeLive)
+	w.s.RememberRun(runID, numericIn)
+	w.s.Close()
+	s := NewWithInput(ModeLive, dayNow, config.Input{})
+	defer s.Close()
+	s.LoadRuns(dir)
+	if err := Preload(s, []string{filepath.Join(dir, "loghorn.log")}, config.Input{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedSeverity(t, s); got != "DEFAULT" {
+		t.Errorf("preloaded severity %q, want the run's DEFAULT", got)
 	}
 }
