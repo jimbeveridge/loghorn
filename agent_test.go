@@ -33,6 +33,9 @@ func TestAgentEnv(t *testing.T) {
 
 func TestServeRefusesAgent(t *testing.T) {
 	e := newServeEnv(t)
+	// Build first: this is often the package's first binary test, and a cgo
+	// build on a CI runner can take longer than the timeout below.
+	buildLoghorn(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := e.cmd(t, ctx, "serve", "-web-port", "0", "-otlp-http-port", "0", "-otlp-grpc-port", "0")

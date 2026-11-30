@@ -129,8 +129,15 @@ func TestStartServesSessionAndWeb(t *testing.T) {
 	if sess.DataDir != o.DataDir || sess.Socket != o.Socket || sess.Port == 0 || sess.OTLPPort == 0 || sess.Version != "test" {
 		t.Fatalf("session = %+v", sess)
 	}
-	if sess != s.Session() {
-		t.Fatalf("Probe %+v != Session %+v", sess, s.Session())
+	// Started crosses JSON, which drops the monotonic reading and the
+	// Local location, so compare it with Equal and the rest with ==.
+	want := s.Session()
+	if !sess.Started.Equal(want.Started) {
+		t.Fatalf("Probe started %v != Session started %v", sess.Started, want.Started)
+	}
+	sess.Started = want.Started
+	if sess != want {
+		t.Fatalf("Probe %+v != Session %+v", sess, want)
 	}
 	resp, err := http.Get(sess.WebURL() + "api/streams")
 	if err != nil {

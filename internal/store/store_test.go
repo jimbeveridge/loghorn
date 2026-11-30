@@ -287,6 +287,9 @@ func TestKindsConcurrentAdd(t *testing.T) {
 		s.Kinds("otel", "*", time.Time{}, time.Time{})
 		select {
 		case <-done:
+			// A read waits only briefly for the writer (catchUp), so the
+			// final count must flush first or it may see a partial table.
+			s.Flush()
 			if k, _, _ := s.Kinds("otel", "*", time.Time{}, time.Time{}); k[0].Count != 10000 {
 				t.Fatalf("final count %v", k)
 			}
