@@ -242,6 +242,74 @@ tidy` raises the `go` directive automatically.
   several simple filters instead of hardcoded code.
 - Per-filter `notify` action flags (alerting driven by named filters).
 
+## Competitive gaps  ·  planned
+
+Ranked from the competitor survey in [COMPETITORS.md](../COMPETITORS.md) (2026-11-24):
+what loghorn lacks that local-dev rivals have, ordered by how much each gap costs loghorn
+against them in the dev loop. Two ranked lists, one per kind of data. Where an item
+overlaps an earlier section or a spec, it says so.
+
+### Non-OTel logs (raw and structured)
+
+1. **Text-format parsers** — glog/klog, logfmt, Go `slog`/zap text, Python `logging`,
+   nginx/Apache access logs; detected per stream, giving time, severity, file:line and
+   message fields. The first rung of the raw → structured → OTel ladder has no fields
+   today, and lnav ships dozens of formats. Extends "Additional format adapters" below.
+2. **Multi-line grouping** — Java, Python and Go panic stack traces kept as one record,
+   so failure detection and `-filter` don't show a traceback as dozens of lines. The v1
+   item above.
+3. **Live auto-refresh** of Samples while the child runs (Logdy, Dozzle, lnav, Seq,
+   Aspire). A todo in `docs/features.md`.
+4. **User-defined extraction patterns and a regex filter op** — a pattern with named
+   captures becomes typed fields, saved in `fields-log.toml` (lnav custom formats, Loki
+   `pattern`/`regexp`, Logdy parsers). Covers in-house formats #1 can't anticipate.
+5. **Surrounding context** — the N lines around a record from the same run, ignoring the
+   current filters (lnav, Seq, Kibana). Raw logs with no request IDs have only time order
+   for context.
+6. **Request timeline without traces** — pivot on `requestId`, `trace` or `X-Request-ID`
+   to see one request's whole story as a timeline or pseudo-waterfall. Gives the
+   structured rung a taste of tracing, motivating the climb to OTel. The v1 correlated
+   request view, brought to the web page.
+7. **Log pattern clustering** — group lines by template ("4,000 lines are 12 messages")
+   with counts and first/last seen (Loki patterns, Datadog, Tayga). Rare in local tools.
+8. **Discover-style overview** — a volume histogram by severity above Samples, and a
+   top-values facet per field (Kibana, ClickStack, Seq). Includes "Value suggestions"
+   from `docs/features.md`.
+9. **Compare runs** — errors and messages new in this run against the previous one.
+   Unique to loghorn's run model; `docs/features.md` lists Compare with "previous run"
+   as the useful shift.
+10. **More ingest sources** — `loghorn tail <file>` and Docker/compose container logs
+    (Dozzle, lnav, Logdy `follow`), for dependencies `run --` can't wrap.
+
+### OTel
+
+1. ~~**OTLP/gRPC receiver on 4317**~~ — **done** (`db81dcb`, `ea56576` for `run -grpc`).
+2. **MCP server** — query, trace and aggregate data, logs included, for coding agents
+   (Aspire, Kopai, otelite, Spotlight). Builds on the `query` CLI and the draft
+   `docs/superpowers/specs/2026-11-26-otel-sql-tables-design.md`.
+3. **Live refresh of spans and traces** — hit an endpoint and its trace appears (Aspire,
+   otel-desktop-viewer, otel-tui, Spotlight). Deferred in the waterfall spec.
+4. **Errors view** — `exception` events grouped by type and top stack frame, with count,
+   first/last seen and example traces (Spotlight/Sentry, SigNoz, Aspire).
+5. **Metrics ingestion** — store and graph at least runtime and HTTP histograms; `serve`
+   discards metrics today, while every local OTel rival accepts them.
+6. **BubbleUp on the heatmap** — select slow cells, see which attribute values differ
+   from the baseline (Honeycomb). Turns "that's slow" into "it's slow when `tenant=x`";
+   no local tool has it.
+7. **Run-over-run regression** — per-operation p50/p95 against the previous run, plus a
+   diff of two traces (Jaeger compare; trace diff deferred in the aggregate spec). Shares
+   plumbing with log item 9.
+8. **Problem detection across traces** — N+1 queries, serial queries, repeated identical
+   calls and slow DB statements, listed per endpoint (Sentry performance issues, Digma,
+   spaniel). Grows from the serial-queries chip.
+9. **Service map** — dependency graph from client/server and producer/consumer spans,
+   with rate and errors per edge (Jaeger, SigNoz, Aspire).
+10. **Flame graph** for a trace and the aggregate, and following span links (Jaeger,
+    Tempo, SigNoz). Deferred in both specs.
+
+Outside both lists: a Homebrew tap and prebuilt release binaries, which every new rival
+ships. Draft spec: `docs/superpowers/specs/2026-11-27-release-packaging-design.md`.
+
 ## Post-MVP horizon  ·  later
 
 - Additional format adapters beyond LogEntry + raw text (the `Adapter` interface is the seam).

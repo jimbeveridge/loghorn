@@ -33,14 +33,16 @@ off on its own.
 Requires Go 1.25 or newer.
 
 ```sh
-go install github.com/jimbeveridge/loghorn@latest
+go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
 
 loghorn serve                 # once, in its own terminal: the local store
 loghorn run -- npm run dev    # your dev server, output unchanged, everything recorded
 loghorn ui                    # open the explorer in your browser
 ```
 
-From a checkout, `go build -o loghorn .` instead of `go install`.
+From a checkout, `go build -trimpath -ldflags="-s -w" -o loghorn .` instead of
+`go install`. The flags drop debug information and cut the binary from about 99 MB to
+76 MB; leave them off for a debug build.
 
 Your command's output reaches the terminal exactly as before: colours, prompts and
 `Ctrl-C` all behave normally. If your app already sends OpenTelemetry, `run` points it
