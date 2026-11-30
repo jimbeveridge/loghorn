@@ -48,3 +48,6 @@ go.work.sum
 /loghorn-*.log
 /loghorn.lock
 .claude/worktrees/
+
+# macOS Finder metadata
+.DS_Store
