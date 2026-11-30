@@ -35,6 +35,9 @@
   tests run under one. Binary tests must append `noAgent` to the command's
   environment, as `loghornCmd` and `serveEnv.environ` do; a hand smoke test
   of `serve` needs `LOGHORN_ALLOW_AGENT=1`.
+- gRPC exporters retry `Unavailable` for about a minute. An e2e test child
+  that may hit the wrong port (or a closed one) needs a bounded context, or
+  the test waits out the retries.
 - The web handler maps an empty query service to `default`, and records from
   `run` carry the run's service, so a hand-written `/?q=` that should see
   them needs `"service":"*"` (or the service).
@@ -148,6 +151,9 @@ Test it with no `.git` and with `HOME` as an ancestor of the start directory
 (see `schema.FindConfigDir`).
 
 ## DuckDB from tests and tools
+
+loghorn needs cgo (DuckDB), so `CGO_ENABLED=0 go build ./...` fails on every
+commit. A no-cgo check can cover only packages that don't import DuckDB.
 
 Unset `AI_AGENT` in the environment of any `duckdb` process loghorn runs:
 DuckDB's agent mode changes the `-json` output (see
