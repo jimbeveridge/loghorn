@@ -1288,7 +1288,7 @@ function clearResults() {
   forgetHeatSelection();
   drawHeat();
   $("more").hidden = true;
-  $("top-note").hidden = true;
+  $("cut-note").hidden = true;
   $("summary").textContent = "no " + (state.source === "otel" ? "spans" : "log records") + " in range";
 }
 
@@ -1496,7 +1496,7 @@ function shownTable() {
 function renderResult(result) {
   const view = result.view || "samples";
   $("more").hidden = true; // render shows it for a samples batch that has more
-  $("top-note").hidden = true; // renderTable shows it when Top cut the groups
+  $("cut-note").hidden = true; // shown when Top or Rows left rows out
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
   if (view === "table") renderTable(result);
@@ -1557,7 +1557,7 @@ function renderTable(result) {
   $("summary").textContent = foot;
   // Under the last row too: the summary is easy to miss, and a group that
   // ranks below Top looks absent rather than cut.
-  const note = $("top-note");
+  const note = $("cut-note");
   note.hidden = !result.truncated;
   if (result.truncated) {
     note.textContent = "Showing the top " + result.rows.length.toLocaleString() + " of " + n.toLocaleString() +
@@ -1625,8 +1625,9 @@ function appendRows(rows, columns) {
   }
 }
 
-// renderSamplesFooter shows the counts, and the batch buttons: Load next
-// while the sorted matches go on past this batch, First after the first.
+// renderSamplesFooter shows the counts, the note under the last row, and the
+// batch buttons: Load next while the sorted matches go on past this batch,
+// First after the first.
 function renderSamplesFooter(result) {
   const off = result.offset || 0;
   const shown = result.rows.length;
@@ -1641,7 +1642,11 @@ function renderSamplesFooter(result) {
     const next = Math.min(state.limit || DEFAULT_LIMIT, result.matched - off - shown);
     $("more-btn").textContent = "Load next " + next.toLocaleString() + " ▶";
   }
-  $("more-range").textContent = span + " of " + result.matched.toLocaleString();
+  // Under the last row: rows past this batch are easy to miss in the summary.
+  const note = $("cut-note");
+  note.hidden = !result.truncated && !off;
+  note.textContent = "Showing records " + span + " of " + result.matched.toLocaleString() + "." +
+    (result.truncated ? " Raise Rows or load the next batch to see more." : "");
 }
 
 // loadBatch replaces the rows with the batch at offset (the next one, or
