@@ -13,6 +13,7 @@ import (
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
+	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -144,12 +145,17 @@ func firstLine(err error) string {
 }
 
 // rebuild turns a stored _raw back into its record's fields, the same way
-// the record was first built.
+// the record was first built: with its run's input config (see InputFor).
 func (e *Engine) rebuild(source string, raw []byte) (record.Record, bool) {
 	if source == record.SourceOtel {
 		return record.NormalizeSpan(raw)
 	}
-	return record.Normalize(e.parser.ParseLine(raw), e.in)
+	in := e.InputFor(raw)
+	p := e.parser
+	if in != e.in {
+		p = adapter.New(in)
+	}
+	return record.Normalize(p.ParseLine(raw), in)
 }
 
 func nullStr(s string) any {

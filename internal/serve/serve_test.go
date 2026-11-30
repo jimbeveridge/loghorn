@@ -456,18 +456,31 @@ func TestStoreClosesBeforeTheFolderLock(t *testing.T) {
 // TestFallbackStoreUsesTheInputConfig: when loghorn.duckdb can't be
 // opened, serve keeps records in memory, and that store rebuilds lines with
 // the configured input, as they were normalized, so a shown record matches
-// its stored fields (review §5.3).
+// its stored fields (review §5.3). A run's records follow the run's own
+// input instead (D-034).
 func TestFallbackStoreUsesTheInputConfig(t *testing.T) {
 	o := testOpts(t)
 	o.Config.Input.Severity = config.SeverityNumeric
 	if err := os.WriteFile(filepath.Join(o.DataDir, "loghorn.duckdb"), []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(o.DataDir, "loghorn.log"), []byte(`{"labels":{"schema":"web"},"severity":"ERROR","message":"text"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s := start(t, o)
-	ship(s, "api", "r1", `{"labels":{"schema":"web"},"severity":"ERROR","message":"m"}`)
-	waitFor(t, "the record", func() bool { return len(records(s)) == 1 })
-	if sev := records(s)[0].Fields["severity"]; sev != "DEFAULT" {
-		t.Errorf("severity %v; with severity = numeric the text ERROR is DEFAULT", sev)
+	ship(s, "api", "r1", `{"labels":{"schema":"web"},"severity":"ERROR","message":"run"}`) // the run's input: severity = auto
+	got := map[string]any{}
+	waitFor(t, "both records", func() bool {
+		for _, r := range records(s) {
+			got[fmt.Sprint(r.Fields["message"])] = r.Fields["severity"]
+		}
+		return len(got) == 2
+	})
+	if got["text"] != "DEFAULT" {
+		t.Errorf("text line: severity %v; with severity = numeric the text ERROR is DEFAULT", got["text"])
+	}
+	if got["run"] != "ERROR" {
+		t.Errorf("run's line: severity %v; with the run's severity = auto it is ERROR", got["run"])
 	}
 }
 
@@ -516,5 +529,47 @@ func TestFailedStartClosesTheStore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(o.DataDir, duckstore.ImportedFile)); err != nil {
 		t.Errorf("the store wasn't closed cleanly: %v", err)
+	}
+}
+
+// TestRunsInputIsRemembered: a run's records, live and adopted, are shown
+// with the input config the run sent, not serve's, and still are after a
+// restart (independent review #1).
+func TestRunsInputIsRemembered(t *testing.T) {
+	o := testOpts(t)
+	numeric := config.Default().Input
+	numeric.Severity = config.SeverityNumeric
+	line := func(msg string) string {
+		return `{"labels":{"schema":"app"},"severity":"ERROR","message":"` + msg + `"}`
+	}
+	l, sp, err := incoming.Create(o.DataDir, incoming.Meta{RunID: "ra", Service: "a", Input: numeric, Started: time.Now().Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write([]byte(line("adopted")))
+	sp.Close()
+	l.Close()
+	s, err := Start(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := shipper.New(s.Session().OTLPEndpoint(), shipper.Resource{Service: "api", RunID: "r1", Input: numeric}, nil)
+	sh.Line([]byte(line("live")))
+	sh.Close(3 * time.Second)
+	severities := func(s *Server) map[string]any {
+		got := map[string]any{}
+		for _, r := range records(s) {
+			got[fmt.Sprint(r.Fields["message"])] = r.Fields["severity"]
+		}
+		return got
+	}
+	waitFor(t, "both records", func() bool { return len(severities(s)) == 2 })
+	if got := severities(s); got["live"] != "DEFAULT" || got["adopted"] != "DEFAULT" {
+		t.Errorf("in the session: %v, want the runs' DEFAULT", got)
+	}
+	s.Close()
+	s2 := start(t, o)
+	if got := severities(s2); got["live"] != "DEFAULT" || got["adopted"] != "DEFAULT" {
+		t.Errorf("after a restart: %v, want the runs' DEFAULT", got)
 	}
 }

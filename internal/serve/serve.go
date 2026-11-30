@@ -290,6 +290,7 @@ func (s *Server) openStore() {
 	}
 	s.logf("DuckDB: %v; records are kept in memory only", err)
 	s.st = store.NewWithInput(store.ModeLive, s.o.Now(), s.o.Config.Input)
+	s.st.LoadRuns(s.o.DataDir)
 	s.preload()
 }
 

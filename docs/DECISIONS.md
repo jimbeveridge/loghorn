@@ -519,6 +519,36 @@ or has not yet answered.
   the store. A change to `RunSQL` that also changes an answer must now
   change a written expected value, which a reviewer sees.
 
+## D-034 Each run's input config is kept in `loghorn.runs.json`
+
+- **Date:** 2026-11-30 · **Status:** Decided on branch
+  `post-merge-review-fixes`, for Jim's review · **Decided by:** the
+  project owner chose this over building the shown record from the stored
+  columns; Claude designed the file
+- **Decision:** serve keeps, beside `loghorn.duckdb`, the file
+  `loghorn.runs.json`: each run id with the input config the run's records
+  were built with (the run's repo config over serve's, as the router and
+  adoption build them) and the last day the run sent a record. When a
+  stored record is rebuilt from `_raw` (shown, or imported again from text
+  after a crash), a record naming a remembered run in its
+  `loghorn.run.id` is parsed with that run's input; every other record
+  with serve's. A run last seen before today − 3 days is forgotten when
+  the day is archived. Serve's memory fallback reads and updates the same
+  file.
+- **Why:** A run with its own `[input]` (say `severity = "numeric"`)
+  stored a record's columns one way, but serve rebuilt it with its own
+  config and showed it another, so filters, group-by and `error_rate`
+  disagreed with the record shown, and a crash re-import changed the
+  stored columns (independent review of PR #4, finding 1). Building the
+  shown record from the stored columns instead would fix the screen but
+  not the re-import, which only has the text.
+- **Consequences:** One more file in the data folder, written whole
+  through a temporary file, once per run per day. Only a run's JSON
+  records name their run (`tagRecord`), so its other lines (text, YAML)
+  are still rebuilt with serve's input. Deleting the file makes runs'
+  records show with serve's input again. When no remembered run's input
+  differs from serve's, rebuilding costs nothing extra.
+
 ---
 
 ## Open questions

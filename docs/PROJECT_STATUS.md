@@ -114,6 +114,9 @@ tests that failed before its fix.
 - §5.3 (`24f5fd6`): `loghorn open` and serve's fallback rebuild lines
   with the configured input.
 - §6: these doc updates.
+- After the merge (branch `post-merge-review-fixes`): a run's records
+  are rebuilt and re-imported with the run's own input config, kept in
+  `loghorn.runs.json` (D-034).
 
 ### Measurements (about 770k records in one day; MacBook, arm64, 8 CPUs, 16 GB)
 

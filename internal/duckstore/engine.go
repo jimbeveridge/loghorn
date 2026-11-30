@@ -53,6 +53,7 @@ type Engine struct {
 	wc        *sql.Conn // the writer's connection
 	in        config.Input
 	parser    *adapter.Parser // for in; stateless, so shared by rebuilds
+	runs      *runInputs      // each run's own input (RunsFile)
 	warn      func(string)
 
 	mu        sync.Mutex
@@ -177,6 +178,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 		warned: map[string]bool{}}
 	e.cond = sync.NewCond(&e.mu)
 	e.maxQueue = MaxQueue
+	e.loadRuns("")
 	if err := e.exec("SET memory_limit = " + lit(memoryLimit)); err != nil {
 		e.closeDB()
 		return nil, err

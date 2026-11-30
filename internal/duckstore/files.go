@@ -36,6 +36,7 @@ func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, erro
 		e.closeDB()
 		return nil, err
 	}
+	e.loadRuns(filepath.Join(o.Dir, RunsFile))
 	if err := e.loadArchives(); err != nil {
 		e.closeDB()
 		return nil, err

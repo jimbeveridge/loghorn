@@ -352,7 +352,8 @@ Inside it, `loghorn.duckdb` holds every record in one `records` table. Each fini
 day moves to a Parquet file in `duckdb-archive/`. `loghorn.duckdb.imported` marks
 the database as complete, so the next start does not import the text files again;
 without it (after a crash, say) `serve` imports them again, and is unreachable
-until that finishes.
+until that finishes. `loghorn.runs.json` keeps the input settings each run's
+records were read with, so they are shown, and imported again, the same way.
 
 Runs recorded while `serve` was down wait in `incoming/<run id>/` until `serve`
 adopts them.

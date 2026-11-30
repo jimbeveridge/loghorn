@@ -35,6 +35,8 @@ type router struct {
 type runRec struct {
 	rec  *recorder.Recorder
 	last time.Time
+	in   config.Input
+	day  int // the day last remembered in the store
 }
 
 func newRouter(sink func([]byte), st *store.Store, in config.Input, now func() time.Time) *router {
@@ -56,8 +58,14 @@ func (r *router) recorderFor(l otlp.RunLine) *recorder.Recorder {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
+	day := store.DayNumber(now)
 	if rr, ok := r.runs[l.RunID]; ok {
 		rr.last = now
+		if rr.day != day {
+			// Keep a run that runs for days from expiring.
+			rr.day = day
+			r.st.RememberRun(l.RunID, rr.in)
+		}
 		return rr.rec
 	}
 	in := r.input
@@ -77,7 +85,10 @@ func (r *router) recorderFor(l otlp.RunLine) *recorder.Recorder {
 		rec.MarkOTLP()
 		delete(r.marked, l.RunID)
 	}
-	r.runs[l.RunID] = &runRec{rec: rec, last: now}
+	// The store rebuilds this run's records, and imports them again from
+	// text, with the input they were built with.
+	r.st.RememberRun(l.RunID, in)
+	r.runs[l.RunID] = &runRec{rec: rec, last: now, in: in, day: day}
 	return rec
 }
 

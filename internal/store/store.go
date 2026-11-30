@@ -263,6 +263,29 @@ func (s *Store) RunStart() time.Time { return s.runStart }
 // Mode is the store's mode; it reads nothing.
 func (s *Store) Mode() Mode { return s.mode }
 
+// RememberRun records the input config run id builds its records with, so
+// they are shown and imported again the same way (duckstore.RunsFile).
+// Safe on a nil store.
+func (s *Store) RememberRun(id string, in config.Input) {
+	if s == nil || id == "" {
+		return
+	}
+	s.e.RememberRun(id, in, DayNumber(s.now()))
+}
+
+// LoadRuns makes a memory store use the runs file in the data folder dir
+// (serve's fallback when the database file can't open).
+func (s *Store) LoadRuns(dir string) { s.e.LoadRuns(dir) }
+
+// parse normalizes a stored text record with p (for in), or with its run's
+// input config when it names a remembered run.
+func (s *Store) parse(p *adapter.Parser, in config.Input, rec []byte) (record.Record, bool) {
+	if ri, ok := s.e.RunInput(rec); ok && ri != in {
+		in, p = ri, adapter.New(ri)
+	}
+	return record.Normalize(p.ParseLine(rec), in)
+}
+
 // Streams returns per-stream counts sorted by name, then source.
 func (s *Store) Streams() ([]StreamCount, error) {
 	defer s.read()()
@@ -292,7 +315,8 @@ func (s *Store) Streams() ([]StreamCount, error) {
 }
 
 // Preload reads stored log or span files into s, in order, with no received
-// time, and waits until they are written.
+// time, and waits until they are written. A run's records are read with its
+// remembered input config (see RememberRun), others with in.
 func Preload(s *Store, paths []string, in config.Input) error {
 	p := adapter.New(in)
 	defer s.Flush()
@@ -302,8 +326,7 @@ func Preload(s *Store, paths []string, in config.Input) error {
 			return err
 		}
 		err = ingest.Stored(f, func(rec []byte) {
-			e := p.ParseLine(bytes.Clone(rec))
-			if r, ok := record.Normalize(e, in); ok {
+			if r, ok := s.parse(p, in, bytes.Clone(rec)); ok {
 				s.Add(r, time.Time{})
 			}
 		})
