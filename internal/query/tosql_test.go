@@ -242,6 +242,8 @@ func TestToSQLFilters(t *testing.T) {
 		{"string in", f("message", "in", "a", "b'c"), `"message" IN ('a', 'b''c')`},
 		{"string not-in", f("message", "not-in", "a", "b"), `("message" IS NULL OR "message" NOT IN ('a', 'b'))`},
 		{"string contains", f("message", "contains", `50%_Off\x`), `"message" ILIKE '%50\%\_off\\x%' ESCAPE '\'`},
+		{"string not-contains", f("message", "not-contains", "Err%"), `("message" IS NULL OR "message" NOT ILIKE '%err\%%' ESCAPE '\')`},
+		{"string regex", f("message", "regex", `^it's \d+$`), `regexp_matches("message", '^it''s \d+$')`},
 		{"string empty", f("message", "empty"), `("message" IS NULL OR "message" = '')`},
 		{"string not-empty", f("message", "not-empty"), `("message" IS NOT NULL AND "message" <> '')`},
 		{"unknown field is a string", f("nope", "=", "x"), `"nope" = 'x'`},
@@ -288,6 +290,8 @@ func TestToSQLFilters(t *testing.T) {
 		{"bool not-empty", f("ok", "not-empty"), `"ok" IS NOT NULL`},
 		// json
 		{"json contains", f("body", "contains", `"Id":`), `"body" ILIKE '%"id":%' ESCAPE '\'`},
+		{"json not-contains", f("body", "not-contains", "x"), `("body" IS NULL OR "body" NOT ILIKE '%x%' ESCAPE '\')`},
+		{"json regex", f("body", "regex", `"id":\s*1`), `regexp_matches("body", '"id":\s*1')`},
 		{"json empty", f("body", "empty"), `"body" IS NULL`},
 		{"json not-empty", f("body", "not-empty"), `"body" IS NOT NULL`},
 	}

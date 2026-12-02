@@ -200,11 +200,17 @@ func (x *sqlRun) filter(c compiled) string {
 		}
 		return "?"
 	}
+	switch c.op {
+	case "contains":
+		return "contains(lower(" + val + "), " + operand(c.targets[0]) + ")"
+	case "not-contains":
+		return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT contains(lower(" + val + "), " + operand(c.targets[0]) + ")))"
+	case "regex":
+		return "regexp_matches(" + val + ", " + operand(c.targets[0]) + ")"
+	}
 	switch c.typ {
 	case schema.TBool:
 		return "(" + val + " = " + operand(c.targets[0]) + ")"
-	case schema.TJSON:
-		return "contains(lower(" + val + "), " + operand(c.targets[0]) + ")"
 	case schema.TInt, schema.TFloat, schema.TDuration, schema.TTimestamp:
 		if c.op == "!=" {
 			return "(NOT " + bad + " AND (" + val + " IS NULL OR " + val + " <> " + operand(c.targets[0]) + "))"
@@ -226,8 +232,6 @@ func (x *sqlRun) filter(c compiled) string {
 			return "(" + in + ")"
 		}
 		return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT (" + in + ")))"
-	case "contains":
-		return "contains(lower(" + val + "), " + operand(c.targets[0]) + ")"
 	}
 	return "false"
 }

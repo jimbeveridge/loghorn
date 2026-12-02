@@ -19,6 +19,10 @@ func TestValidateOpTypeMismatch(t *testing.T) {
 		{Field: "t", Op: ">", Values: []string{"yesterday"}},
 		{Field: "n", Op: "=", Values: nil},
 		{Field: "n", Op: "empty", Values: []string{"1"}},
+		{Field: "n", Op: "regex", Values: []string{"1"}},
+		{Field: "s", Op: "regex", Values: []string{"(unclosed"}},
+		{Field: "s", Op: "regex", Values: []string{"a", "b"}},
+		{Field: "s", Op: "not-contains", Values: nil},
 	}
 	for _, f := range bad {
 		if err := (Query{Filters: []Filter{f}}).Validate(s); err == nil {
@@ -33,6 +37,8 @@ func TestValidateOpTypeMismatch(t *testing.T) {
 		{Field: "unknown", Op: "contains", Values: []string{"x"}}, // absent => string
 		{Field: "s", Op: "in", Values: []string{"a", "b"}},
 		{Field: "n", Op: "not-empty"},
+		{Field: "s", Op: "not-contains", Values: []string{"x"}},
+		{Field: "s", Op: "regex", Values: []string{`^a\d+$`}},
 	}
 	for _, f := range good {
 		if err := (Query{Filters: []Filter{f}}).Validate(s); err != nil {

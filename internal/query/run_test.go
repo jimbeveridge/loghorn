@@ -108,6 +108,30 @@ func TestFilterContainsCaseInsensitive(t *testing.T) {
 	eq(t, seqs(run(t, recs, s, q)), []int{1})
 }
 
+func TestFilterNotContains(t *testing.T) {
+	s := sch(schema.Field{Path: "q", Type: schema.TString})
+	recs := []record.Record{rec(1, t0, "", "q", "SELECT * FROM Users"), rec(2, t0, "", "q", "insert"), rec(3, t0, "")}
+	q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{{Field: "q", Op: "not-contains", Values: []string{"from users"}}}}
+	eq(t, seqs(run(t, recs, s, q)), []int{2, 3}) // case-insensitive; a missing value matches
+}
+
+func TestFilterRegex(t *testing.T) {
+	s := sch(schema.Field{Path: "q", Type: schema.TString}, schema.Field{Path: "j", Type: schema.TJSON})
+	recs := []record.Record{
+		rec(1, t0, "", "q", "GET /api/v1/users", "j", map[string]any{"id": "a1"}),
+		rec(2, t0, "", "q", "POST /api/v2/orders", "j", map[string]any{"id": "b22"}),
+		rec(3, t0, "", "q", "get /health"),
+	}
+	q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{{Field: "q", Op: "regex", Values: []string{`^GET /api/v\d+/`}}}}
+	eq(t, seqs(run(t, recs, s, q)), []int{1}) // case-sensitive, partial match
+	q.Filters[0].Values = []string{`(?i)^get `}
+	eq(t, seqs(run(t, recs, s, q)), []int{1, 3})
+	q.Filters = []Filter{{Field: "j", Op: "regex", Values: []string{`b\d\d`}}}
+	eq(t, seqs(run(t, recs, s, q)), []int{2})
+	q.Filters = []Filter{{Field: "j", Op: "not-contains", Values: []string{"A1"}}}
+	eq(t, seqs(run(t, recs, s, q)), []int{2, 3})
+}
+
 func TestEmptyNotEmpty(t *testing.T) {
 	s := sch(schema.Field{Path: "x", Type: schema.TString})
 	recs := []record.Record{

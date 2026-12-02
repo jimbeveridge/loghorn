@@ -31,7 +31,7 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   A missing value, null or empty string is NULL. A value that does not fit
 --   its field's type (a bad value) also loads as NULL, so SQL treats it as
 --   empty. In loghorn a bad value matches only not-empty; here it fails
---   not-empty and matches empty, != and not-in, like any NULL.
+--   not-empty and matches empty, !=, not-in and not-contains, like any NULL.
 --   Durations load as milliseconds rounded to 15 significant digits, and a
 --   duration filter compares against its value in ms rounded the same way,
 --   so a value within rounding of a filter edge can fall on the other side.
@@ -731,7 +731,7 @@ func timestampLit(t time.Time) (string, error) {
 }
 
 // filterCond translates one filter as RunSQL applies it. An empty value
-// (NULL) matches empty, != and not-in.
+// (NULL) matches empty, !=, not-in and not-contains.
 func filterCond(f Filter, s schema.Schema) (string, error) {
 	id, err := fieldIdent(f.Field)
 	if err != nil {
@@ -755,6 +755,18 @@ func filterCond(f Filter, s schema.Schema) (string, error) {
 			return "", err
 		}
 		return id + " ILIKE " + pat + ` ESCAPE '\'`, nil
+	case "not-contains":
+		pat, err := likePattern(f.Values[0])
+		if err != nil {
+			return "", err
+		}
+		return "(" + id + " IS NULL OR " + id + " NOT ILIKE " + pat + ` ESCAPE '\')`, nil
+	case "regex":
+		lit, err := quoteString(f.Values[0])
+		if err != nil {
+			return "", err
+		}
+		return "regexp_matches(" + id + ", " + lit + ")", nil
 	case "in", "not-in":
 		lits := make([]string, len(f.Values))
 		for i, v := range f.Values {

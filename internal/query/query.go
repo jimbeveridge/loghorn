@@ -5,6 +5,7 @@ package query
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -113,11 +114,11 @@ func OpsFor(t schema.Type) []string {
 	case schema.TInt, schema.TFloat, schema.TDuration, schema.TTimestamp:
 		ops = []string{"=", "!=", "<", "<=", ">", ">="}
 	case schema.TString:
-		ops = []string{"=", "!=", "in", "not-in", "contains"}
+		ops = []string{"=", "!=", "in", "not-in", "contains", "not-contains", "regex"}
 	case schema.TBool:
 		ops = []string{"="}
 	case schema.TJSON:
-		ops = []string{"contains"}
+		ops = []string{"contains", "not-contains", "regex"}
 	}
 	return append(ops, "empty", "not-empty")
 }
@@ -225,6 +226,12 @@ func (q Query) Validate(s schema.Schema) error {
 		for _, v := range f.Values {
 			if _, err := parseOperand(t, v); err != nil {
 				return fmt.Errorf("field %q: %w", f.Field, err)
+			}
+		}
+		if f.Op == "regex" {
+			// DuckDB's regexp_matches and Go's regexp both use RE2 syntax.
+			if _, err := regexp.Compile(f.Values[0]); err != nil {
+				return fmt.Errorf("field %q: bad regex: %w", f.Field, err)
 			}
 		}
 	}

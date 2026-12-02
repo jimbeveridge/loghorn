@@ -80,7 +80,7 @@ func compile(s schema.Schema, q Query) []compiled {
 		for _, v := range f.Values {
 			tg, _ := parseOperand(t, v) // Validate has checked
 			if t == schema.TString || t == schema.TJSON {
-				if f.Op == "contains" {
+				if f.Op == "contains" || f.Op == "not-contains" {
 					tg.s = strings.ToLower(v)
 				}
 			}

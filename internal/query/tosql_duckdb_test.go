@@ -295,6 +295,10 @@ func duckCases() []duckCase {
 		{"heatmap auto", Query{Stream: "http.server", Source: record.SourceOtel, Range: all, View: "heatmap"}},
 		{"heatmap 1h filtered", Query{Stream: "http.server", Source: record.SourceOtel, Range: all, View: "heatmap", Bucket: "1h",
 			Filters: []Filter{{Field: "name", Op: "contains", Values: []string{"get"}}}}},
+		{"samples not-contains", Query{Stream: "http.server", Source: record.SourceOtel, Range: all,
+			Filters: []Filter{{Field: "name", Op: "not-contains", Values: []string{"get"}}}}},
+		{"samples regex", Query{Stream: "http.server", Source: record.SourceOtel, Range: all,
+			Filters: []Filter{{Field: "name", Op: "regex", Values: []string{`^GET /`}}}}},
 	}
 }
 

@@ -59,7 +59,7 @@ The sidebar uses Scuba's layout: labels right-aligned in a fixed column, so ever
 
 | Scuba control | What it does | loghorn | Notes |
 |---|---|---|---|
-| Filter rows: field · op · values | AND of typed predicates | **done** | Inline triples with ops chosen by type: `= != < <= > >=`, `in`, `not-in`, `contains`, `empty`, `not-empty`. Each triple is checked as you edit it. |
+| Filter rows: field · op · values | AND of typed predicates | **done** | Inline triples with ops chosen by type: `= != < <= > >=`, `in`, `not-in`, `contains`, `not-contains`, `regex` (RE2, case-sensitive), `empty`, `not-empty`. Each triple is checked as you edit it. |
 | Multi-value tokens (`/home.php ×`) | Several values per filter, shown as removable chips | **done** | `in` / `not-in` values. |
 | + New Filter | Adds a row | **done** | |
 | Field autocomplete | Suggests field names | **done** | `field-paths` datalist. |
