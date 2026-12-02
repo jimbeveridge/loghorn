@@ -41,6 +41,8 @@
 - The web handler maps an empty query service to `default`, and records from
   `run` carry the run's service, so a hand-written `/?q=` that should see
   them needs `"service":"*"` (or the service).
+- The page's default mode is Spans: a `/?q=` with no `source` opens Spans,
+  so a hand-written log query needs `"source":"log"`.
 
 ## Web view (`internal/web`)
 

@@ -125,7 +125,6 @@
   <section id="sb-filters" class="sb">
     <h2>Filters</h2>
     <div id="triples" class="triples"></div>
-    <datalist id="field-paths"></datalist>
     <div class="sb-submit">
       <button id="run-query" type="button" class="primary" title="apply the filters and search as typed and run the query (Enter in any field)">Search <span class="kbd" aria-hidden="true">↵</span></button>
     </div>
@@ -161,6 +160,7 @@
   </div>
 </section>
 <main id="results">
+  <p id="no-records" class="empty" hidden></p>
   <table id="table">
     <thead><tr id="head"></tr></thead>
     <tbody id="body"></tbody>

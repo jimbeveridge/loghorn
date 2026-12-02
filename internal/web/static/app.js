@@ -16,7 +16,7 @@ const DEFAULT_FROM = "this-run";
 // state is the query, in the server's Query JSON shape.
 export const state = {
   stream: "",
-  source: "log", // the mode: "log" (Logs) or "otel" (Spans); `stream` is one of its kinds
+  source: "otel", // the mode: "otel" (Spans, the default) or "log" (Logs); `stream` is one of its kinds
   service: "", // the service key, "*" for all; "" until loadSession chooses one
   range: { from: DEFAULT_FROM, to: "now" },
   filters: [],
@@ -394,8 +394,8 @@ function saveURL() {
   // Columns are written as they are: empty means "inferred over the
   // interval".
   const full = Object.assign({}, state);
-  // A missing source means log, so only otel is written.
-  if (full.source !== "otel") delete full.source;
+  // A missing source means otel (Spans), so only log is written.
+  if (full.source !== "log") delete full.source;
   if (!full.service) delete full.service;
   const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + traceURLParams() + aggURLParams();
   // history.state marks an entry the trace or aggregate view pushed; keep it.
@@ -408,7 +408,7 @@ function applyQuery(q) {
   if (!q || typeof q !== "object") return;
   Object.assign(state, q);
   state.stream = typeof q.stream === "string" ? q.stream : "";
-  state.source = q.source === "otel" ? "otel" : "log";
+  state.source = q.source === "log" ? "log" : "otel";
   state.service = typeof q.service === "string" ? q.service : "";
   state.search = typeof q.search === "string" ? q.search : "";
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
@@ -577,11 +577,7 @@ function wireBar() {
       // Esc clears the box and the search at once; only Chrome and Safari
       // clear a search input on Esc themselves.
       e.preventDefault();
-      $("search").value = "";
-      if (state.search) {
-        state.search = "";
-        runQuery();
-      }
+      clearSearch();
       return;
     }
     if (e.key !== "Enter") return;
@@ -901,6 +897,7 @@ function listSort() {
 // refresh, a sort or column change); otherwise the new result clears it.
 function renderHeatmapResult(result, key, keep) {
   const h = result.heatmap || {};
+  syncNoRecords(!h.total && !h.skipped);
   autoBucket = state.bucket === "auto" ? h.bucket || "" : "";
   drawBucket();
   const carry = (keep || key === heatKeyDrawn) && heatSelCell;
@@ -1015,6 +1012,35 @@ async function loadKinds() {
   renderServices();
   renderKindList();
   return true;
+}
+
+// syncNoRecords shows, when a result is empty, a note with one way out: clear
+// the search when there is one, else switch to the other mode.
+function syncNoRecords(empty) {
+  const note = $("no-records");
+  note.hidden = !empty;
+  if (!empty) return;
+  const link = el("button", "link inline-link");
+  link.type = "button";
+  if (state.search) {
+    link.textContent = "Clear the search";
+    link.title = "search: " + state.search;
+    link.addEventListener("click", clearSearch);
+    note.replaceChildren("No records found. ", link, "?");
+    return;
+  }
+  const other = state.source === "otel" ? "log" : "otel";
+  link.textContent = other === "log" ? "Logs" : "Spans";
+  link.addEventListener("click", () => setMode(other));
+  note.replaceChildren("No records found. Switch to ", link, "?");
+}
+
+// clearSearch empties the search box and runs the query without it.
+function clearSearch() {
+  $("search").value = "";
+  if (!state.search) return;
+  state.search = "";
+  runQuery();
 }
 
 // reloadKinds is loadKinds for callers that don't wait for it.
@@ -1289,6 +1315,7 @@ function clearResults() {
   drawHeat();
   $("more").hidden = true;
   $("cut-note").hidden = true;
+  syncNoRecords(true);
   $("summary").textContent = "no " + (state.source === "otel" ? "spans" : "log records") + " in range";
 }
 
@@ -1300,6 +1327,7 @@ async function setMode(src) {
   state.stream = "";
   kindsOpen = false;
   $("kind-filter").value = "";
+  $("no-records").hidden = true;
   if (state.view === "heatmap" && state.source !== "otel") state.view = "samples"; // logs have no durations
   syncMode();
   syncView();
@@ -1499,6 +1527,7 @@ function renderResult(result) {
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
+  syncNoRecords(!result.rows || result.rows.length === 0);
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);
   else render(result);
@@ -2115,7 +2144,6 @@ async function loadSchema() {
   }
   if (mine !== schemaSeq) return false;
   schemaData = data;
-  fillFieldPaths();
   return true;
 }
 
@@ -2156,27 +2184,85 @@ function renderColumnNames() {
 
 // ---- field picker ----
 
-// fillFieldPaths lists the stream's field paths in the shared datalist that
-// every field picker offers.
-function fillFieldPaths() {
-  const list = $("field-paths");
-  list.replaceChildren();
-  for (const f of schemaFields()) {
-    const o = el("option", "", (f.label ? f.label + " · " : "") + f.type);
-    o.value = f.path;
-    list.append(o);
+// ---- field menu ----
+// One popup, under whichever field picker has focus, lists the stream's
+// fields one per line: the path, then its label and type at the right. (A
+// <datalist> can't be styled, and Chrome puts the type on a second line.)
+
+let fieldMenu = null; // {input, commit, items, active} while open
+
+function fieldMenuEl() {
+  let m = $("field-menu");
+  if (!m) {
+    m = el("div", "field-menu");
+    m.id = "field-menu";
+    m.setAttribute("role", "listbox");
+    m.hidden = true;
+    document.body.append(m);
   }
+  return m;
+}
+
+// The menu is placed once, so a scroll anywhere but in the menu closes it.
+document.addEventListener("scroll", (e) => {
+  if (fieldMenu && e.target !== fieldMenuEl()) closeFieldMenu();
+}, true);
+
+function closeFieldMenu() {
+  fieldMenu = null;
+  fieldMenuEl().hidden = true;
+}
+
+// drawFieldMenu lists the fields whose path or label holds the typed text,
+// placed under the picker.
+function drawFieldMenu() {
+  const m = fieldMenuEl();
+  if (!fieldMenu) return;
+  const { input } = fieldMenu;
+  const q = input.value.trim().toLowerCase();
+  const items = schemaFields().filter((f) => !q || f.path.toLowerCase().includes(q) || (f.label || "").toLowerCase().includes(q));
+  fieldMenu.items = items;
+  fieldMenu.active = Math.min(fieldMenu.active, items.length - 1);
+  if (!items.length) {
+    m.hidden = true;
+    return;
+  }
+  m.replaceChildren(...items.map((f, i) => {
+    const row = el("div", "field-opt" + (i === fieldMenu.active ? " active" : ""));
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(i === fieldMenu.active));
+    row.append(el("span", "fo-path", f.path), el("span", "fo-type", (f.label ? f.label + " · " : "") + f.type));
+    // Keep focus in the input, so its blur doesn't close the menu first.
+    row.addEventListener("mousedown", (e) => e.preventDefault());
+    row.addEventListener("click", () => pickFromFieldMenu(f.path));
+    return row;
+  }));
+  const r = input.getBoundingClientRect();
+  m.style.left = r.left + "px";
+  m.style.top = r.bottom + 2 + "px";
+  m.style.minWidth = r.width + "px";
+  m.style.maxHeight = Math.max(120, Math.min(320, window.innerHeight - r.bottom - 8)) + "px";
+  m.hidden = false;
+  const on = m.children[fieldMenu.active];
+  if (on) on.scrollIntoView({ block: "nearest" });
+}
+
+function pickFromFieldMenu(path) {
+  const { input, commit } = fieldMenu;
+  input.value = path;
+  closeFieldMenu();
+  commit();
 }
 
 // fieldPicker returns a text input offering the stream's field paths. onPick
-// gets the trimmed path when the user commits one (change, or choosing a
-// suggestion), and "" when the input is cleared.
+// gets the trimmed path when the user commits one (change, or choosing from
+// the menu), and "" when the input is cleared.
 function fieldPicker(path, onPick) {
   const input = el("input", "field-pick");
   input.type = "text";
-  input.setAttribute("list", "field-paths");
   input.placeholder = "field";
   input.spellcheck = false;
+  input.autocomplete = "off";
   input.value = path;
   let last = path;
   const fire = () => {
@@ -2185,10 +2271,49 @@ function fieldPicker(path, onPick) {
     last = v;
     onPick(v);
   };
+  const open = () => {
+    fieldMenu = { input, commit: fire, items: [], active: -1 };
+    drawFieldMenu();
+  };
+  const mine = () => fieldMenu && fieldMenu.input === input;
   input.addEventListener("change", fire);
-  input.addEventListener("input", (e) => {
-    // A datalist choice arrives as an input event with no typing inputType.
-    if ((!e.inputType || e.inputType === "insertReplacementText") && fieldByPath(input.value.trim())) fire();
+  input.addEventListener("focus", open);
+  input.addEventListener("click", () => {
+    if (!mine()) open();
+  });
+  input.addEventListener("input", () => {
+    if (!mine()) open();
+    else {
+      fieldMenu.active = -1;
+      drawFieldMenu();
+    }
+  });
+  input.addEventListener("blur", () => {
+    if (mine()) closeFieldMenu();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (!mine()) {
+      if (e.key === "ArrowDown") open();
+      return;
+    }
+    const n = fieldMenu.items.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!n) return;
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      fieldMenu.active = fieldMenu.active < 0 ? (step > 0 ? 0 : n - 1) : (fieldMenu.active + step + n) % n;
+      drawFieldMenu();
+    } else if (e.key === "Enter" && fieldMenu.active >= 0) {
+      // Choosing from the menu picks the field only; it doesn't run Search.
+      e.preventDefault();
+      e.stopPropagation();
+      pickFromFieldMenu(fieldMenu.items[fieldMenu.active].path);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFieldMenu();
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      closeFieldMenu();
+    }
   });
   return input;
 }
@@ -2542,7 +2667,7 @@ function drawValue(t) {
       input.step = "0.001";
     } else {
       input.type = "text";
-      input.placeholder = field.type === "duration" ? "e.g. 50ms" : "value";
+      input.placeholder = field.type === "duration" ? "e.g. 50ms" : t.op === "regex" ? "RE2 regex" : "value";
     }
   }
   input.value = t.value;
@@ -3276,7 +3401,6 @@ async function saveFieldFormat(path, patch) {
       const fresh = await api("GET", schemaURL(stream, source));
       if (state.service !== svc || state.stream !== stream || state.source !== source) return;
       schemaData = fresh;
-      fillFieldPaths();
       if (visual) {
         rebuildExplore();
         runQuery();
