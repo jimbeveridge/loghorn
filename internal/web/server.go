@@ -106,6 +106,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST /api/query", s.query)
 	mux.HandleFunc("POST /api/sql", s.sql)
 	mux.HandleFunc("GET /api/record", s.record)
+	mux.HandleFunc("GET /api/context", s.context)
 	mux.HandleFunc("GET /api/trace", s.trace)
 	mux.HandleFunc("GET /api/aggregate", s.aggregate)
 	mux.HandleFunc("GET /api/focus/facets", s.focusFacets)
@@ -697,6 +698,81 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 		SQLTokens map[string][]sqlcolor.Token `json:"sqlTokens"`
 		Text      map[string]string           `json:"text"`
 	}{raw, jsoncolor.Tokens(raw), sql, tokens, text})
+}
+
+// contextItem is one record of /api/context.
+type contextItem struct {
+	Seq      int    `json:"seq"`
+	Time     string `json:"time"`
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+
+func contextItems(recs []record.Record) []contextItem {
+	out := make([]contextItem, 0, len(recs))
+	for _, r := range recs {
+		it := contextItem{Seq: r.Seq}
+		if !r.Time.IsZero() {
+			it.Time = r.Time.UTC().Format(time.RFC3339Nano)
+		}
+		it.Severity, _ = r.Fields["severity"].(string)
+		if m, ok := r.Fields["message"].(string); ok {
+			it.Message = m
+		} else {
+			it.Message, _, _ = strings.Cut(string(r.Raw), "\n")
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// context answers the log records around ?seq= (?before= and ?after=, each
+// 10 by default and at most 200): those of the record's run, or of its
+// service when it has no run id.
+func (s *server) context(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	seq, err := strconv.Atoi(q.Get("seq"))
+	if err != nil || seq < 1 {
+		writeError(w, http.StatusBadRequest, "seq must be a positive integer")
+		return
+	}
+	count := func(name string) (int, bool) {
+		v := q.Get(name)
+		if v == "" {
+			return 10, true
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, name+" must be a non-negative integer")
+			return 0, false
+		}
+		return min(n, 200), true
+	}
+	before, ok := count("before")
+	if !ok {
+		return
+	}
+	after, ok := count("after")
+	if !ok {
+		return
+	}
+	c, found, isSpan, err := s.o.Store.Context(seq, before, after)
+	switch {
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	case !found:
+		writeError(w, http.StatusNotFound, "no record with that seq")
+	case isSpan:
+		writeError(w, http.StatusBadRequest, "context is for log records")
+	default:
+		writeJSON(w, http.StatusOK, struct {
+			Scope      string        `json:"scope"`
+			Before     []contextItem `json:"before"`
+			After      []contextItem `json:"after"`
+			MoreBefore bool          `json:"moreBefore"`
+			MoreAfter  bool          `json:"moreAfter"`
+		}{c.Scope, contextItems(c.Before), contextItems(c.After), c.MoreBefore, c.MoreAfter})
+	}
 }
 
 // listedJSON is a favorite as /api/favorites lists it: Count is null when

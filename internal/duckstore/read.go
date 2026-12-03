@@ -158,6 +158,41 @@ func (e *Engine) Records(ctx context.Context, where string, args ...any) ([]reco
 	return e.rowsToRecords(ctx, "SELECT "+carried+" FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
 }
 
+// Context returns the log records just before and after the record with id
+// anchor, in _id order, that share its run (runID != "") or else its service:
+// at most nBefore before and nAfter after, each oldest first. moreBefore and
+// moreAfter report whether a further matching record exists beyond them.
+// Spans are never part of the context. Values are bound, never spliced.
+func (e *Engine) Context(ctx context.Context, anchor int, runID, service string, nBefore, nAfter int) (before, after []record.Record, moreBefore, moreAfter bool, err error) {
+	match, arg := "_service = ?", service
+	if runID != "" {
+		match, arg = "json_extract_string(attributes, "+lit(jsonPointer("loghorn.run.id"))+") = ?", runID
+	}
+	side := func(cmp, order string, n int) ([]record.Record, bool, error) {
+		q := "SELECT _id, _time, _time_inherited, _service, _source, _stream, _raw FROM " + sessionSchema + "all_records" +
+			" WHERE _source = 'log' AND " + match + " AND _id " + cmp + " ? ORDER BY _id " + order + " LIMIT " + strconv.Itoa(n+1)
+		recs, err := e.rowsToRecords(ctx, q, arg, int64(anchor))
+		if err != nil {
+			return nil, false, err
+		}
+		more := len(recs) > n
+		if more {
+			recs = recs[:n]
+		}
+		return recs, more, nil
+	}
+	if before, moreBefore, err = side("<", "DESC", nBefore); err != nil {
+		return nil, nil, false, false, err
+	}
+	for i, j := 0, len(before)-1; i < j; i, j = i+1, j-1 {
+		before[i], before[j] = before[j], before[i]
+	}
+	if after, moreAfter, err = side(">", "ASC", nAfter); err != nil {
+		return nil, nil, false, false, err
+	}
+	return before, after, moreBefore, moreAfter, nil
+}
+
 // rowsToRecords rebuilds the records of a query returning _id, _time,
 // _time_inherited, the app key, _source, _raw and the run id.
 func (e *Engine) rowsToRecords(ctx context.Context, q string, args ...any) ([]record.Record, error) {

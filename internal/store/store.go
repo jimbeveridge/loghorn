@@ -479,6 +479,40 @@ func (s *Store) Record(seq int) (r record.Record, found bool, err error) {
 	return recs[0], true, nil
 }
 
+// ContextResult is the log records around one record: those of its run
+// (Scope "run") or, when it has no run id, of its service (Scope "service").
+type ContextResult struct {
+	Scope                 string
+	Before, After         []record.Record // oldest first
+	MoreBefore, MoreAfter bool
+}
+
+// Context returns up to nBefore and nAfter log records around the record
+// with id seq. found is false for an unknown seq; isSpan is true, with
+// nothing else returned, when seq is a span.
+func (s *Store) Context(seq, nBefore, nAfter int) (c ContextResult, found, isSpan bool, err error) {
+	defer s.read()()
+	ctx := context.Background()
+	recs, err := s.e.Records(ctx, "_id = ?", int64(seq))
+	if err != nil || len(recs) == 0 {
+		return ContextResult{}, false, false, err
+	}
+	a := recs[0]
+	if a.Key().Source != record.SourceLog {
+		return ContextResult{}, true, true, nil
+	}
+	runID, _ := a.Fields["loghorn.run.id"].(string)
+	c.Scope = "service"
+	if runID != "" {
+		c.Scope = "run"
+	}
+	c.Before, c.After, c.MoreBefore, c.MoreAfter, err = s.e.Context(ctx, seq, runID, a.Service, nBefore, nAfter)
+	if err != nil {
+		return ContextResult{}, true, false, err
+	}
+	return c, true, false, nil
+}
+
 // SpanRecords returns the records whose span id is spanID (normalized).
 func (s *Store) SpanRecords(spanID string) ([]record.Record, error) {
 	id := record.NormalizeSpanID(spanID)
