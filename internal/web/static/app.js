@@ -2132,7 +2132,7 @@ export async function fillRecordDetail(container, seq, { recordOpen = true, cont
       sec.querySelector("summary").append(copyButton(() => text, { title: "copy text", cls: "sum-copy" }));
       container.append(sec);
     }
-    if (context) container.append(contextSection(container, seq, rec.raw));
+    if (context) container.append(contextSection(container, seq));
     let raw = preOf(rec.raw);
     if (Array.isArray(rec.rawTokens)) {
       raw = el("pre");
@@ -2146,28 +2146,13 @@ export async function fillRecordDetail(container, seq, { recordOpen = true, cont
 
 let contextSeq = 0;
 
-// anchorOf reads the shown record's own time, severity and message from its
-// raw JSON, as far as the common fields go; /api/context leaves the anchor out.
-function anchorOf(raw, seq) {
-  const a = { seq: Number(seq), time: "", severity: "", message: "" };
-  try {
-    const o = JSON.parse(raw);
-    a.time = o.timestamp || o.time || o["@timestamp"] || "";
-    a.severity = String(o.severity || o.level || "");
-    a.message = String(o.message || o.msg || o.textPayload || "");
-  } catch {
-    a.message = String(raw).split("\n")[0];
-  }
-  return a;
-}
-
 // contextSection is the "context" block of a record's detail: the log records
 // around it. It starts loading at once and fills in when the answer comes.
-function contextSection(container, seq, raw) {
+function contextSection(container, seq) {
   const body = el("div", "ctx");
   body.append(el("span", "", "loading…"));
   const sec = detailSection("context", body, true);
-  fillContext(container, sec, body, seq, anchorOf(raw, seq), 10, 10);
+  fillContext(container, sec, body, seq, 10, 10);
   return sec;
 }
 
@@ -2194,7 +2179,7 @@ function moreButton(label, onClick) {
 // into body. Each call takes the next number and stores it on container; an
 // answer is dropped when a newer call for that container started. Errors show
 // in the section; the page's error banner is never touched.
-async function fillContext(container, sec, body, seq, anchor, before, after) {
+async function fillContext(container, sec, body, seq, before, after) {
   const mine = ++contextSeq;
   container._contextSeq = mine;
   let c;
@@ -2211,9 +2196,9 @@ async function fillContext(container, sec, body, seq, anchor, before, after) {
   }
   if (container._contextSeq !== mine) return;
   sec.querySelector("summary").textContent = c.scope === "run" ? "context (same run)" : "context (same service)";
-  const redraw = (b, a) => fillContext(container, sec, body, seq, anchor, b, a);
+  const redraw = (b, a) => fillContext(container, sec, body, seq, b, a);
   const rows = [];
-  if (c.moreBefore) rows.push(moreButton("▲ 10 more", () => redraw(Math.min(before + 10, 200), after)));
+  if (c.moreBefore && before < 200) rows.push(moreButton("▲ 10 more", () => redraw(Math.min(before + 10, 200), after)));
   const add = (it, isAnchor) => {
     const row = contextRow(it, isAnchor);
     const item = el("div", "ctx-item");
@@ -2240,9 +2225,9 @@ async function fillContext(container, sec, body, seq, anchor, before, after) {
     rows.push(item);
   };
   for (const it of c.before) add(it, false);
-  add(anchor, true);
+  add(c.anchor, true);
   for (const it of c.after) add(it, false);
-  if (c.moreAfter) rows.push(moreButton("▼ 10 more", () => redraw(before, Math.min(after + 10, 200))));
+  if (c.moreAfter && after < 200) rows.push(moreButton("▼ 10 more", () => redraw(before, Math.min(after + 10, 200))));
   body.replaceChildren(...rows);
 }
 

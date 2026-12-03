@@ -483,6 +483,7 @@ func (s *Store) Record(seq int) (r record.Record, found bool, err error) {
 // (Scope "run") or, when it has no run id, of its service (Scope "service").
 type ContextResult struct {
 	Scope                 string
+	Anchor                record.Record
 	Before, After         []record.Record // oldest first
 	MoreBefore, MoreAfter bool
 }
@@ -502,6 +503,7 @@ func (s *Store) Context(seq, nBefore, nAfter int) (c ContextResult, found, isSpa
 		return ContextResult{}, true, true, nil
 	}
 	runID, _ := a.Fields["loghorn.run.id"].(string)
+	c.Anchor = a
 	c.Scope = "service"
 	if runID != "" {
 		c.Scope = "run"

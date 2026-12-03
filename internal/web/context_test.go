@@ -22,6 +22,7 @@ type ctxItem struct {
 
 type ctxAnswer struct {
 	Scope      string    `json:"scope"`
+	Anchor     ctxItem   `json:"anchor"`
 	Before     []ctxItem `json:"before"`
 	After      []ctxItem `json:"after"`
 	MoreBefore bool      `json:"moreBefore"`
@@ -66,6 +67,9 @@ func TestContextEndpoint(t *testing.T) {
 	f.getJSON(t, "/api/context?seq=100", &a)
 	if a.Scope != "run" || len(a.Before) != 10 || len(a.After) != 10 || !a.MoreBefore || !a.MoreAfter {
 		t.Fatalf("defaults: %+v", a)
+	}
+	if a.Anchor.Seq != 100 || a.Anchor.Message != "m100" || a.Anchor.Severity != "ERROR" || a.Anchor.Time == "" {
+		t.Fatalf("anchor = %+v", a.Anchor)
 	}
 	if a.Before[0].Seq != 90 || a.After[9].Seq != 110 {
 		t.Fatalf("order: %d..%d", a.Before[0].Seq, a.After[9].Seq)

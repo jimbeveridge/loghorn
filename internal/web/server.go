@@ -767,11 +767,12 @@ func (s *server) context(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, struct {
 			Scope      string        `json:"scope"`
+			Anchor     contextItem   `json:"anchor"`
 			Before     []contextItem `json:"before"`
 			After      []contextItem `json:"after"`
 			MoreBefore bool          `json:"moreBefore"`
 			MoreAfter  bool          `json:"moreAfter"`
-		}{c.Scope, contextItems(c.Before), contextItems(c.After), c.MoreBefore, c.MoreAfter})
+		}{c.Scope, contextItems([]record.Record{c.Anchor})[0], contextItems(c.Before), contextItems(c.After), c.MoreBefore, c.MoreAfter})
 	}
 }
 
