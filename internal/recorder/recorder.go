@@ -97,8 +97,8 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 			received = now
 		}
 		if rc, ok := record.Normalize(e, r.o.Input); ok {
-			if rc.Service == "" {
-				rc.Service = r.o.Service
+			if rc.AppKey == "" {
+				rc.AppKey = r.o.Service
 			}
 			r.o.Store.Add(rc, received)
 		}

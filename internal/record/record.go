@@ -22,7 +22,7 @@ type Record struct {
 	Time          time.Time      // effective time (store fills inherited ones)
 	TimeInherited bool           // Time was not the record's own
 	Stream        string         // labels.schema, or the span's kind
-	Service       string         // service key; empty until the store fills it
+	AppKey        string         // app key; empty until the store fills it
 	Source        string         // SourceLog or SourceOtel; empty means SourceLog, so compare sources with Key().Source
 	Fields        map[string]any // canonical dotted path -> string | json.Number | bool | nil | []any
 	Raw           []byte         // the line as searched/shown; GitHub prefix stripped
@@ -55,9 +55,25 @@ func otlpStream(fields map[string]any) string {
 	return OTLPDefaultStream
 }
 
-// Normalize builds the canonical record for e. It returns false when the
-// record has no JSON object, or has neither a labels.schema stream label, an
-// OTLP origin (see otlpStream) nor an httpRequest object (see HTTPRequestStream).
+// StreamText and StreamUnlabeled are the streams of a plain-text line and of a
+// JSON log with no stream label. Temporary: they go when streams do.
+const (
+	StreamText      = "text"
+	StreamUnlabeled = "log"
+)
+
+// Normalize builds the canonical record for e. A line with no JSON object is a
+// plain-text record (stream StreamText) unless it is blank, and a JSON log with
+// no stream label is a record of StreamUnlabeled, so nothing but a blank line
+// is rejected.
+//
+// Rejection used to keep stray lines out of the store. Callers: the recorder
+// (a run's own output: test runner noise, stack traces, and any line from the
+// child now becomes a record, which is the point), store.Preload and
+// store.openWriter's text import (stored text files hold every line, so lines
+// once skipped are now imported), and duckstore's rebuild of a stored _raw
+// (every stored row already normalized, so the same row normalizes again). No
+// caller relied on rejection for correctness.
 func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 	raw := bytes.TrimSpace(e.Raw)
 
@@ -67,7 +83,7 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.UseNumber()
 		if err := dec.Decode(&obj); err != nil || obj == nil {
-			return Record{}, false
+			return plainText(e, raw)
 		}
 		if r, ok := spanRecord(obj, raw); ok {
 			return r, true
@@ -82,13 +98,18 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 			obj = numberize(e.JSON).(map[string]any)
 		}
 	default:
-		return Record{}, false
+		return plainText(e, raw)
 	}
 
 	sev := e.Severity
 
 	n := normalizer{obj: obj, naming: in.FieldNaming, fields: map[string]any{}, used: map[string]bool{}, top: map[string]bool{}}
 	n.promote(sev)
+	n.w = newPathWriter(n.fields)
+	n.w.protected = map[string]bool{}
+	for k := range n.fields {
+		n.w.protected[k] = true
+	}
 	n.payload()
 
 	stream, _ := n.fields["labels.schema"].(string)
@@ -99,9 +120,9 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 		stream = HTTPRequestStream
 	}
 	if stream == "" {
-		return Record{}, false
+		stream = StreamUnlabeled
 	}
-	r := Record{Stream: stream, Source: SourceLog, Service: ServiceKey(n.fields), Fields: n.fields, Raw: append([]byte(nil), raw...)}
+	r := Record{Stream: stream, Source: SourceLog, AppKey: AppKey(n.fields), Fields: n.fields, Raw: append([]byte(nil), raw...)}
 	if ts, ok := n.fields["timestamp"].(string); ok {
 		if t, err := time.Parse(time.RFC3339, ts); err == nil {
 			r.Time = t
@@ -115,12 +136,34 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 	return r, true
 }
 
+// plainText builds the record of a line that is not a JSON object. Fields:
+// message (the line without its line ending), severity when the adapter
+// detected one, timestamp when it has the line's own time.
+func plainText(e entry.Entry, raw []byte) (Record, bool) {
+	if len(raw) == 0 {
+		return Record{}, false
+	}
+	fields := map[string]any{"message": strings.TrimRight(e.Message, "\r\n")}
+	if fields["message"] == "" {
+		fields["message"] = string(raw)
+	}
+	if e.Severity != entry.SevDefault {
+		fields["severity"] = e.Severity.String()
+	}
+	if !e.Timestamp.IsZero() {
+		fields["timestamp"] = e.Timestamp.UTC().Format(time.RFC3339Nano)
+	}
+	return Record{Stream: StreamText, Source: SourceLog, AppKey: AppKey(fields), Fields: fields,
+		Raw: append([]byte(nil), raw...), Time: e.Timestamp}, true
+}
+
 type normalizer struct {
 	obj    map[string]any
 	naming config.FieldNaming
 	fields map[string]any
 	used   map[string]bool // root keys consumed by promotion
 	top    map[string]bool // first path segments written by promotion
+	w      *pathWriter     // payload and root keys; literal dotted keys beat nested ones
 
 	httpRequest bool // the LogEntry has an httpRequest object
 }
@@ -207,13 +250,14 @@ func (n *normalizer) promote(sev entry.Severity) {
 // overwrite the promoted value.
 func (n *normalizer) payload() {
 	add := func(path string, v any) {
+		lit := strings.Contains(path, ".")
 		if n.top[strings.SplitN(path, ".", 2)[0]] {
 			path = "jsonPayload." + path
 		}
-		if _, exists := n.fields[path]; exists {
+		if n.w.protected[path] {
 			return
 		}
-		flatten(n.fields, path, v)
+		n.w.flatten(path, v, lit)
 	}
 	if k, v, ok := n.lookup("jsonPayload"); ok {
 		if m, isMap := v.(map[string]any); isMap {
@@ -226,8 +270,8 @@ func (n *normalizer) payload() {
 	for _, key := range sortedKeys(n.obj) {
 		if !n.used[key] {
 			// Root keys cannot collide with promotion: promoted keys are consumed.
-			if _, exists := n.fields[key]; !exists {
-				flatten(n.fields, key, n.obj[key])
+			if !n.w.protected[key] {
+				n.w.flatten(key, n.obj[key], strings.Contains(key, "."))
 			}
 		}
 	}

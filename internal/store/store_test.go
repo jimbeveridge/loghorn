@@ -108,8 +108,8 @@ func TestPreloadReadsFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	// pino.log: 3 db, 2 api, 2 server records (one server line untimed); the
-	// npm banner line has no stream label and is dropped.
-	want := []StreamCount{{Name: "api", Source: "log", Count: 2}, {Name: "db", Source: "log", Count: 3}, {Name: "server", Source: "log", Count: 2}}
+	// npm banner line is a plain-text record.
+	want := []StreamCount{{Name: "api", Source: "log", Count: 2}, {Name: "db", Source: "log", Count: 3}, {Name: "server", Source: "log", Count: 2}, {Name: "text", Source: "log", Count: 1}}
 	if got := mustStreams(t, s); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
@@ -174,7 +174,7 @@ func TestStreamsBySource(t *testing.T) {
 }
 
 func svcRec(service, kind string, t time.Time) record.Record {
-	return record.Record{Source: record.SourceOtel, Service: service, Stream: kind, Time: t, Fields: map[string]any{"k": "v"}}
+	return record.Record{Source: record.SourceOtel, AppKey: service, Stream: kind, Time: t, Fields: map[string]any{"k": "v"}}
 }
 
 func TestKindsRangeEdges(t *testing.T) {
@@ -251,11 +251,11 @@ func TestKindsBudget(t *testing.T) {
 	const n = 200000
 	for i := 0; i < n; i++ {
 		r := record.Record{
-			Source:  []string{record.SourceLog, record.SourceOtel}[i%2],
-			Service: fmt.Sprintf("svc%d", i%3),
-			Stream:  fmt.Sprintf("kind%d", i%30),
-			Time:    t0.Add(time.Duration(i) * time.Millisecond),
-			Fields:  map[string]any{"a": "b", "c": "d"},
+			Source: []string{record.SourceLog, record.SourceOtel}[i%2],
+			AppKey: fmt.Sprintf("svc%d", i%3),
+			Stream: fmt.Sprintf("kind%d", i%30),
+			Time:   t0.Add(time.Duration(i) * time.Millisecond),
+			Fields: map[string]any{"a": "b", "c": "d"},
 		}
 		s.Add(r, time.Time{})
 	}

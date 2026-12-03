@@ -172,8 +172,8 @@ func TestNormalizeLogLineWithSpanIDStaysLog(t *testing.T) {
 		t.Errorf("got %q %q ok=%v", r.Stream, r.Source, ok)
 	}
 	line = []byte(`{"time":"2026-11-17T17:00:00Z","trace_id":"t","span_id":"s","message":"m"}`)
-	if _, ok := Normalize(adapter.New(in).ParseLine(line), in); ok {
-		t.Error("log line without a stream was kept")
+	if r, ok := Normalize(adapter.New(in).ParseLine(line), in); !ok || r.Stream != StreamUnlabeled || r.Source != SourceLog {
+		t.Errorf("log line without a stream: %q %q ok=%v", r.Stream, r.Source, ok)
 	}
 }
 

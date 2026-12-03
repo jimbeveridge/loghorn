@@ -10,11 +10,11 @@ func TestRecorderServiceFillsEmpty(t *testing.T) {
 	if len(recs) != 2 {
 		t.Fatalf("stored %d records; want 2", len(recs))
 	}
-	if recs[0].Service != "api" {
-		t.Fatalf("line without a service = %q; want api", recs[0].Service)
+	if recs[0].AppKey != "api" {
+		t.Fatalf("line without a service = %q; want api", recs[0].AppKey)
 	}
-	if recs[1].Service != "own" {
-		t.Fatalf("line naming its service = %q; want own", recs[1].Service)
+	if recs[1].AppKey != "own" {
+		t.Fatalf("line naming its service = %q; want own", recs[1].AppKey)
 	}
 }
 

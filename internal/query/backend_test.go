@@ -76,8 +76,8 @@ func openKeptBackend(t *testing.T, recs []record.Record) keptBackend {
 	kept := map[int]record.Record{}
 	stored := make([]record.Record, len(recs))
 	for i, r := range recs {
-		if r.Service == "" {
-			r.Service = record.DefaultService
+		if r.AppKey == "" {
+			r.AppKey = record.DefaultApp
 		}
 		stored[i] = r
 		kept[r.Seq] = r

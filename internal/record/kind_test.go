@@ -38,12 +38,12 @@ func TestSpanTypeAttributeCollision(t *testing.T) {
 	}
 }
 
-func TestServiceKey(t *testing.T) {
+func TestAppKey(t *testing.T) {
 	const pre = `{"span_id":"a","start":"2026-11-17T17:00:00Z","name":"n",`
-	if got := spanOf(t, pre+`"service.name":"shop-api"}`).Service; got != "shop-api" {
+	if got := spanOf(t, pre+`"service.name":"shop-api"}`).AppKey; got != "shop-api" {
 		t.Errorf("service.name: %q", got)
 	}
-	if got := spanOf(t, pre+`"otel.resource.service.namespace":"mail","service.name":"mail-worker"}`).Service; got != "mail" {
+	if got := spanOf(t, pre+`"otel.resource.service.namespace":"mail","service.name":"mail-worker"}`).AppKey; got != "mail" {
 		t.Errorf("namespace: %q", got)
 	}
 	cases := []struct{ name, line, want string }{
@@ -53,8 +53,8 @@ func TestServiceKey(t *testing.T) {
 	}
 	for _, c := range cases {
 		r, ok := norm(t, c.line, auto)
-		if !ok || r.Service != c.want {
-			t.Errorf("%s: ok=%v service=%q, want %q", c.name, ok, r.Service, c.want)
+		if !ok || r.AppKey != c.want {
+			t.Errorf("%s: ok=%v service=%q, want %q", c.name, ok, r.AppKey, c.want)
 		}
 	}
 }

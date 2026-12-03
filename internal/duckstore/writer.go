@@ -200,7 +200,7 @@ func row(r record.Record) []driver.Value {
 	if raw == nil {
 		raw = []byte{}
 	}
-	return []driver.Value{int64(r.Seq), tm, r.TimeInherited, src, r.Service, r.Stream,
+	return []driver.Value{int64(r.Seq), tm, r.TimeInherited, src, r.AppKey, r.Stream,
 		nullStr(tid), nullStr(sid), parent, nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw}
 }
 
@@ -230,7 +230,7 @@ func (e *Engine) saveTallies(p *part, recs []record.Record) error {
 	tl := map[tallyKey]*schema.Tally{}
 	for _, r := range recs {
 		for path, v := range r.Fields {
-			k := tallyKey{dayOf(r.Seq), r.Service, r.Key().Source, r.Stream, path}
+			k := tallyKey{dayOf(r.Seq), r.AppKey, r.Key().Source, r.Stream, path}
 			t := tl[k]
 			if t == nil {
 				t = &schema.Tally{}

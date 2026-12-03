@@ -66,7 +66,7 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 		if !ok {
 			t.Fatal(l)
 		}
-		r.Seq, r.Service = i+1, "s"
+		r.Seq, r.AppKey = i+1, "s"
 		recs = append(recs, r)
 		epochs = append(epochs, n)
 	}

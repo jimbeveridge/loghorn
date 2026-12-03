@@ -144,7 +144,7 @@ func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, service, source,
 	if !ok {
 		r = record.Record{Stream: stream, Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}
-	r.Seq, r.Service, r.TimeInherited, r.Time = int(id), service, inherited, t
+	r.Seq, r.AppKey, r.TimeInherited, r.Time = int(id), service, inherited, t
 	return r
 }
 

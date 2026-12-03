@@ -28,8 +28,8 @@ func logRec(t *testing.T, svc, stream, extra string) record.Record {
 	if !ok {
 		t.Fatalf("not a record: %s", line)
 	}
-	if r.Service == "" {
-		r.Service = svc
+	if r.AppKey == "" {
+		r.AppKey = svc
 	}
 	return r
 }

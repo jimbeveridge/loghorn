@@ -19,7 +19,7 @@ func taggedSink(sink func([]byte), service, runID string) func([]byte) {
 }
 
 // serviceKeys are the top-level keys a record may already name its service
-// with (see record.ServiceKey); "resource" holds Cloud Logging's labels.
+// with (see record.AppKey); "resource" holds Cloud Logging's labels.
 var serviceKeys = []string{"service.name", "service.namespace", "otel.resource.service.namespace", "resource"}
 
 func tagRecord(rec []byte, service, runID string) []byte {

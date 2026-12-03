@@ -102,12 +102,12 @@ func NewWithInput(mode Mode, runStart time.Time, in config.Input) *Store {
 func wrap(e *duckstore.Engine, mode Mode, runStart time.Time) *Store {
 	return &Store{e: e, mode: mode, runStart: runStart, now: time.Now, waitFor: e.Sync, maxSeq: e.MaxSeq, warn: e.Warn, tryRead: e.TryReadLock,
 		seq: map[int]int{}, seqRead: map[int]bool{},
-		fallback: record.DefaultService, cache: map[[3]string]cached{}}
+		fallback: record.DefaultApp, cache: map[[3]string]cached{}}
 }
 
-// SetFallbackService sets the service given to records added from now on that
+// SetFallbackApp sets the app key given to records added from now on that
 // name none. Safe on a nil store.
-func (s *Store) SetFallbackService(key string) {
+func (s *Store) SetFallbackApp(key string) {
 	if s == nil {
 		return
 	}
@@ -158,8 +158,8 @@ func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 	}
 	s.seq[day]++
 	r.Seq = day<<32 + s.seq[day]
-	if r.Service == "" {
-		r.Service = s.fallback
+	if r.AppKey == "" {
+		r.AppKey = s.fallback
 	}
 	if r.Time.IsZero() {
 		r.TimeInherited = true

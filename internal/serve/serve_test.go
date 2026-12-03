@@ -157,7 +157,7 @@ func TestRunLinesUseRunInputAndService(t *testing.T) {
 	waitFor(t, "4 lines in loghorn.log", func() bool { return strings.Count(logFile(t, o.DataDir), "\n") == 4 })
 	got := map[string]string{}
 	for _, r := range records(s) {
-		got[fmt.Sprint(r.Fields["message"])] = r.Service
+		got[fmt.Sprint(r.Fields["message"])] = r.AppKey
 	}
 	if got["a1"] != "api" || got["b1"] != "web" {
 		t.Fatalf("services = %v", got)
@@ -410,7 +410,7 @@ func TestServeAdoptsIncoming(t *testing.T) {
 	services := func() map[string]string {
 		got := map[string]string{}
 		for _, r := range records(s) {
-			got[fmt.Sprint(r.Fields["message"])] = r.Service
+			got[fmt.Sprint(r.Fields["message"])] = r.AppKey
 		}
 		return got
 	}
@@ -461,7 +461,7 @@ func TestRunServiceSurvivesRestart(t *testing.T) {
 	for _, r := range records(s2) {
 		var m map[string]any
 		json.Unmarshal(r.Raw, &m)
-		got[m["message"].(string)] = r.Service + "/" + fmt.Sprint(m["loghorn.run.id"])
+		got[m["message"].(string)] = r.AppKey + "/" + fmt.Sprint(m["loghorn.run.id"])
 	}
 	if got["live"] != "api/r1" || got["adopted"] != "web/r2" || got["named"] != "own/r1" {
 		t.Fatalf("after restart: %v", got)
@@ -490,7 +490,7 @@ func TestServeKeepsRecordsInDuckDB(t *testing.T) {
 	}
 	s2 := start(t, o)
 	recs := records(s2)
-	if len(recs) != 1 || recs[0].Fields["message"] != "kept" || recs[0].Service != "api" {
+	if len(recs) != 1 || recs[0].Fields["message"] != "kept" || recs[0].AppKey != "api" {
 		t.Fatalf("after restart without text: %+v", recs)
 	}
 }

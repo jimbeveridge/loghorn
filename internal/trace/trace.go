@@ -506,10 +506,10 @@ func logItem(r *record.Record) *item {
 }
 
 func service(r *record.Record) string {
-	if s := record.ServiceKey(r.Fields); s != "" {
+	if s := record.AppKey(r.Fields); s != "" {
 		return s
 	}
-	return r.Service
+	return r.AppKey
 }
 
 // number reads a JSON number field; NaN and Inf count as absent.

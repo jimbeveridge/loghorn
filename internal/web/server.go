@@ -189,14 +189,14 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 // allServices is the service value that means every service (read only).
 const allServices = "*"
 
-// serviceParam is ?service=, with "" meaning record.DefaultService.
+// serviceParam is ?service=, with "" meaning record.DefaultApp.
 func serviceParam(r *http.Request) string {
 	return orDefault(r.URL.Query().Get("service"))
 }
 
 func orDefault(svc string) string {
 	if svc == "" {
-		return record.DefaultService
+		return record.DefaultApp
 	}
 	return svc
 }
@@ -665,7 +665,7 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 	if json.Indent(&buf, rec.Raw, "", "  ") == nil {
 		raw = buf.String()
 	}
-	sch, err := s.effective(orDefault(rec.Service), rec.Key())
+	sch, err := s.effective(orDefault(rec.AppKey), rec.Key())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

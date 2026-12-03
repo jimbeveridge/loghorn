@@ -62,7 +62,7 @@ func TestLineStoresEverywhere(t *testing.T) {
 		t.Errorf("sink = %q", g.sink)
 	}
 	recs := g.st.Records()
-	if len(recs) != 1 || recs[0].Stream != "web" {
+	if len(recs) != 2 || recs[0].Stream != "web" || recs[1].Stream != "text" {
 		t.Errorf("store = %+v", recs)
 	}
 }
@@ -103,8 +103,8 @@ func TestDedupeAfterOTLP(t *testing.T) {
 		t.Errorf("deduped line not parsed: %+v", c)
 	}
 	recs := g.st.Records()
-	if len(recs) != 2 {
-		t.Errorf("store has %d, want 2 (A and otlp)", len(recs))
+	if len(recs) != 5 {
+		t.Errorf("store has %d, want 5 (every line but the deduped C)", len(recs))
 	}
 }
 

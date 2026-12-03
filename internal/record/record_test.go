@@ -136,13 +136,13 @@ func TestNormalizeSnakeCase(t *testing.T) {
 }
 
 func TestNormalizeUnlabelled(t *testing.T) {
-	for _, line := range []string{
-		"> app@1.0.0 start",
-		`{"severity":"INFO","message":"no labels"}`,
-		`{"labels":{"schema":""},"message":"empty"}`,
+	for line, want := range map[string]string{
+		"> app@1.0.0 start":                          StreamText,
+		`{"severity":"INFO","message":"no labels"}`:  StreamUnlabeled,
+		`{"labels":{"schema":""},"message":"empty"}`: StreamUnlabeled,
 	} {
-		if _, ok := norm(t, line, auto); ok {
-			t.Errorf("%q: want ok=false", line)
+		if r, ok := norm(t, line, auto); !ok || r.Stream != want {
+			t.Errorf("%q: stream %q ok=%v, want %q", line, r.Stream, ok, want)
 		}
 	}
 }
@@ -170,8 +170,8 @@ func TestNormalizeActionsPrefix(t *testing.T) {
 		t.Errorf("severity = %v (recomputed from stripped bytes)", r.Fields["severity"])
 	}
 	for _, i := range []int{0, 1, 2, 6} {
-		if _, ok := norm(t, lines[i], auto); ok {
-			t.Errorf("line %d is not a labelled record", i)
+		if r, ok := norm(t, lines[i], auto); !ok || (r.Stream != StreamText && r.Stream != StreamUnlabeled) {
+			t.Errorf("line %d: want an unlabelled record, got %q ok=%v", i, r.Stream, ok)
 		}
 	}
 }
@@ -234,8 +234,8 @@ func TestNormalizeCollision(t *testing.T) {
 }
 
 func TestNormalizeNoObject(t *testing.T) {
-	if _, ok := Normalize(entry.Entry{Raw: []byte("plain")}, auto); ok {
-		t.Error("plain text must not normalize")
+	if r, ok := Normalize(entry.Entry{Raw: []byte("plain"), Message: "plain"}, auto); !ok || r.Stream != StreamText {
+		t.Error("plain text is a text record")
 	}
 }
 
@@ -270,8 +270,8 @@ func TestNormalizeHTTPRequestLabelledKeepsStream(t *testing.T) {
 
 // An httpRequest that is not an object does not make a request record.
 func TestNormalizeHTTPRequestNotObject(t *testing.T) {
-	if _, ok := norm(t, `{"httpRequest":"GET /"}`, auto); ok {
-		t.Error("ok for a non-object httpRequest")
+	if r, ok := norm(t, `{"httpRequest":"GET /"}`, auto); !ok || r.Stream != StreamUnlabeled {
+		t.Errorf("stream %q for a non-object httpRequest", r.Stream)
 	}
 }
 
@@ -305,5 +305,73 @@ func TestNormalizeHTTPRequestLocalAndCloudSame(t *testing.T) {
 	}
 	if len(got[0]) != 10 || got[0]["httpRequest.status"] != json.Number("201") || got[0]["latency"] != "0.012s" {
 		t.Errorf("fields = %v", got[0])
+	}
+}
+
+func TestNormalizePlainText(t *testing.T) {
+	e := adapter.RawTextAdapter{}
+	ent, _ := e.Parse([]byte("panic: boom\n"))
+	r, ok := Normalize(ent, auto)
+	if !ok || r.Source != SourceLog || r.Stream != StreamText || r.Fields["message"] != "panic: boom" || string(r.Raw) != "panic: boom" {
+		t.Fatalf("got %+v ok=%v", r, ok)
+	}
+	if _, has := r.Fields["severity"]; has {
+		t.Errorf("severity set without detection: %v", r.Fields)
+	}
+	ts := time.Date(2026, 11, 17, 16, 59, 3, 0, time.UTC)
+	ent.Timestamp = ts
+	ent.Severity = entry.SevError
+	r, _ = Normalize(ent, auto)
+	if !r.Time.Equal(ts) || r.Fields["severity"] != "ERROR" || r.Fields["timestamp"] == nil {
+		t.Errorf("time/severity: %+v", r)
+	}
+}
+
+func TestNormalizePlainTextBlank(t *testing.T) {
+	for _, l := range []string{"", "   ", "\r\n"} {
+		ent, _ := adapter.RawTextAdapter{}.Parse([]byte(l))
+		if _, ok := Normalize(ent, auto); ok {
+			t.Errorf("%q accepted", l)
+		}
+	}
+}
+
+func TestNormalizeUnlabeledJSON(t *testing.T) {
+	r, ok := norm(t, `{"msg":"hi","level":"info"}`, auto)
+	if !ok || r.Stream != StreamUnlabeled || r.Fields["msg"] != "hi" {
+		t.Fatalf("got %+v ok=%v", r, ok)
+	}
+}
+
+func TestNormalizeDottedKeyWins(t *testing.T) {
+	for _, line := range []string{
+		`{"http":{"route":"a"},"http.route":"b","labels":{"schema":"x"}}`,
+		`{"labels":{"schema":"x"},"http.route":"b","http":{"route":"a"}}`,
+	} {
+		r, ok := norm(t, line, auto)
+		if !ok || r.Fields["http.route"] != "b" || r.Fields[NestedPrefix+"http.route"] != "a" {
+			t.Errorf("%s: %v", line, r.Fields)
+		}
+	}
+	r, _ := norm(t, `{"http":{"route":"a"},"http.route":"a","labels":{"schema":"x"}}`, auto)
+	if r.Fields["http.route"] != "a" {
+		t.Errorf("equal: %v", r.Fields)
+	}
+	for k := range r.Fields {
+		if len(k) > len(NestedPrefix) && k[:len(NestedPrefix)] == NestedPrefix {
+			t.Errorf("equal values left %s", k)
+		}
+	}
+	// Inside jsonPayload too.
+	r, _ = norm(t, `{"jsonPayload":{"http":{"route":"a"},"http.route":"b"},"labels":{"schema":"x"}}`, auto)
+	if r.Fields["http.route"] != "b" || r.Fields[NestedPrefix+"http.route"] != "a" {
+		t.Errorf("jsonPayload: %v", r.Fields)
+	}
+}
+
+func TestSpanAttributeDottedKeyWins(t *testing.T) {
+	r := spanOf(t, `{"span_id":"a","start":"2026-11-17T17:00:00Z","name":"x","attributes":{"db":{"system":"pg"},"db.system":"mysql"}}`)
+	if r.Fields["db.system"] != "mysql" || r.Fields[NestedPrefix+"db.system"] != "pg" {
+		t.Errorf("%v", r.Fields)
 	}
 }

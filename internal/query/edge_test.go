@@ -158,8 +158,8 @@ func edgeRecords(t *testing.T) []record.Record {
 		t.Fatalf("%d records, want 243", len(recs))
 	}
 	for i, r := range recs {
-		if r.Seq != i+1 || (i < 160) != (r.Key().Source == record.SourceLog && r.Service != "gamma") {
-			t.Fatalf("record %d: seq %d source %s service %s", i, r.Seq, r.Key().Source, r.Service)
+		if r.Seq != i+1 || (i < 160) != (r.Key().Source == record.SourceLog && r.AppKey != "gamma") {
+			t.Fatalf("record %d: seq %d source %s service %s", i, r.Seq, r.Key().Source, r.AppKey)
 		}
 	}
 	return recs
@@ -177,8 +177,8 @@ func normalizeLines(t *testing.T, raw [][]byte) []record.Record {
 			continue
 		}
 		r.Seq = len(recs) + 1
-		if r.Service == "" {
-			r.Service = record.DefaultService
+		if r.AppKey == "" {
+			r.AppKey = record.DefaultApp
 		}
 		if r.Time.IsZero() {
 			r.TimeInherited = true

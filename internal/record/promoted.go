@@ -1,0 +1,122 @@
+package record
+
+import (
+	"encoding/json"
+	"reflect"
+	"strconv"
+	"strings"
+)
+
+// NestedPrefix is put before the path of a value that lost a key collision to
+// a literal dotted key: {"http":{"route":"a"},"http.route":"b"} keeps b at
+// http.route and a at _nested.http.route.
+const NestedPrefix = "_nested."
+
+// PromotedColumns are the OTel attributes the store keeps as columns of their
+// own, named exactly as the attribute.
+var PromotedColumns = []string{
+	"service.name", "service.namespace", "service.instance.id",
+	"deployment.environment.name", "process.pid", "otel.scope.name", "span.kind",
+}
+
+// Promoted holds a record's values for PromotedColumns. A string is empty when
+// the record has none; ProcessPID is nil.
+type Promoted struct {
+	ServiceName               string
+	ServiceNamespace          string
+	ServiceInstanceID         string
+	DeploymentEnvironmentName string
+	OtelScopeName             string
+	SpanKind                  string
+	ProcessPID                *int64
+}
+
+// PromotedOf extracts r's promoted values. For each OTel key the resource
+// attribute (otel.resource.<key>) wins over a record field of the same name.
+// SpanKind is the lower-cased kind of an otel-source record only: a log's own
+// "kind" field is not a span kind. ProcessPID is set only from an integer
+// json.Number.
+func PromotedOf(r Record) Promoted {
+	str := func(k string) string {
+		for _, p := range []string{"otel.resource." + k, k} {
+			if s, _ := r.Fields[p].(string); s != "" {
+				return s
+			}
+		}
+		return ""
+	}
+	p := Promoted{
+		ServiceName:               str("service.name"),
+		ServiceNamespace:          str("service.namespace"),
+		ServiceInstanceID:         str("service.instance.id"),
+		DeploymentEnvironmentName: str("deployment.environment.name"),
+	}
+	p.OtelScopeName, _ = r.Fields["otel.scope.name"].(string)
+	if r.Key().Source == SourceOtel {
+		if k, _ := r.Fields["kind"].(string); k != "" {
+			p.SpanKind = strings.ToLower(k)
+		}
+	}
+	for _, k := range []string{"otel.resource.process.pid", "process.pid"} {
+		if n, ok := r.Fields[k].(json.Number); ok {
+			if v, err := strconv.ParseInt(string(n), 10, 64); err == nil {
+				p.ProcessPID = &v
+				break
+			}
+		}
+	}
+	return p
+}
+
+// pathWriter writes flattened paths into fields. literal marks the paths whose
+// value came through a key spelled with dots. A literal dotted key beats a
+// nested expansion of the same path, whatever order they arrive in; the loser
+// moves to NestedPrefix+path, and equal values keep one copy. protected paths
+// (set by promotion) never lose their value: a newcomer goes to _nested.
+type pathWriter struct {
+	fields    map[string]any
+	literal   map[string]bool
+	protected map[string]bool
+}
+
+func newPathWriter(fields map[string]any) *pathWriter {
+	return &pathWriter{fields: fields, literal: map[string]bool{}}
+}
+
+// flatten writes v at path, recursing into maps; arrays stay whole and an empty
+// map is kept as a nil leaf. lit says the path so far went through a dotted key.
+func (w *pathWriter) flatten(path string, v any, lit bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		w.put(path, v, lit)
+		return
+	}
+	if len(m) == 0 {
+		w.put(path, nil, lit)
+		return
+	}
+	for _, k := range sortedKeys(m) {
+		w.flatten(path+"."+k, m[k], lit || strings.Contains(k, "."))
+	}
+}
+
+func (w *pathWriter) put(path string, v any, lit bool) {
+	old, exists := w.fields[path]
+	if !exists {
+		w.fields[path], w.literal[path] = v, lit
+		return
+	}
+	if reflect.DeepEqual(old, v) {
+		w.literal[path] = w.literal[path] || lit
+		return
+	}
+	np := NestedPrefix + path
+	if lit && !w.literal[path] && !w.protected[path] {
+		w.fields[np] = old
+		w.fields[path], w.literal[path] = v, true
+		return
+	}
+	if _, taken := w.fields[np]; !taken {
+		w.fields[np] = v
+	}
+}

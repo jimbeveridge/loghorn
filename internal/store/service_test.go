@@ -10,17 +10,17 @@ import (
 func TestStoreFallbackService(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
 	s.Add(rec("a", t0), time.Time{})
-	s.SetFallbackService("shop-api")
+	s.SetFallbackApp("shop-api")
 	s.Add(rec("a", t0), time.Time{})
 	named := rec("a", t0)
-	named.Service = "x"
+	named.AppKey = "x"
 	s.Add(named, time.Time{})
 	recs := s.Records()
-	want := []string{record.DefaultService, "shop-api", "x"}
+	want := []string{record.DefaultApp, "shop-api", "x"}
 	for i, w := range want {
-		if recs[i].Service != w {
-			t.Errorf("recs[%d].Service = %q, want %q", i, recs[i].Service, w)
+		if recs[i].AppKey != w {
+			t.Errorf("recs[%d].Service = %q, want %q", i, recs[i].AppKey, w)
 		}
 	}
-	(*Store)(nil).SetFallbackService("a")
+	(*Store)(nil).SetFallbackApp("a")
 }

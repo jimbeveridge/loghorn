@@ -96,14 +96,14 @@ func SpanStream(kind string, attrs map[string]any) string {
 	return StreamSpan
 }
 
-// DefaultService is the service of a record that names none, until the store
+// DefaultApp is the service of a record that names none, until the store
 // is given another fallback.
-const DefaultService = "default"
+const DefaultApp = "default"
 
-// ServiceKey returns the service a record belongs to: the first non-empty
+// AppKey returns the service a record belongs to: the first non-empty
 // string among the service namespace, service name and GCP service_name
 // fields, else "".
-func ServiceKey(fields map[string]any) string {
+func AppKey(fields map[string]any) string {
 	for _, k := range []string{"otel.resource.service.namespace", "service.namespace", "service.name", "resource.labels.service_name"} {
 		if v, _ := fields[k].(string); v != "" {
 			return v
@@ -182,26 +182,34 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 			fields["attributes"] = v
 		}
 	}
+	// Attributes go through their own writer: a literal dotted key beats a
+	// nested expansion of the same path (the loser moves to _nested.), while a
+	// path that meets one of the span's own fields, or sits above or beneath
+	// another attribute's path, is moved whole to attributes.<key>.
+	aw := newPathWriter(map[string]any{})
 	for _, k := range sortedKeys(attrs) {
 		// Flatten into a scratch map first: a map-valued attribute expands to
 		// dotted keys that can collide with a span key even when k itself
 		// does not.
-		scratch := map[string]any{}
-		flatten(scratch, k, attrs[k])
+		scratch := newPathWriter(map[string]any{})
+		scratch.flatten(k, attrs[k], strings.Contains(k, "."))
 		collides := false
-		for sk := range scratch {
-			if spanKeyTaken(fields, sk) {
+		for sk := range scratch.fields {
+			if spanKeyTaken(fields, sk) || pathKinTaken(aw.fields, sk) {
 				collides = true
 				break
 			}
 		}
 		if collides {
-			scratch = map[string]any{}
-			flatten(scratch, "attributes."+k, attrs[k])
+			aw.flatten("attributes."+k, attrs[k], strings.Contains(k, "."))
+			continue
 		}
-		for sk, v := range scratch {
-			fields[sk] = v
+		for sk, v := range scratch.fields {
+			aw.put(sk, v, scratch.literal[sk])
 		}
+	}
+	for k, v := range aw.fields {
+		fields[k] = v
 	}
 	// An unclassified span is its own kind: the stream is its name.
 	stream := spanType
@@ -210,7 +218,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 			stream = name
 		}
 	}
-	r := Record{Source: SourceOtel, Stream: stream, Service: ServiceKey(fields), Fields: fields, Raw: append([]byte(nil), raw...)}
+	r := Record{Source: SourceOtel, Stream: stream, AppKey: AppKey(fields), Fields: fields, Raw: append([]byte(nil), raw...)}
 	if t, err := time.Parse(time.RFC3339Nano, start); err == nil {
 		r.Time = t
 	}
@@ -242,6 +250,24 @@ func IsSpanAttribute(path string) bool {
 		}
 	}
 	return true
+}
+
+// pathKinTaken reports whether an ancestor path of key, or a path beneath it,
+// is a field of m. The key itself does not count: pathWriter settles that.
+func pathKinTaken(m map[string]any, key string) bool {
+	for i := 0; i < len(key); i++ {
+		if key[i] == '.' {
+			if _, ok := m[key[:i]]; ok {
+				return true
+			}
+		}
+	}
+	for k := range m {
+		if strings.HasPrefix(k, key+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // spanKeyTaken reports whether key, an ancestor path of it, or a key beneath

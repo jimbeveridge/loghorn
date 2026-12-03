@@ -449,9 +449,9 @@ func TestFiltersBySource(t *testing.T) {
 
 func TestServiceFilter(t *testing.T) {
 	a := rec(1, t0, "x")
-	a.Service = "a"
+	a.AppKey = "a"
 	b := rec(2, t0, "x")
-	b.Service = "b"
+	b.AppKey = "b"
 	recs := []record.Record{a, b}
 	s := sch(schema.Field{Path: "x", Type: schema.TString})
 	for svc, want := range map[string][]int{"a": {1}, "b": {2}, "*": {1, 2}, "": {1, 2}} {
