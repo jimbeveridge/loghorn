@@ -85,10 +85,13 @@ Anti-goals (a failure even if the feature works)
 - **Run identity.** serve's router stores each JSON line from `run` already
   tagged (`router.runLine` calls `Line(tagRecord(...))`), so live and
   replayed JSON records from a run carry `loghorn.run.id` in `attributes`,
-  as do the child's OTLP records. `tagRecord` leaves plain text untagged, so
-  schema v2 must give a stored plain-text record its run (as it gives it a
-  service); the loghorn-8c session has been asked. Records from `open` or a
-  plain serve input carry no run.
+  as do the child's OTLP records.   `tagRecord` leaves plain text untagged. Schema v2's
+  plan 1 task 5 (5acaf33) adds `recorder.Options.RunID`, set by serve's
+  router and adopt paths, so a plain-text record stored live gets
+  `loghorn.run.id`. Plain-text lines in `loghorn.log` stay untagged for now
+  (Jim's decision), so a re-import or replay has no run for them; context
+  then falls back to the service. Records from `open` or a plain serve
+  input carry no run.
 - **Web.** `toggleDetail`/`fillRecordDetail` in `internal/web/static/app.js`
   render a record's detail from `GET /api/record?seq=N` (server.go:100) as
   `detailSection`s. CLAUDE.md's loader rule applies: every async loader
@@ -224,9 +227,9 @@ Known replay differences, accepted:
   and import. That is wanted.
 - In serve's `loghorn.log`, plain-text lines from two concurrent runs can
   sit next to each other (tagging doesn't mark plain text); a run's frame
-  lines directly after another run's trace would join on replay. Schema v2's
-  plain-text work decides how text lines carry their run; when it does, the
-  joiner should not join across runs.
+  lines directly after another run's trace would join on replay. Tagging
+  plain text on disk is deferred, so the joiner works without a run id;
+  once text lines carry their run on disk, it should not join across runs.
 
 ### No switch
 
