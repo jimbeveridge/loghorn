@@ -65,12 +65,8 @@ func openStore(t *testing.T, dir string, mode Mode) *opened {
 }
 
 func total(s *Store) int {
-	n := 0
-	streams, _ := s.Streams()
-	for _, c := range streams {
-		n += c.Count
-	}
-	return n
+	in, _ := s.Info()
+	return in.Count
 }
 
 // TestFirstOpenImportsTextOnce: the first writer imports the retained

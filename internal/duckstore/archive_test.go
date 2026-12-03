@@ -138,7 +138,7 @@ func TestRelationReadsArchives(t *testing.T) {
 	defer e.Close()
 	twoDays(t, e)
 	e.Archive(archDay)
-	q, args := e.Relation(record.SourceLog, "s", "api", []schema.Field{{Path: "n", Type: schema.TInt}})
+	q, args := e.Relation(record.SourceLog, "s", []schema.Field{{Path: "n", Type: schema.TInt}})
 	var sum int64
 	if err := e.DB().QueryRow("SELECT sum(v0) FROM ("+q+")", args...).Scan(&sum); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestRelationReadsArchives(t *testing.T) {
 	if sum != 4 {
 		t.Errorf("sum over both days = %d, want 4", sum)
 	}
-	tl, _ := e.Tallies(record.SourceLog, "s", "api")
+	tl, _ := e.Tallies(record.SourceLog, "s")
 	if tl["n"].Count != 2 {
 		t.Errorf("tally of n = %d, want 2", tl["n"].Count)
 	}

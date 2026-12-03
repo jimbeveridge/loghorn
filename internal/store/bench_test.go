@@ -96,22 +96,21 @@ func TestSpeedAtScale(t *testing.T) {
 	queries := func(s *Store, label string) {
 		run := func(name string, q query.Query) {
 			src, _ := record.ParseSource(q.Source)
-			sch, err := s.Schema(q.Service, src, q.Stream)
+			sch, err := s.Schema(q.Service, src)
 			if err != nil {
 				t.Fatal(err)
 			}
 			sch = schema.Effective(sch, nil)
 			measure(label+" "+name, func() error { _, err := s.Query(context.Background(), sch, q, now); return err })
 		}
-		run("samples stream", query.Query{Stream: "stream1", Service: "*"})
-		run("samples filter+sort", query.Query{Stream: "stream1", Service: "*", Filters: []query.Filter{{Field: "httpRequest.status", Op: ">=", Values: []string{"400"}}}, Sort: query.Sort{Field: "bytes", Desc: true}})
-		run("search", query.Query{Stream: "stream1", Service: "*", Search: "user 4242"})
-		run("table p95 by status", query.Query{Stream: "stream1", Service: "*", View: "table", GroupBy: []string{"httpRequest.status"}, Aggregates: []query.Aggregate{{Op: "p95", Field: "httpRequest.latency"}, {Op: "error_rate"}}})
-		run("graph auto by severity", query.Query{Stream: "stream1", Service: "*", View: "graph", GroupBy: []string{"severity"}})
-		run("graph all kinds", query.Query{Stream: "*", Service: "*", View: "graph"})
-		run("heatmap db spans", query.Query{Stream: "db", Source: "otel", Service: "*", View: "heatmap"})
-		measure(label+" kinds", func() error { s.Kinds("log", "*", time.Time{}, time.Time{}); return nil })
-		measure(label+" schema (cache cold)", func() error { s.cache = map[[3]string]cached{}; _, err := s.Schema("*", "log", "stream1"); return err })
+		run("samples", query.Query{Service: "*"})
+		run("samples filter+sort", query.Query{Service: "*", Filters: []query.Filter{{Field: "httpRequest.status", Op: ">=", Values: []string{"400"}}}, Sort: query.Sort{Field: "bytes", Desc: true}})
+		run("search", query.Query{Service: "*", Search: "user 4242"})
+		run("table p95 by status", query.Query{Service: "*", View: "table", GroupBy: []string{"httpRequest.status"}, Aggregates: []query.Aggregate{{Op: "p95", Field: "httpRequest.latency"}, {Op: "error_rate"}}})
+		run("graph auto by severity", query.Query{Service: "*", View: "graph", GroupBy: []string{"severity"}})
+		run("heatmap spans", query.Query{Source: "otel", Service: "*", View: "heatmap"})
+		measure(label+" apps", func() error { s.Apps("log", time.Time{}, time.Time{}); return nil })
+		measure(label+" schema (cache cold)", func() error { s.cache = map[[2]string]cached{}; _, err := s.Schema("*", "log"); return err })
 		measure(label+" trace", func() error { s.TraceRecords(fmt.Sprintf("%032x", 1000)); return nil })
 		agg := func(name, service string, from, to time.Time) {
 			measure(label+" "+name, func() error {

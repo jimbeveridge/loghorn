@@ -53,14 +53,14 @@ func postSQL(t *testing.T, c *http.Client, url, body string) (*http.Response, st
 
 func TestSQLOverSocket(t *testing.T) {
 	c, _ := sqlServer(t, 3)
-	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT severity, count(*) AS n FROM logs.\"app\" GROUP BY ALL"}`)
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT severity, count(*) AS n FROM logs GROUP BY ALL"}`)
 	if resp.StatusCode != 200 || body != "severity\tn\nERROR\t3\n" {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/tab-separated-values") {
 		t.Fatalf("Content-Type %q", ct)
 	}
-	resp, body = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT count(*) AS n FROM logs.\"app\"","format":"jsonl"}`)
+	resp, body = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT count(*) AS n FROM logs","format":"jsonl"}`)
 	if resp.StatusCode != 200 || body != "{\"n\":3}\n" {
 		t.Fatalf("jsonl: %d %q", resp.StatusCode, body)
 	}
@@ -68,14 +68,14 @@ func TestSQLOverSocket(t *testing.T) {
 
 func TestSQLNoteWhenCut(t *testing.T) {
 	c, _ := sqlServer(t, 5)
-	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT seq FROM logs.\"app\" ORDER BY seq","limit":2}`)
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT seq FROM logs ORDER BY seq","limit":2}`)
 	if resp.StatusCode != 200 || strings.Count(body, "\n") != 3 {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 	if note := resp.Header.Get("X-Loghorn-Note"); note != "showing the first 2 rows; add a LIMIT or pass -limit for more" {
 		t.Fatalf("note %q", note)
 	}
-	resp, _ = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT seq FROM logs.\"app\""}`)
+	resp, _ = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT seq FROM logs"}`)
 	if note := resp.Header.Get("X-Loghorn-Note"); note != "" {
 		t.Fatalf("note on an uncut answer: %q", note)
 	}
@@ -84,12 +84,12 @@ func TestSQLNoteWhenCut(t *testing.T) {
 func TestSQLErrors(t *testing.T) {
 	c, _ := sqlServer(t, 1)
 	for body, want := range map[string]string{
-		`{"sql":"DROP VIEW logs.\"app\""}`:        "only one query",
-		`{"sql":"SELECT nope FROM logs.\"app\""}`: "nope",
-		`{"sql":"SELECT 1","format":"yaml"}`:      "not supported",
-		`{"sql":""}`:                              "sql is required",
-		`{"sql":"SELECT 1","limit":-1}`:           "limit",
-		`not json`:                                "bad request",
+		`{"sql":"DROP VIEW logs"}`:           "only one query",
+		`{"sql":"SELECT nope FROM logs"}`:    "nope",
+		`{"sql":"SELECT 1","format":"yaml"}`: "not supported",
+		`{"sql":""}`:                         "sql is required",
+		`{"sql":"SELECT 1","limit":-1}`:      "limit",
+		`not json`:                           "bad request",
 	} {
 		resp, got := postSQL(t, c, "http://loghorn/api/sql", body)
 		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(got, want) {

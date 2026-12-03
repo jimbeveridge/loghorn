@@ -25,7 +25,7 @@ func rec(seq int, at time.Time, raw string, kv ...any) record.Record {
 	for i := 0; i < len(kv); i += 2 {
 		f[kv[i].(string)] = kv[i+1]
 	}
-	return record.Record{Seq: seq, Time: at, Stream: "a", Fields: f, Raw: []byte(raw)}
+	return record.Record{Seq: seq, Time: at, Fields: f, Raw: []byte(raw)}
 }
 
 func sch(fs ...schema.Field) schema.Schema {
@@ -33,7 +33,7 @@ func sch(fs ...schema.Field) schema.Schema {
 	for _, f := range fs {
 		cols = append(cols, f.Path)
 	}
-	return schema.Schema{Stream: "a", Columns: cols, Fields: fs}
+	return schema.Schema{Columns: cols, Fields: fs}
 }
 
 func run(t *testing.T, recs []record.Record, s schema.Schema, q Query) Result {
@@ -381,8 +381,8 @@ func TestEndToEndPino(t *testing.T) {
 			recs = append(recs, r)
 		}
 	}
-	s := inferred(t, recs, record.SourceLog, "db")
-	q := Query{Stream: "db", Range: Range{From: "all"}, Filters: []Filter{{Field: "latency", Op: ">", Values: []string{"50ms"}}}}
+	s := inferred(t, recs, record.SourceLog)
+	q := Query{Range: Range{From: "all"}, Filters: []Filter{{Field: "latency", Op: ">", Values: []string{"50ms"}}}}
 	res := run(t, recs, s, q)
 	if res.Matched != 1 {
 		t.Errorf("matched %d of %d", res.Matched, res.StreamTotal)
@@ -428,20 +428,20 @@ func TestQuery50kUnder500ms(t *testing.T) {
 
 func TestFiltersBySource(t *testing.T) {
 	recs := []record.Record{
-		{Seq: 1, Time: t0, Stream: "db", Source: "log", Fields: map[string]any{"a": "x"}},
-		{Seq: 2, Time: t0, Stream: "db", Source: "otel", Fields: map[string]any{"b": "y"}},
+		{Seq: 1, Time: t0, Source: "log", Fields: map[string]any{"a": "x"}},
+		{Seq: 2, Time: t0, Source: "otel", Fields: map[string]any{"b": "y"}},
 	}
-	s := inferred(t, recs, record.SourceOtel, "db")
-	res := run(t, recs, s, Query{Stream: "db", Source: "otel", Range: Range{From: "all"}})
+	s := inferred(t, recs, record.SourceOtel)
+	res := run(t, recs, s, Query{Source: "otel", Range: Range{From: "all"}})
 	if res.StreamTotal != 1 || res.Matched != 1 || res.Rows[0].Seq != 2 {
 		t.Fatalf("otel: %+v", res)
 	}
-	s = inferred(t, recs, record.SourceLog, "db")
-	res = run(t, recs, s, Query{Stream: "db", Range: Range{From: "all"}})
+	s = inferred(t, recs, record.SourceLog)
+	res = run(t, recs, s, Query{Range: Range{From: "all"}})
 	if res.StreamTotal != 1 || res.Matched != 1 || res.Rows[0].Seq != 1 {
 		t.Fatalf("log: %+v", res)
 	}
-	err := Query{Stream: "db", Source: "x", Range: Range{From: "all"}}.Validate(s)
+	err := Query{Source: "x", Range: Range{From: "all"}}.Validate(s)
 	if err == nil || err.Error() != `unknown source "x"` {
 		t.Fatalf("validate bad source: %v", err)
 	}
@@ -465,7 +465,7 @@ func TestIntervalColumns(t *testing.T) {
 	old := rec(1, t0.Add(-time.Hour), "x", "foo", "1")
 	in := rec(2, t0.Add(-time.Minute), "x", "bar", "1")
 	recs := []record.Record{old, in}
-	s := inferred(t, recs, record.SourceLog, "a")
+	s := inferred(t, recs, record.SourceLog)
 	q := Query{Range: Range{From: "10m"}}
 	res := run(t, recs, s, q)
 	var got []string
@@ -486,7 +486,7 @@ func TestIntervalColumns(t *testing.T) {
 func TestSQLTokens(t *testing.T) {
 	recs := []record.Record{rec(1, t0.Add(-time.Minute), "x", "q", "select 1", "n", "select 2")}
 	s := sch(schema.Field{Path: "q", Type: schema.TString, Visualizer: schema.VSQL}, schema.Field{Path: "n", Type: schema.TString, Visualizer: schema.VRaw})
-	res := run(t, recs, s, Query{Stream: "a", Columns: []string{"q", "n"}})
+	res := run(t, recs, s, Query{Columns: []string{"q", "n"}})
 	q, n := res.Rows[0].Cells[0], res.Rows[0].Cells[1]
 	if len(q.SQL) == 0 || q.SQL[0].Class != "kw" || q.SQL[0].Text != "select" {
 		t.Fatalf("sql cell tokens = %+v", q.SQL)
@@ -501,7 +501,7 @@ func TestSQLTokens(t *testing.T) {
 func TestNoMatchKeepsDefaultColumns(t *testing.T) {
 	recs := []record.Record{rec(1, t0.Add(-time.Minute), "x", "op", "SELECT", "msg", "hi")}
 	s := sch(schema.Field{Path: "op", Type: schema.TString}, schema.Field{Path: "msg", Type: schema.TString})
-	res := run(t, recs, s, Query{Stream: "a", Filters: []Filter{{Field: "op", Op: "empty"}}})
+	res := run(t, recs, s, Query{Filters: []Filter{{Field: "op", Op: "empty"}}})
 	if len(res.Rows) != 0 {
 		t.Fatalf("rows = %d, want 0", len(res.Rows))
 	}
@@ -553,11 +553,11 @@ func TestAllStreams(t *testing.T) {
 		mk(1, record.SourceOtel, "db"), mk(2, record.SourceOtel, "http"),
 		mk(3, record.SourceOtel, "GET /x"), mk(4, record.SourceLog, "log"),
 	}
-	res := run(t, recs, sch(), Query{Source: "otel", Stream: "*"})
+	res := run(t, recs, sch(), Query{Source: "otel"})
 	if res.Matched != 3 || res.StreamTotal != 3 {
 		t.Errorf("otel * matched %d of %d, want 3 of 3", res.Matched, res.StreamTotal)
 	}
-	res = run(t, recs, sch(), Query{Source: "log", Stream: "*"})
+	res = run(t, recs, sch(), Query{Source: "log"})
 	if res.Matched != 1 {
 		t.Errorf("log * matched %d, want 1", res.Matched)
 	}
@@ -566,7 +566,7 @@ func TestAllStreams(t *testing.T) {
 // An empty stream has no columns to show; the page maps over them, so they
 // must encode as [], never null.
 func TestEmptySamplesColumnsNotNull(t *testing.T) {
-	res := run(t, nil, schema.Schema{}, Query{Stream: "*", Source: "otel", Range: Range{From: "all"}})
+	res := run(t, nil, schema.Schema{}, Query{Source: "otel", Range: Range{From: "all"}})
 	b, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)

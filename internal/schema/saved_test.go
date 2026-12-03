@@ -224,12 +224,12 @@ func TestWidthOnlySaveKeepsInferredTypePerKind(t *testing.T) {
 	if err != nil || len(saved) != 1 || saved[0].Type != "" || saved[0].Visualizer != "" {
 		t.Fatalf("saved = %+v, %v", saved, err)
 	}
-	kindA := Schema{Stream: "a", Fields: []Field{{Path: "status", Type: TInt, Visualizer: VNumber}}}
-	kindB := Schema{Stream: "b", Fields: []Field{{Path: "status", Type: TString, Visualizer: VPlain}}}
-	for _, k := range []Schema{kindA, kindB} {
+	kindA := Schema{Fields: []Field{{Path: "status", Type: TInt, Visualizer: VNumber}}}
+	kindB := Schema{Fields: []Field{{Path: "status", Type: TString, Visualizer: VPlain}}}
+	for i, k := range []Schema{kindA, kindB} {
 		f, _ := Effective(k, saved).Field("status")
 		if f.Type != k.Fields[0].Type || f.Visualizer != k.Fields[0].Visualizer || f.Width != 90 || !f.Saved {
-			t.Errorf("kind %s: %+v", k.Stream, f)
+			t.Errorf("kind %d: %+v", i, f)
 		}
 	}
 	// An explicit type edit is kept by a later width-only edit.

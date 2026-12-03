@@ -139,13 +139,13 @@ func TestStartServesSessionAndWeb(t *testing.T) {
 	if sess != want {
 		t.Fatalf("Probe %+v != Session %+v", sess, want)
 	}
-	resp, err := http.Get(sess.WebURL() + "api/streams")
+	resp, err := http.Get(sess.WebURL() + "api/kinds")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
-		t.Fatalf("GET /api/streams = %d", resp.StatusCode)
+		t.Fatalf("GET /api/kinds = %d", resp.StatusCode)
 	}
 }
 
@@ -500,14 +500,14 @@ func TestServeSQL(t *testing.T) {
 	s := start(t, o)
 	ship(s, "api", "r1", `{"labels":{"schema":"app"},"message":"one"}`, `{"labels":{"schema":"app"},"message":"two"}`)
 	waitFor(t, "two records", func() bool { return len(records(s)) == 2 })
-	body := strings.NewReader(`{"sql":"SELECT service, count(*) AS n, loghorn.this_run_id() AS run FROM logs.\"app\" GROUP BY ALL"}`)
+	body := strings.NewReader(`{"sql":"SELECT app_key, count(*) AS n, loghorn.this_run_id() AS run FROM logs GROUP BY ALL"}`)
 	resp, err := sock.Client(o.Socket).Post("http://loghorn/api/sql", "application/json", body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || string(b) != "service\tn\trun\napi\t2\tr1\n" {
+	if resp.StatusCode != 200 || string(b) != "app_key\tn\trun\napi\t2\tr1\n" {
 		t.Fatalf("%d %q", resp.StatusCode, b)
 	}
 }

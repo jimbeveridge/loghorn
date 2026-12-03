@@ -1,5 +1,5 @@
 // Package query runs typed filters, a time range, a text search and a sort
-// over the records of one stream.
+// over the records of one source.
 package query
 
 import (
@@ -55,6 +55,7 @@ type Aggregate struct {
 
 // Query is the saved/serialised query model.
 type Query struct {
+	// Stream is ignored since schema v2; favorites saved with it still load.
 	Stream string `json:"stream" toml:"stream"`
 	// Source is record.SourceLog or record.SourceOtel; "" means log.
 	Source string `json:"source,omitempty" toml:"source,omitempty"`

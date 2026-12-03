@@ -188,7 +188,7 @@ func MergeFields(dir, source string, fields []Field) (path string, err error) {
 // (flagged Saved); saved paths absent from inferred are ignored, since the
 // saved file is source-wide. Columns are inferred.Columns minus hidden fields.
 func Effective(inferred Schema, saved []Field) Schema {
-	out := Schema{Stream: inferred.Stream, Source: inferred.Source}
+	out := Schema{Source: inferred.Source}
 	byPath := map[string]int{}
 	for _, f := range inferred.Fields {
 		byPath[f.Path] = len(out.Fields)

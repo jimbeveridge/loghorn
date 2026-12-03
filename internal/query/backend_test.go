@@ -41,14 +41,14 @@ func openBackend(t *testing.T, recs []record.Record) backend {
 	return backend{e}
 }
 
-// schema is the schema DuckDB infers for one stream of a service.
-func (b backend) schema(t *testing.T, svc, src, stream string) schema.Schema {
+// schema is the schema DuckDB infers for one source of a service.
+func (b backend) schema(t *testing.T, svc, src string) schema.Schema {
 	t.Helper()
-	tl, err := b.Tallies(src, svc, stream)
+	tl, err := b.Tallies(src, svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return schema.FromTallies(src, stream, tl)
+	return schema.FromTallies(src, tl)
 }
 
 // keptBackend is a backend that shows each record with the fields it was
@@ -61,8 +61,8 @@ type keptBackend struct {
 	recs map[int]record.Record
 }
 
-func (b keptBackend) Rebuild(id int64, t time.Time, inherited bool, service, source, stream, raw string) record.Record {
-	r := b.backend.Rebuild(id, t, inherited, service, source, stream, raw)
+func (b keptBackend) Rebuild(id int64, t time.Time, inherited bool, app, source, raw string) record.Record {
+	r := b.backend.Rebuild(id, t, inherited, app, source, raw)
 	if o, ok := b.recs[int(id)]; ok {
 		r.Fields, r.Raw = o.Fields, o.Raw
 	}
@@ -93,11 +93,11 @@ func runSQL(t *testing.T, recs []record.Record, s schema.Schema, q Query, now, r
 	return RunSQL(context.Background(), b, s, q, now, runStart)
 }
 
-// inferred is the schema DuckDB infers for one stream of recs, over every
+// inferred is the schema DuckDB infers for one source of recs, over every
 // service.
-func inferred(t *testing.T, recs []record.Record, src, stream string) schema.Schema {
+func inferred(t *testing.T, recs []record.Record, src string) schema.Schema {
 	t.Helper()
 	b := openKeptBackend(t, recs)
 	defer b.Close()
-	return b.schema(t, "*", src, stream)
+	return b.schema(t, "*", src)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +33,7 @@ const SQLTimeout = 10 * time.Second
 var errTrailingText = errors.New("the query can't take the row cap: it must be one SELECT that works as a subquery, with nothing after it (not even a comment)")
 
 // SQL runs a read-only query over the table model of query.SQLHeader:
-// logs."<stream>", spans."<stream>" and "*" of each, built from the stored
+// logs and spans, built from the stored
 // records and the schema inferred now, and the loghorn.this_run_* macros
 // for the latest run. Anything but one query over those tables is refused.
 // At most max rows are read: the row cap is part of the query, and a query
@@ -101,37 +100,16 @@ func (s *Store) SQL(ctx context.Context, q string, max int) (SQLResult, error) {
 	return res, err
 }
 
-// modelTables is a table per stored stream and a "*" table per source, each
-// with its stream's schema over every service.
+// modelTables is the logs and spans tables, each with its source's schema
+// over every app.
 func (s *Store) modelTables() ([]duckstore.ModelTable, error) {
 	var out []duckstore.ModelTable
-	add := func(src, stream string) error {
-		inferred, err := s.Schema("*", src, stream)
-		if err != nil {
-			return err
-		}
-		out = append(out, duckstore.ModelTable{Source: src, Stream: stream, Fields: schema.Effective(inferred, nil).Fields})
-		return nil
-	}
 	for _, src := range []string{record.SourceLog, record.SourceOtel} {
-		if err := add(src, record.AllStreams); err != nil {
+		inferred, err := s.Schema("*", src)
+		if err != nil {
 			return nil, err
 		}
-	}
-	// Larger streams first: of streams whose names differ only in case, the
-	// model keeps the first.
-	streams, err := s.Streams()
-	if err != nil {
-		return nil, err
-	}
-	sort.SliceStable(streams, func(i, j int) bool { return streams[i].Count > streams[j].Count })
-	for _, c := range streams {
-		if c.Name == record.AllStreams {
-			continue // the "*" table is every stream
-		}
-		if err := add(c.Source, c.Name); err != nil {
-			return nil, err
-		}
+		out = append(out, duckstore.ModelTable{Source: src, Fields: schema.Effective(inferred, nil).Fields})
 	}
 	return out, nil
 }

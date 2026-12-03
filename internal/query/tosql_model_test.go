@@ -30,10 +30,10 @@ func TestToSQLOverModel(t *testing.T) {
 		t.Fatal("sync timed out")
 	}
 	ddl := duckstore.ModelDDL([]duckstore.ModelTable{
-		{Source: record.SourceLog, Stream: "app", Fields: duckLogSchema.Fields},
-		{Source: record.SourceOtel, Stream: "http.server", Fields: duckSpanSchema.Fields},
+		{Source: record.SourceLog, Fields: duckLogSchema.Fields},
+		{Source: record.SourceOtel, Fields: duckSpanSchema.Fields},
 	}, time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC), "run-1")
-	for _, c := range append(duckCases(), duckCase{"samples by latency", Query{Stream: "app", Range: Range{From: "all"},
+	for _, c := range append(duckCases(), duckCase{"samples by latency", Query{Range: Range{From: "all"},
 		Filters: []Filter{{Field: "code", Op: ">=", Values: []string{"404"}}}, Sort: Sort{Field: "latency", Desc: true}, Limit: 20}}) {
 		t.Run(c.name, func(t *testing.T) {
 			s := duckLogSchema

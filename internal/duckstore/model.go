@@ -11,21 +11,22 @@ import (
 )
 
 // ModelTable is one table of the SQL table model (query.SQLHeader): the
-// records of Source and Stream (record.AllStreams: every stream, the table
-// "*"), with a typed column per field.
+// records of Source (logs for log records, spans for spans), with a typed
+// column per field.
 type ModelTable struct {
-	Source, Stream string
-	Fields         []schema.Field
+	Source string
+	Fields []schema.Field
 }
 
 // modelColumns are the model's own columns; a field with one of these names
 // (in any case) has no column.
-var modelColumns = []string{"seq", "time", "service", "raw"}
+var modelColumns = []string{"seq", "time", "app_key", "raw"}
 
-// ModelDDL is the statements that make the table model: schemas logs, spans
-// and loghorn in the session database, one view per table over the records
-// and their archives, and the macros loghorn.this_run_start() and
-// loghorn.this_run_id() (NULL when runID is ""). Schemas are dropped and
+// ModelDDL is the statements that make the table model: views
+// memory.main.logs and memory.main.spans over the records and their
+// archives (one per table of tables), the schema loghorn with the view
+// loghorn.tables, and the macros loghorn.this_run_start() and
+// loghorn.this_run_id() (NULL when runID is ""). Everything is dropped and
 // made again, so a table that is gone loses its view.
 func ModelDDL(tables []ModelTable, runStart time.Time, runID string) []string {
 	id := "CAST(NULL AS VARCHAR)"
@@ -33,44 +34,45 @@ func ModelDDL(tables []ModelTable, runStart time.Time, runID string) []string {
 		id = lit(runID)
 	}
 	ddl := []string{
-		"DROP SCHEMA IF EXISTS memory.logs CASCADE",
-		"DROP SCHEMA IF EXISTS memory.spans CASCADE",
+		"DROP VIEW IF EXISTS memory.main.logs",
+		"DROP VIEW IF EXISTS memory.main.spans",
 		"DROP SCHEMA IF EXISTS memory.loghorn CASCADE",
-		"CREATE SCHEMA memory.logs",
-		"CREATE SCHEMA memory.spans",
 		"CREATE SCHEMA memory.loghorn",
 		"CREATE MACRO memory.loghorn.this_run_start() AS TIMESTAMPTZ " + lit(runStart.UTC().Format("2006-01-02 15:04:05.999999")+"+00"),
 		"CREATE MACRO memory.loghorn.this_run_id() AS " + id,
 	}
 	seen := map[string]bool{}
 	for _, t := range tables {
-		sch := "logs"
-		if t.Source == record.SourceOtel {
-			sch = "spans"
-		}
-		// DuckDB names are case-insensitive: the first table of a name wins
-		// (the caller puts the larger stream first).
-		if k := sch + "." + strings.ToLower(t.Stream); !seen[k] {
-			seen[k] = true
-			ddl = append(ddl, "CREATE VIEW memory."+sch+"."+ident(t.Stream)+" AS "+modelSelect(t))
+		name := modelTable(t.Source)
+		if !seen[name] {
+			seen[name] = true
+			ddl = append(ddl, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t))
 		}
 	}
 	return append(ddl, tablesView)
 }
 
-// tablesView lists the model's tables for discovery: name, ready to paste
-// (logs."app"), and columns, each as "name TYPE" with the name quoted
-// where SQL needs it.
+// modelTable is the model's table name for source: spans for spans, logs
+// for everything else.
+func modelTable(source string) string {
+	if source == record.SourceOtel {
+		return "spans"
+	}
+	return "logs"
+}
+
+// tablesView lists the model's tables for discovery: name, ready to paste,
+// and columns, each as "name TYPE" with the name quoted where SQL needs it.
 const tablesView = `CREATE VIEW memory.loghorn.tables AS
-SELECT c.schema_name || '."' || replace(c.table_name, '"', '""') || '"' AS name,
+SELECT c.table_name AS name,
   string_agg(CASE WHEN regexp_full_match(c.column_name, '[a-z_][a-z0-9_]*')
       AND c.column_name NOT IN (SELECT keyword_name FROM duckdb_keywords() WHERE keyword_category <> 'unreserved')
     THEN c.column_name ELSE '"' || replace(c.column_name, '"', '""') || '"' END
     || ' ' || replace(c.data_type, 'TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ'), ', ' ORDER BY c.column_index) AS columns
 FROM duckdb_columns() c
-WHERE c.database_name = 'memory' AND c.schema_name IN ('logs', 'spans')
-GROUP BY c.schema_name, c.table_name
-ORDER BY c.schema_name, c.table_name`
+WHERE c.database_name = 'memory' AND c.schema_name = 'main' AND c.table_name IN ('logs', 'spans')
+GROUP BY c.table_name
+ORDER BY c.table_name`
 
 // modelSelect is the body of t's view.
 func modelSelect(t ModelTable) string {
@@ -92,11 +94,11 @@ func modelSelect(t ModelTable) string {
 			cols = append(cols, f)
 		}
 	}
-	out := []string{"_id AS seq", `CAST(timezone('UTC', _time) AS TIMESTAMPTZ) AS "time"`, "_service AS service", "_text AS raw"}
+	out := []string{"_id AS seq", `CAST(timezone('UTC', _time) AS TIMESTAMPTZ) AS "time"`, "_app_key AS app_key", "_text AS raw"}
 	for i, f := range cols {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", t.Stream, cols, lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, lit) + ")"
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

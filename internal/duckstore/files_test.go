@@ -78,7 +78,7 @@ func TestFilesPersistAcrossReopen(t *testing.T) {
 	if got := maxSeq(t, e, day); got != 2 {
 		t.Errorf("MaxSeq = %d, want 2", got)
 	}
-	tl, err := e.Tallies(record.SourceLog, "s", "api")
+	tl, err := e.Tallies(record.SourceLog, "s")
 	if err != nil || tl["n"].Count != 1 {
 		t.Errorf("tallies after reopen: %v, %v", tl, err)
 	}
@@ -101,7 +101,7 @@ func TestWriteFailureFallsBackToMemory(t *testing.T) {
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "DuckDB write failed") {
 		t.Errorf("warnings %q", warnings)
 	}
-	tl, _ := e.Tallies(record.SourceLog, "s", "api")
+	tl, _ := e.Tallies(record.SourceLog, "s")
 	if tl["labels.schema"].Count != 3 {
 		t.Errorf("tallies count %d, want 3", tl["labels.schema"].Count)
 	}

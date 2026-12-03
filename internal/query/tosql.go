@@ -17,13 +17,10 @@ import (
 // table model the statement targets, so a reader (or an LLM editing it)
 // knows what the names mean.
 const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
---   Schema logs holds log records and schema spans holds span records, with
---   one table per stream named exactly as the stream: logs."app",
---   spans."http.server". The table "*" (spans."*") is every stream of its
---   schema at once.
+--   Table logs holds log records and table spans holds span records.
 --   Columns: seq BIGINT (store order; every sort breaks ties on it),
 --   time TIMESTAMPTZ (the effective time, inherited times included; NULL
---   when the record has none), service VARCHAR, raw VARCHAR (the line that
+--   when the record has none), app_key VARCHAR, raw VARCHAR (the line that
 --   search matches), then one column per field path, quoted with its dotted
 --   name ("http.status").
 --   Field types: string VARCHAR, int BIGINT, float DOUBLE, duration DOUBLE
@@ -35,7 +32,7 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   Durations load as milliseconds rounded to 15 significant digits, and a
 --   duration filter compares against its value in ms rounded the same way,
 --   so a value within rounding of a filter edge can fall on the other side.
---   A field named seq, time, service or raw (in any case) has no column.
+--   A field named seq, time, app_key or raw (in any case) has no column.
 --   Macros: loghorn.this_run_start() is the start of the run that is current
 --   when the SQL executes, and loghorn.this_run_id() is its run ID.
 `
@@ -64,7 +61,7 @@ const errorSeverityRE = `'[\t-\r\x{85}\p{Z}]*(ERROR|CRITICAL|ALERT|EMERGENCY|FAT
 
 // modelColumns are the table model's own columns; a field path equal to one
 // of them (DuckDB identifiers are case-insensitive) has no column.
-var modelColumns = []string{"seq", "time", "service", "raw"}
+var modelColumns = []string{"seq", "time", "app_key", "raw"}
 
 // sqlZone names the time zone RunSQL counts 6h and 1d buckets in (time.Local)
 // as an IANA name DuckDB knows. Tests replace it.
@@ -583,29 +580,17 @@ func indent(s string) string {
 	return out.String()
 }
 
-// source is the table of q's stream: schema logs or spans, table the stream.
+// source is the table of q's source: logs or spans.
 func (b *sqlBuilder) source(q Query, s schema.Schema) (string, error) {
-	stream := q.Stream
-	if stream == "" {
-		stream = s.Stream
-	}
-	if stream == "" {
-		return "", errors.New("sql: no stream")
-	}
 	src := q.Source
 	if src == "" {
 		src = s.Source
 	}
 	src, _ = record.ParseSource(src) // Validate checked q.Source
-	sch := "logs"
 	if src == record.SourceOtel {
-		sch = "spans"
+		return "spans", nil
 	}
-	id, err := quoteIdent(stream)
-	if err != nil {
-		return "", err
-	}
-	return sch + "." + id, nil
+	return "logs", nil
 }
 
 // where is the list of conditions (ANDed) for service, range, search,
@@ -617,7 +602,7 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		conds = append(conds, "service = "+lit)
+		conds = append(conds, "app_key = "+lit)
 	}
 	rc, err := b.rangeConds(q.Range)
 	if err != nil {

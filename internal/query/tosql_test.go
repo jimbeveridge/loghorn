@@ -9,7 +9,7 @@ import (
 )
 
 // sqlSchema has one field of every type, sorted by path as Schema needs.
-var sqlSchema = schema.Schema{Stream: "app", Fields: []schema.Field{
+var sqlSchema = schema.Schema{Fields: []schema.Field{
 	{Path: "a\"b", Type: schema.TString},
 	{Path: "at", Type: schema.TTimestamp},
 	{Path: "body", Type: schema.TJSON},
@@ -45,13 +45,13 @@ func toSQLBody(t *testing.T, q Query, r *Result) string {
 }
 
 func TestToSQLHeader(t *testing.T) {
-	got, err := ToSQL(Query{Stream: "app"}, sqlSchema, samplesRes("message"))
+	got, err := ToSQL(Query{}, sqlSchema, samplesRes("message"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"logs", "spans", `logs."app"`, `spans."*"`,
-		"seq BIGINT", "time TIMESTAMPTZ", "service VARCHAR", "raw VARCHAR",
+		"Table logs", "table spans",
+		"seq BIGINT", "time TIMESTAMPTZ", "app_key VARCHAR", "raw VARCHAR",
 		"string VARCHAR", "int BIGINT", "float DOUBLE", "duration DOUBLE\n--   (ms)", "bool BOOLEAN",
 		"time TIMESTAMPTZ", "json JSON", "loads as NULL", "not-empty",
 		"loghorn.this_run_start()", "loghorn.this_run_id()",
@@ -61,7 +61,7 @@ func TestToSQLHeader(t *testing.T) {
 		}
 	}
 	want := SQLHeader + `SELECT "message"
-FROM logs."app"
+FROM logs
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `
@@ -77,71 +77,71 @@ func TestToSQLSamples(t *testing.T) {
 		r    *Result
 		want string
 	}{
-		{"service", Query{Stream: "app", Service: "api"}, samplesRes("message", "code"),
+		{"service", Query{Service: "api"}, samplesRes("message", "code"),
 			`SELECT "message", "code"
-FROM logs."app"
-WHERE service = 'api'
+FROM logs
+WHERE app_key = 'api'
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"all services", Query{Stream: "app", Service: "*"}, samplesRes("message"),
+		{"all services", Query{Service: "*"}, samplesRes("message"),
 			`SELECT "message"
-FROM logs."app"
+FROM logs
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"spans all kinds", Query{Stream: "*", Source: "otel"}, samplesRes("duration_ms"),
+		{"spans all kinds", Query{Source: "otel"}, samplesRes("duration_ms"),
 			`SELECT "duration_ms"
-FROM spans."*"
+FROM spans
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"no columns", Query{Stream: "http.server", Source: "otel"}, samplesRes(),
+		{"no columns", Query{Source: "otel"}, samplesRes(),
 			`SELECT *
-FROM spans."http.server"
+FROM spans
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"query columns without result", Query{Stream: "app", Columns: []string{"ok"}}, nil,
+		{"query columns without result", Query{Columns: []string{"ok"}}, nil,
 			`SELECT "ok"
-FROM logs."app"
+FROM logs
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"sort field asc offset", Query{Stream: "app", Sort: Sort{Field: "code"}, Offset: 200}, samplesRes("code"),
+		{"sort field asc offset", Query{Sort: Sort{Field: "code"}, Offset: 200}, samplesRes("code"),
 			`SELECT "code"
-FROM logs."app"
+FROM logs
 ORDER BY "code" ASC NULLS LAST, seq ASC
 LIMIT 100
 OFFSET 200;
 `},
-		{"sort field desc limit capped", Query{Stream: "app", Sort: Sort{Field: "code", Desc: true}, Limit: 50000}, samplesRes("code"),
+		{"sort field desc limit capped", Query{Sort: Sort{Field: "code", Desc: true}, Limit: 50000}, samplesRes("code"),
 			`SELECT "code"
-FROM logs."app"
+FROM logs
 ORDER BY "code" DESC NULLS LAST, seq DESC
 LIMIT 10000;
 `},
-		{"sort time asc", Query{Stream: "app", Sort: Sort{Field: "timestamp"}, Limit: 5}, samplesRes("code"),
+		{"sort time asc", Query{Sort: Sort{Field: "timestamp"}, Limit: 5}, samplesRes("code"),
 			`SELECT "code"
-FROM logs."app"
+FROM logs
 ORDER BY "time" ASC NULLS FIRST, seq ASC
 LIMIT 5;
 `},
-		{"search", Query{Stream: "app", Search: "Ab%"}, samplesRes("message"),
+		{"search", Query{Search: "Ab%"}, samplesRes("message"),
 			`SELECT "message"
-FROM logs."app"
+FROM logs
 WHERE raw ILIKE '%ab\%%' ESCAPE '\'
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"injection", Query{Stream: "app", Filters: []Filter{{Field: "a\"b", Op: "=", Values: []string{"x' OR 1=1 --"}}}}, samplesRes("a\"b"),
+		{"injection", Query{Filters: []Filter{{Field: "a\"b", Op: "=", Values: []string{"x' OR 1=1 --"}}}}, samplesRes("a\"b"),
 			`SELECT "a""b"
-FROM logs."app"
+FROM logs
 WHERE "a""b" = 'x'' OR 1=1 --'
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"long select list", Query{Stream: "app"}, samplesRes("message", "code", "ratio", "latency", "ok", "at", "body", "duration_ms", "nope"),
+		{"long select list", Query{}, samplesRes("message", "code", "ratio", "latency", "ok", "at", "body", "duration_ms", "nope"),
 			`SELECT
   "message",
   "code",
@@ -152,7 +152,7 @@ LIMIT 100;
   "body",
   "duration_ms",
   "nope"
-FROM logs."app"
+FROM logs
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
@@ -169,9 +169,8 @@ LIMIT 100;
 // whereOf returns the WHERE clause of a samples statement over message.
 func whereOf(t *testing.T, q Query) string {
 	t.Helper()
-	q.Stream = "app"
 	body := toSQLBody(t, q, samplesRes("message"))
-	body = strings.TrimPrefix(body, `SELECT "message"`+"\nFROM logs.\"app\"\n")
+	body = strings.TrimPrefix(body, `SELECT "message"`+"\nFROM logs\n")
 	i := strings.Index(body, "ORDER BY")
 	if i < 0 {
 		t.Fatalf("no ORDER BY: %s", body)
@@ -204,9 +203,9 @@ func TestToSQLRange(t *testing.T) {
 		})
 	}
 	t.Run("this-run", func(t *testing.T) {
-		body := toSQLBody(t, Query{Stream: "app", Range: Range{From: "this-run"}}, samplesRes("message"))
+		body := toSQLBody(t, Query{Range: Range{From: "this-run"}}, samplesRes("message"))
 		want := thisRunNote + `SELECT "message"
-FROM logs."app"
+FROM logs
 WHERE
   "time" >= loghorn.this_run_start()
   AND ("loghorn.run.id" = loghorn.this_run_id() OR "loghorn.run.id" IS NULL)
@@ -221,7 +220,7 @@ LIMIT 100;
 		}
 	})
 	t.Run("sub-microsecond is an error", func(t *testing.T) {
-		if _, err := ToSQL(Query{Stream: "app", Range: Range{From: "2026-11-23T10:00:00.0000001Z"}}, sqlSchema, nil); err == nil {
+		if _, err := ToSQL(Query{Range: Range{From: "2026-11-23T10:00:00.0000001Z"}}, sqlSchema, nil); err == nil {
 			t.Error("want error")
 		}
 	})
@@ -321,7 +320,7 @@ func TestToSQLCombined(t *testing.T) {
 	q := Query{Service: "api", Range: Range{From: "1h"}, Search: "boom",
 		Filters: []Filter{{Field: "code", Op: ">=", Values: []string{"500"}}, {Field: "message", Op: "not-empty"}}}
 	want := `WHERE
-  service = 'api'
+  app_key = 'api'
   AND "time" >= now() - INTERVAL '1 hours'
   AND raw ILIKE '%boom%' ESCAPE '\'
   AND "code" >= 500
@@ -342,12 +341,12 @@ func TestToSQLCell(t *testing.T) {
   AND "duration_ms" >= 1.5
   AND "duration_ms" < 2.5
 `
-	body := toSQLBody(t, Query{Stream: "app", Source: q.Source, Cell: q.Cell}, samplesRes("message"))
+	body := toSQLBody(t, Query{Source: q.Source, Cell: q.Cell}, samplesRes("message"))
 	if !strings.Contains(body, want) {
 		t.Errorf("got\n%s\nwant\n%s", body, want)
 	}
 	q.Cell.Lo = nil
-	body = toSQLBody(t, Query{Stream: "app", Source: q.Source, Cell: q.Cell}, samplesRes("message"))
+	body = toSQLBody(t, Query{Source: q.Source, Cell: q.Cell}, samplesRes("message"))
 	if strings.Contains(body, `"duration_ms" >=`) || !strings.Contains(body, `"duration_ms" < 2.5`) {
 		t.Errorf("no lo:\n%s", body)
 	}
@@ -359,13 +358,13 @@ func TestToSQLErrors(t *testing.T) {
 		q    Query
 		r    *Result
 	}{
-		{"model column in columns", Query{Stream: "app"}, samplesRes("time")},
-		{"model column any case", Query{Stream: "app"}, samplesRes("Service")},
-		{"model column in filter", Query{Stream: "app", Filters: []Filter{{Field: "raw", Op: "empty"}}}, samplesRes("message")},
-		{"model column in sort", Query{Stream: "app", Sort: Sort{Field: "seq"}}, samplesRes("message")},
-		{"NUL in value", Query{Stream: "app", Filters: []Filter{{Field: "message", Op: "=", Values: []string{"a\x00b"}}}}, samplesRes("message")},
-		{"infinite float", Query{Stream: "app", Filters: []Filter{{Field: "ratio", Op: "<", Values: []string{"inf"}}}}, samplesRes("message")},
-		{"invalid query", Query{Stream: "app", Filters: []Filter{{Field: "code", Op: "contains", Values: []string{"1"}}}}, samplesRes("message")},
+		{"model column in columns", Query{}, samplesRes("time")},
+		{"model column any case", Query{}, samplesRes("App_Key")},
+		{"model column in filter", Query{Filters: []Filter{{Field: "raw", Op: "empty"}}}, samplesRes("message")},
+		{"model column in sort", Query{Sort: Sort{Field: "seq"}}, samplesRes("message")},
+		{"NUL in value", Query{Filters: []Filter{{Field: "message", Op: "=", Values: []string{"a\x00b"}}}}, samplesRes("message")},
+		{"infinite float", Query{Filters: []Filter{{Field: "ratio", Op: "<", Values: []string{"inf"}}}}, samplesRes("message")},
+		{"invalid query", Query{Filters: []Filter{{Field: "code", Op: "contains", Values: []string{"1"}}}}, samplesRes("message")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -373,5 +372,16 @@ func TestToSQLErrors(t *testing.T) {
 				t.Errorf("want error, got\n%s", got)
 			}
 		})
+	}
+}
+
+// TestToSQLUsesSourceTable: the table is the query's source (spans for
+// otel) and the app is a filter on app_key; no stream is needed.
+func TestToSQLUsesSourceTable(t *testing.T) {
+	body := toSQLBody(t, Query{Source: "otel", Service: "shop-api"}, samplesRes())
+	for _, want := range []string{"\nFROM spans\n", "app_key = 'shop-api'"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("SQL lacks %q:\n%s", want, body)
+		}
 	}
 }

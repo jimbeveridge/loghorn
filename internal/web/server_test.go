@@ -104,25 +104,16 @@ func wantError(t *testing.T, code, want int, b []byte) {
 	}
 }
 
-func TestStreams(t *testing.T) {
+// TestStreamsGone: records have no streams since schema v2.
+func TestStreamsGone(t *testing.T) {
 	f := newFixture(t, pino)
-	var got []struct {
-		Name  string
-		Count int
-	}
-	f.getJSON(t, "/api/streams", &got)
-	names := map[string]int{}
-	for _, s := range got {
-		names[s.Name] = s.Count
-	}
-	if names["db"] != 3 || names["api"] != 2 || names["server"] == 0 {
-		t.Fatalf("streams = %+v", got)
+	if code, b := f.do(t, http.MethodGet, "/api/streams", "", ""); code != http.StatusNotFound {
+		t.Fatalf("GET /api/streams = %d %s, want 404", code, b)
 	}
 }
 
 type schemaResp struct {
 	Schema struct {
-		Stream  string
 		Columns []string
 		Fields  []struct {
 			Path, Type, Visualizer, Inferred string
@@ -136,8 +127,8 @@ type schemaResp struct {
 func TestSchemaInferred(t *testing.T) {
 	f := newFixture(t, pino)
 	var got schemaResp
-	f.getJSON(t, "/api/schema?stream=db", &got)
-	if got.Schema.Stream != "db" || len(got.Schema.Columns) == 0 {
+	f.getJSON(t, "/api/schema", &got)
+	if len(got.Schema.Columns) == 0 {
 		t.Fatalf("schema = %+v", got.Schema)
 	}
 	types := map[string]string{}
@@ -152,17 +143,18 @@ func TestSchemaInferred(t *testing.T) {
 	}
 	// Cached per snapshot version: a second call returns the same schema.
 	var again schemaResp
-	f.getJSON(t, "/api/schema?stream=db", &again)
+	f.getJSON(t, "/api/schema", &again)
 	if len(again.Schema.Fields) != len(got.Schema.Fields) {
 		t.Fatalf("second call differs")
 	}
-	code, b := f.do(t, http.MethodGet, "/api/schema", "", "")
+	code, b := f.do(t, http.MethodGet, "/api/schema?source=bogus", "", "")
 	wantError(t, code, 400, b)
 }
 
 func TestQueryEndToEnd(t *testing.T) {
 	f := newFixture(t, pino)
-	q := `{"stream":"db","range":{"from":"all"},"filters":[{"field":"latency","op":">","values":["1ms"]}]}`
+	// No stream: the query reads every log record.
+	q := `{"range":{"from":"all"},"filters":[{"field":"latency","op":">","values":["1ms"]}]}`
 	code, b := f.do(t, http.MethodPost, "/api/query", q, "")
 	if code != 200 {
 		t.Fatalf("query = %d %s", code, b)
@@ -175,7 +167,7 @@ func TestQueryEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(b, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Matched != 2 || res.StreamTotal != 3 || len(res.Rows) != 2 {
+	if res.Matched != 2 || res.StreamTotal != 8 || len(res.Rows) != 2 {
 		t.Fatalf("result = %s", b)
 	}
 	// curl-style: no Origin header is allowed for POST /api/query only.
@@ -352,7 +344,7 @@ func TestForeignHost403(t *testing.T) {
 	port := f.srv.Listener.Addr().(interface{ String() string }).String()
 	port = port[strings.LastIndex(port, ":")+1:]
 	for _, host := range []string{"evil.example:" + port, "evil.example", "127.0.0.1:1", "localhost.evil.example:" + port, "127.0.0.1"} {
-		for _, path := range []string{"/", "/api/streams", "/api/session", "/api/favorites", "/static/index.html"} {
+		for _, path := range []string{"/", "/api/kinds", "/api/session", "/api/favorites", "/static/index.html"} {
 			req, _ := http.NewRequest(http.MethodGet, f.srv.URL+path, nil)
 			req.Host = host
 			resp, err := f.srv.Client().Do(req)
@@ -367,7 +359,7 @@ func TestForeignHost403(t *testing.T) {
 		}
 	}
 	// localhost:<port> is the server's own name too.
-	req, _ := http.NewRequest(http.MethodGet, f.srv.URL+"/api/streams", nil)
+	req, _ := http.NewRequest(http.MethodGet, f.srv.URL+"/api/kinds", nil)
 	req.Host = "localhost:" + port
 	resp, err := f.srv.Client().Do(req)
 	if err != nil {
@@ -476,9 +468,9 @@ func TestFavoritesRoutes(t *testing.T) {
 
 func TestEmptyStore(t *testing.T) {
 	f := newFixture(t)
-	code, b := f.do(t, http.MethodGet, "/api/streams", "", "")
-	if code != 200 || strings.TrimSpace(string(b)) != "[]" {
-		t.Fatalf("streams = %d %s; want []", code, b)
+	code, b := f.do(t, http.MethodGet, "/api/kinds?source=log", "", "")
+	if code != 200 || strings.TrimSpace(string(b)) != `{"kinds":[],"services":[]}` {
+		t.Fatalf("kinds = %d %s; want none", code, b)
 	}
 	var sess struct {
 		Mode       string
@@ -543,20 +535,15 @@ func TestStaticAssetsServed(t *testing.T) {
 
 const spans = "../../testdata/web/spans.jsonl"
 
-func TestSpanAndLogStreamsApart(t *testing.T) {
+func TestSpanAndLogSourcesApart(t *testing.T) {
 	f := newFixture(t, pino, spans)
-	var got []struct {
-		Name, Source string
-		Count        int
-	}
-	f.getJSON(t, "/api/streams", &got)
-	have := map[string]bool{}
-	for _, s := range got {
-		have[fmt.Sprintf("%s %s %d", s.Name, s.Source, s.Count)] = true
-	}
-	for _, w := range []string{"db log 3", "db otel 2", "gen_ai otel 1", "db open otel 1", "job.run otel 1"} {
-		if !have[w] {
-			t.Errorf("streams missing {%s}: %+v", w, got)
+	for _, c := range []struct{ source, want string }{
+		{"otel", `{"kinds":[],"services":[{"key":"demo-svc","count":9}]}`},
+		{"log", `{"kinds":[],"services":[{"key":"default","count":8}]}`},
+	} {
+		code, b := f.do(t, http.MethodGet, "/api/kinds?source="+c.source+"&from=all", "", "")
+		if code != 200 || strings.TrimSpace(string(b)) != c.want {
+			t.Errorf("kinds of %s = %d %s; want %s", c.source, code, b, c.want)
 		}
 	}
 
@@ -564,7 +551,7 @@ func TestSpanAndLogStreamsApart(t *testing.T) {
 		Matched, StreamTotal int
 		Columns              []struct{ Path string }
 	}
-	q := `{"stream":"db","source":"otel","service":"demo-svc","range":{"from":"all"},"columns":["db.query.text","duration_ms"]}`
+	q := `{"source":"otel","service":"demo-svc","range":{"from":"all"},"columns":["db.query.text","duration_ms"],"filters":[{"field":"db.query.text","op":"not-empty"}]}`
 	code, b := f.do(t, http.MethodPost, "/api/query", q, "")
 	if code != 200 {
 		t.Fatalf("otel query = %d %s", code, b)
@@ -577,15 +564,15 @@ func TestSpanAndLogStreamsApart(t *testing.T) {
 	for _, c := range res.Columns {
 		hasCol = hasCol || c.Path == "db.query.text"
 	}
-	if res.Matched != 2 || res.StreamTotal != 2 || !hasCol {
+	if res.Matched != 2 || res.StreamTotal != 9 || !hasCol {
 		t.Fatalf("otel result = %s", b)
 	}
-	code, b = f.do(t, http.MethodPost, "/api/query", `{"stream":"db","range":{"from":"all"}}`, "")
+	code, b = f.do(t, http.MethodPost, "/api/query", `{"range":{"from":"all"}}`, "")
 	res = result{}
-	if code != 200 || json.Unmarshal(b, &res) != nil || res.StreamTotal != 3 {
+	if code != 200 || json.Unmarshal(b, &res) != nil || res.StreamTotal != 8 {
 		t.Fatalf("log query = %d %s", code, b)
 	}
-	code, b = f.do(t, http.MethodPost, "/api/query", `{"stream":"db","source":"bogus","range":{"from":"all"}}`, "")
+	code, b = f.do(t, http.MethodPost, "/api/query", `{"source":"bogus","range":{"from":"all"}}`, "")
 	wantError(t, code, 400, b)
 
 	var sch struct {
@@ -594,7 +581,7 @@ func TestSpanAndLogStreamsApart(t *testing.T) {
 			Fields []struct{ Path string }
 		}
 	}
-	f.getJSON(t, "/api/schema?stream=db&source=otel&service=demo-svc", &sch)
+	f.getJSON(t, "/api/schema?source=otel&service=demo-svc", &sch)
 	hasField := false
 	for _, fl := range sch.Schema.Fields {
 		hasField = hasField || fl.Path == "db.query.text"
@@ -602,7 +589,7 @@ func TestSpanAndLogStreamsApart(t *testing.T) {
 	if !hasField || sch.Schema.Source != "otel" {
 		t.Fatalf("otel schema = %+v", sch)
 	}
-	code, b = f.do(t, http.MethodGet, "/api/schema?stream=db&source=bogus", "", "")
+	code, b = f.do(t, http.MethodGet, "/api/schema?source=bogus", "", "")
 	wantError(t, code, 400, b)
 }
 
@@ -663,27 +650,14 @@ type kindsResp struct {
 	}
 }
 
-func (k kindsResp) count(name string) (int, bool) {
-	for _, c := range k.Kinds {
-		if c.Name == name {
-			return c.Count, true
-		}
-	}
-	return 0, false
-}
-
-func TestKindsFollowRange(t *testing.T) {
+// TestKindsListsApps: /api/kinds lists no kinds (records have none since
+// schema v2) and counts each app's records of the source in the range.
+func TestKindsListsApps(t *testing.T) {
 	f := newFixture(t, services)
 	var all kindsResp
 	f.getJSON(t, "/api/kinds?source=otel&service=shop-api&from=all", &all)
-	if n, _ := all.count("sweep orders"); n != 12 {
-		t.Errorf("sweep orders = %d; want 12 (%+v)", n, all.Kinds)
-	}
-	if n, _ := all.count("db"); n != 6 {
-		t.Errorf("db = %d; want 6 (%+v)", n, all.Kinds)
-	}
-	if n, _ := all.count("http.server"); n != 4 {
-		t.Errorf("http.server = %d; want 4 (%+v)", n, all.Kinds)
+	if all.Kinds == nil || len(all.Kinds) != 0 {
+		t.Errorf("kinds = %+v; want []", all.Kinds)
 	}
 	if len(all.Services) != 2 || all.Services[0].Key != "shop-api" || all.Services[0].Count != 88 ||
 		all.Services[1].Key != "mail" || all.Services[1].Count != 5 {
@@ -691,21 +665,13 @@ func TestKindsFollowRange(t *testing.T) {
 	}
 	var early kindsResp
 	f.getJSON(t, "/api/kinds?source=otel&service=shop-api&from=2026-11-17T16:00:00Z&to=2026-11-17T16:30:00Z", &early)
-	if _, ok := early.count("db"); ok {
-		t.Errorf("db before 16:30: %+v", early.Kinds)
-	}
-	if n, _ := early.count("sweep orders"); n == 0 || n >= 12 {
-		t.Errorf("sweep orders before 16:30 = %d; want some, not all", n)
+	if len(early.Services) == 0 || early.Services[0].Key != "shop-api" || early.Services[0].Count >= 88 {
+		t.Errorf("services before 16:30 = %+v; want some of shop-api's, not all", early.Services)
 	}
 	var logs kindsResp
 	f.getJSON(t, "/api/kinds?source=log&from=all", &logs)
-	if n, _ := logs.count("db"); n != 3 || len(logs.Kinds) != 1 {
-		t.Errorf("default log kinds = %+v", logs.Kinds)
-	}
-	var every kindsResp
-	f.getJSON(t, "/api/kinds?source=otel&service=*&from=all", &every)
-	if n, _ := every.count("send email"); n != 12 {
-		t.Errorf("send email over all services = %d; want 12", n)
+	if len(logs.Kinds) != 0 || fmt.Sprint(logs.Services) != "[{shop-api 5} {default 3}]" {
+		t.Errorf("log kinds = %+v", logs)
 	}
 }
 
@@ -777,17 +743,21 @@ func TestQueryServiceFilter(t *testing.T) {
 		}
 		return res.Matched
 	}
-	if n := matched(`{"stream":"send email","source":"otel","service":"mail","range":{"from":"all"}}`); n != 3 {
+	if n := matched(`{"source":"otel","service":"mail","range":{"from":"all"}}`); n != 5 {
+		t.Errorf("mail spans = %d; want 5", n)
+	}
+	if n := matched(`{"source":"otel","service":"*","range":{"from":"all"}}`); n != 93 {
+		t.Errorf("all spans = %d; want 93", n)
+	}
+	sendEmail := `"filters":[{"field":"name","op":"=","values":["send email"]}]`
+	if n := matched(`{"source":"otel","service":"mail","range":{"from":"all"},` + sendEmail + `}`); n != 3 {
 		t.Errorf("mail send email = %d; want 3", n)
 	}
-	if n := matched(`{"stream":"send email","source":"otel","service":"*","range":{"from":"all"}}`); n != 12 {
+	if n := matched(`{"source":"otel","service":"*","range":{"from":"all"},` + sendEmail + `}`); n != 12 {
 		t.Errorf("all send email = %d; want 12", n)
 	}
-	if n := matched(`{"stream":"db","range":{"from":"all"}}`); n != 3 {
-		t.Errorf("default log db = %d; want the 3 pino lines", n)
-	}
-	if n := matched(`{"stream":"db","service":"nobody","range":{"from":"all"}}`); n != 0 {
-		t.Errorf("unknown service db = %d; want 0", n)
+	if n := matched(`{"service":"nobody","range":{"from":"all"}}`); n != 0 {
+		t.Errorf("unknown service logs = %d; want 0", n)
 	}
 }
 
@@ -1106,7 +1076,7 @@ func TestQueryFormatCSV(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp, string(b)
 	}
-	resp, body := post(`{"stream":"db","range":{"from":"all"},"columns":["severity","message"],"format":"csv"}`)
+	resp, body := post(`{"filters":[{"field":"databaseContext.metadata.operation","op":"not-empty"}],"range":{"from":"all"},"columns":["severity","message"],"format":"csv"}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("csv = %d %s", resp.StatusCode, body)
 	}
@@ -1119,7 +1089,7 @@ func TestQueryFormatCSV(t *testing.T) {
 	if n := resp.Header.Get("X-Loghorn-Note"); n != "" {
 		t.Errorf("note = %q", n)
 	}
-	resp, body = post(`{"stream":"db","range":{"from":"all"},"limit":1,"format":"csv"}`)
+	resp, body = post(`{"filters":[{"field":"databaseContext.metadata.operation","op":"not-empty"}],"range":{"from":"all"},"limit":1,"format":"csv"}`)
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("X-Loghorn-Note"), "3") {
 		t.Errorf("limited = %d note %q", resp.StatusCode, resp.Header.Get("X-Loghorn-Note"))
 	}
@@ -1146,7 +1116,7 @@ func TestQueryFormatSQL(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "application/sql; charset=utf-8" {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	for _, want := range []string{query.SQLHeader, `FROM logs."app"`, `raw ILIKE '%x'' or 1=1%' ESCAPE '\'`, `ORDER BY "time" DESC NULLS LAST, seq DESC`} {
+	for _, want := range []string{query.SQLHeader, `FROM logs`, `raw ILIKE '%x'' or 1=1%' ESCAPE '\'`, `ORDER BY "time" DESC NULLS LAST, seq DESC`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body lacks %q:\n%s", want, body)
 		}

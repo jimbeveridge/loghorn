@@ -13,11 +13,12 @@ func TestCheckReadOnly(t *testing.T) {
 		`SELECT 1`,
 		`WITH a AS (SELECT 1) SELECT * FROM a`,
 		`FROM range(3)`,
-		`DESCRIBE logs."app"`,
+		`DESCRIBE logs`,
 		`SHOW ALL TABLES`,
-		`SUMMARIZE logs."app"`,
+		`SUMMARIZE logs`,
 		`SELECT * FROM information_schema.columns`,
-		`SELECT * FROM logs."http.server" JOIN spans."*" USING (seq)`,
+		`SELECT * FROM logs JOIN spans USING (seq)`,
+		`SELECT * FROM memory.main.logs, main.SPANS`,
 		`SELECT * FROM duckdb_columns()`,
 		`SELECT loghorn.this_run_id()`,
 		`SELECT 1 UNION ALL SELECT 2`,
@@ -29,7 +30,7 @@ func TestCheckReadOnly(t *testing.T) {
 	}
 	refused := map[string]string{
 		`DELETE FROM x`:                             "only one query",
-		`DROP VIEW logs."app"`:                      "only one query",
+		`DROP VIEW logs`:                            "only one query",
 		`COPY (SELECT 1) TO 'x.csv'`:                "only one query",
 		`ATTACH 'x.db'`:                             "only one query",
 		`INSTALL httpfs`:                            "only one query",
@@ -41,9 +42,12 @@ func TestCheckReadOnly(t *testing.T) {
 		`FROM 'x.csv'`:                              `table "x.csv"`,
 		`SELECT * FROM loghorn_db.main.records`:     `table "loghorn_db.main.records"`,
 		`SELECT * FROM all_records`:                 `table "all_records"`,
+		`SELECT * FROM main.all_records`:            `table "main.all_records"`,
+		`SELECT * FROM loghorn_db.main.logs`:        `table "loghorn_db.main.logs"`,
+		`SELECT * FROM loghorn_db.logs`:             `table "loghorn_db.logs"`,
 		`SELECT * FROM (SELECT * FROM all_records)`: `table "all_records"`,
 		`SELECT (SELECT max(_id) FROM all_records)`: `table "all_records"`,
-		`SELECT * FROM logs."app" WHERE seq IN (SELECT _id FROM memory.main.all_records)`: `table "memory.main.all_records"`,
+		`SELECT * FROM logs WHERE seq IN (SELECT _id FROM memory.main.all_records)`: `table "memory.main.all_records"`,
 	}
 	for q, want := range refused {
 		err := CheckReadOnly(context.Background(), g.e.DB(), q)
@@ -59,7 +63,7 @@ func TestCheckReadOnly(t *testing.T) {
 
 func TestCheckReadOnlyPointsToTablesList(t *testing.T) {
 	g := newRig(t)
-	err := CheckReadOnly(context.Background(), g.e.DB(), `SELECT * FROM logs`)
+	err := CheckReadOnly(context.Background(), g.e.DB(), `SELECT * FROM records`)
 	if err == nil || !strings.Contains(err.Error(), "SELECT * FROM loghorn.tables") {
 		t.Fatalf("error %v", err)
 	}

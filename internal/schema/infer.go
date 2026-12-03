@@ -117,10 +117,10 @@ func TallyType(path string, k KindSet) Type {
 	return TString
 }
 
-// FromTallies builds a stream's schema from its per-path tallies. source must
-// already be parsed (or is kept as given).
-func FromTallies(source, stream string, tallies map[string]Tally) Schema {
-	s := Schema{Stream: stream, Source: source, Fields: make([]Field, 0, len(tallies))}
+// FromTallies builds a source's schema from its per-path tallies. source
+// must already be parsed (or is kept as given).
+func FromTallies(source string, tallies map[string]Tally) Schema {
+	s := Schema{Source: source, Fields: make([]Field, 0, len(tallies))}
 	for path, a := range tallies {
 		t := TallyType(path, a.Kinds)
 		vis := DefaultVisualizer(path, t)

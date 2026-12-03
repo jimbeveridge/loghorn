@@ -319,12 +319,12 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 }
 
 // recordBatches reads the rows of oldRows (with today's _id, _time,
-// _time_inherited, _service, _source, _stream and _raw columns) in batches
+// _time_inherited, _service, _source and _raw columns) in batches
 // of migrateBatch, by _id, rebuilds their records (Rebuild) and calls f
 // with each batch. It reads on the writer's connection, so it sees the
 // writer's open transaction, and closes each batch's rows before f runs.
 func (e *Engine) recordBatches(oldRows string, f func([]record.Record) error) error {
-	q := "SELECT _id, _time, _time_inherited, _service, _source, _stream, _raw FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
+	q := "SELECT _id, _time, _time_inherited, _service, _source, _raw FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
 	last := int64(math.MinInt64)
 	for {
 		rows, err := e.wc.QueryContext(bg, q, last)

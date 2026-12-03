@@ -77,18 +77,6 @@ func TestBackfillLeading(t *testing.T) {
 	}
 }
 
-func TestStreamsSorted(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
-	for _, n := range []string{"db", "api", "db", "server"} {
-		s.Add(rec(n, t0), time.Time{})
-	}
-	got := mustStreams(t, s)
-	want := []StreamCount{{Name: "api", Source: "log", Count: 1}, {Name: "db", Source: "log", Count: 2}, {Name: "server", Source: "log", Count: 1}}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("got %v want %v", got, want)
-	}
-}
-
 func TestInfoBounds(t *testing.T) {
 	s := New(ModeLive, t0)
 	s.Add(rec("a", t0.Add(2*time.Second)), time.Time{})
@@ -109,9 +97,8 @@ func TestPreloadReadsFixtures(t *testing.T) {
 	}
 	// pino.log: 3 db, 2 api, 2 server records (one server line untimed); the
 	// npm banner line is a plain-text record.
-	want := []StreamCount{{Name: "api", Source: "log", Count: 2}, {Name: "db", Source: "log", Count: 3}, {Name: "server", Source: "log", Count: 2}, {Name: "text", Source: "log", Count: 1}}
-	if got := mustStreams(t, s); fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("got %v want %v", got, want)
+	if n := mustInfo(t, s).Count; n != 8 {
+		t.Fatalf("%d records, want 8", n)
 	}
 	recs := s.Records()
 	last := recs[len(recs)-1]
@@ -135,7 +122,7 @@ func TestConcurrentAddAndRead(t *testing.T) {
 				default:
 				}
 				s.Records()
-				s.Streams()
+				s.Apps(record.SourceLog, time.Time{}, time.Time{})
 				s.Info()
 			}
 		}()
@@ -155,95 +142,64 @@ func TestConcurrentAddAndRead(t *testing.T) {
 	}
 }
 
-func TestStreamsBySource(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
-	for _, r := range []record.Record{
-		{Stream: "db"},
-		{Stream: "db", Source: "otel"},
-		{Stream: "db", Source: "otel"},
-		{Stream: "api", Source: "log"},
-	} {
-		r.Time, r.Fields = t0, map[string]any{}
-		s.Add(r, time.Time{})
-	}
-	got := mustStreams(t, s)
-	want := []StreamCount{{Name: "api", Source: "log", Count: 1}, {Name: "db", Source: "log", Count: 1}, {Name: "db", Source: "otel", Count: 2}}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("got %v want %v", got, want)
-	}
-}
-
 func svcRec(service, kind string, t time.Time) record.Record {
 	return record.Record{Source: record.SourceOtel, AppKey: service, Stream: kind, Time: t, Fields: map[string]any{"k": "v"}}
 }
 
-func TestKindsRangeEdges(t *testing.T) {
+func TestAppsRangeEdges(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
 	t10 := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	s.Add(svcRec("a", "db", t10), time.Time{})
-	s.Add(svcRec("a", "db", t10.Add(5*time.Minute)), time.Time{})
-	s.Add(svcRec("a", "x", t10.Add(10*time.Minute)), time.Time{})
-	k, _, _ := s.Kinds("otel", "a", t10, t10.Add(10*time.Minute))
-	if !reflect.DeepEqual(k, []Count{{"db", 2}}) {
-		t.Fatalf("bounded: %v", k)
+	s.Add(svcRec("a", "x", t10.Add(5*time.Minute)), time.Time{})
+	s.Add(svcRec("b", "x", t10.Add(10*time.Minute)), time.Time{})
+	a, _ := s.Apps("otel", t10, t10.Add(10*time.Minute))
+	if !reflect.DeepEqual(a, []Count{{"a", 2}}) {
+		t.Fatalf("bounded: %v", a)
 	}
-	k, _, _ = s.Kinds("otel", "a", time.Time{}, time.Time{})
-	if !reflect.DeepEqual(k, []Count{{"db", 2}, {"x", 1}}) {
-		t.Fatalf("unbounded: %v", k)
+	a, _ = s.Apps("otel", time.Time{}, time.Time{})
+	if !reflect.DeepEqual(a, []Count{{"a", 2}, {"b", 1}}) {
+		t.Fatalf("unbounded: %v", a)
 	}
 }
 
-func TestKindsZeroTime(t *testing.T) {
+func TestAppsZeroTime(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
 	s.Add(svcRec("a", "db", time.Time{}), time.Time{})
-	if k, _, _ := s.Kinds("otel", "a", time.Time{}, time.Time{}); len(k) != 1 {
-		t.Fatalf("zero from should count: %v", k)
+	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); len(a) != 1 {
+		t.Fatalf("zero from should count: %v", a)
 	}
-	if k, _, _ := s.Kinds("otel", "a", t0, time.Time{}); len(k) != 0 {
-		t.Fatalf("bounded from should skip: %v", k)
+	if a, _ := s.Apps("otel", t0, time.Time{}); len(a) != 0 {
+		t.Fatalf("bounded from should skip: %v", a)
 	}
 }
 
-func TestKindsServiceAll(t *testing.T) {
+// TestAppsCountEveryKind: an app's count is its records of every kind.
+func TestAppsCountEveryKind(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
 	s.Add(svcRec("a", "db", t0), time.Time{})
 	s.Add(svcRec("a", "db", t0), time.Time{})
 	s.Add(svcRec("a", "rpc", t0), time.Time{})
 	s.Add(svcRec("b", "http.server", t0), time.Time{})
-	k, sv, _ := s.Kinds("otel", "*", time.Time{}, time.Time{})
-	if !reflect.DeepEqual(k, []Count{{"db", 2}, {"http.server", 1}, {"rpc", 1}}) {
-		t.Fatalf("kinds: %v", k)
+	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); !reflect.DeepEqual(a, []Count{{"a", 3}, {"b", 1}}) {
+		t.Fatalf("apps: %v", a)
 	}
-	if !reflect.DeepEqual(sv, []Count{{"a", 3}, {"b", 1}}) {
-		t.Fatalf("services: %v", sv)
-	}
-	k, sv, _ = s.Kinds("otel", "b", time.Time{}, time.Time{})
-	if !reflect.DeepEqual(k, []Count{{"http.server", 1}}) || len(sv) != 2 {
-		t.Fatalf("b: %v %v", k, sv)
-	}
-	if k, _, _ := s.Kinds("", "*", time.Time{}, time.Time{}); len(k) != 0 {
-		t.Fatalf("log source should be empty: %v", k)
+	if a, _ := s.Apps("", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
+		t.Fatalf("log source should be empty: %#v", a)
 	}
 }
 
-func TestKindsEmpty(t *testing.T) {
+func TestAppsEmpty(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
-	k, sv, _ := s.Kinds("otel", "*", time.Time{}, time.Time{})
-	if k == nil || sv == nil || len(k) != 0 || len(sv) != 0 {
-		t.Fatalf("empty store: %#v %#v", k, sv)
+	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
+		t.Fatalf("empty store: %#v", a)
 	}
 	s.Add(svcRec("a", "db", t0), time.Time{})
-	k, sv, _ = s.Kinds("otel", "nope", time.Time{}, time.Time{})
-	if k == nil || len(k) != 0 || len(sv) != 1 {
-		t.Fatalf("unknown service: %#v %#v", k, sv)
-	}
-	k, sv, _ = s.Kinds("bogus", "*", time.Time{}, time.Time{})
-	if k == nil || sv == nil {
-		t.Fatalf("bogus source: %#v %#v", k, sv)
+	if a, _ := s.Apps("bogus", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
+		t.Fatalf("bogus source: %#v", a)
 	}
 }
 
-func TestKindsBudget(t *testing.T) {
+func TestAppsBudget(t *testing.T) {
 	if raceEnabled {
 		t.Skip("wall-clock budget is not checked under the race detector")
 	}
@@ -264,17 +220,17 @@ func TestKindsBudget(t *testing.T) {
 	best := time.Hour
 	for i := 0; i < 5; i++ {
 		start := time.Now()
-		s.Kinds("otel", "*", from, to)
+		s.Apps("otel", from, to)
 		if d := time.Since(start); d < best {
 			best = d
 		}
 	}
 	if best > 50*time.Millisecond {
-		t.Fatalf("Kinds over %d records took %v, budget 50ms", n, best)
+		t.Fatalf("Apps over %d records took %v, budget 50ms", n, best)
 	}
 }
 
-func TestKindsConcurrentAdd(t *testing.T) {
+func TestAppsConcurrentAdd(t *testing.T) {
 	s := New(ModeLive, time.Time{})
 	done := make(chan struct{})
 	go func() {
@@ -284,14 +240,14 @@ func TestKindsConcurrentAdd(t *testing.T) {
 		}
 	}()
 	for {
-		s.Kinds("otel", "*", time.Time{}, time.Time{})
+		s.Apps("otel", time.Time{}, time.Time{})
 		select {
 		case <-done:
 			// A read waits only briefly for the writer (catchUp), so the
 			// final count must flush first or it may see a partial table.
 			s.Flush()
-			if k, _, _ := s.Kinds("otel", "*", time.Time{}, time.Time{}); k[0].Count != 10000 {
-				t.Fatalf("final count %v", k)
+			if a, _ := s.Apps("otel", time.Time{}, time.Time{}); a[0].Count != 10000 {
+				t.Fatalf("final count %v", a)
 			}
 			return
 		default:
@@ -321,7 +277,7 @@ func TestReadsWaitOnceWhileWriterIsBehind(t *testing.T) {
 	waits := 0
 	s.waitFor = func(d time.Duration) bool { waits++; time.Sleep(d); return false }
 	start := time.Now()
-	s.Streams()
+	s.Apps(record.SourceLog, time.Time{}, time.Time{})
 	s.Info()
 	if waits != 1 {
 		t.Errorf("waited %d times for a writer that is behind, want 1", waits)
@@ -338,15 +294,6 @@ func mustInfo(t testing.TB, s *Store) Info {
 		t.Fatal(err)
 	}
 	return in
-}
-
-func mustStreams(t testing.TB, s *Store) []StreamCount {
-	t.Helper()
-	out, err := s.Streams()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
 }
 
 // afterFirst runs fn once, after the first statement a query sends.
@@ -384,8 +331,8 @@ func TestQueryIsOneSnapshot(t *testing.T) {
 		}}
 	}
 	defer func() { queryBackend = func(b query.Backend) query.Backend { return b } }()
-	tl, _ := s.e.Tallies("log", "*", "api")
-	res, err := s.Query(context.Background(), schema.FromTallies("log", "api", tl), query.Query{Stream: "api", Source: "log", Limit: 100}, dayNow)
+	tl, _ := s.e.Tallies("log", "*")
+	res, err := s.Query(context.Background(), schema.FromTallies("log", tl), query.Query{Source: "log", Limit: 100}, dayNow)
 	if err != nil {
 		t.Fatal(err)
 	}

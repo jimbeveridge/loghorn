@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// sqlLine is a log line of stream app from service svc.
+// sqlLine is a log line (old stream app) from service svc.
 func sqlLine(i int, svc, extra string) string {
 	return fmt.Sprintf(`{"time":"2026-11-17T17:%02d:%02d.000Z","severity":"INFO","message":"m%d","labels":{"schema":"app"},"service":{"name":%q},"code":%d%s}`,
 		i/60%60, i%60, i, svc, 200+i%3*100, extra)
@@ -41,8 +41,8 @@ func sqlRows(t *testing.T, s *Store, q string, max int) SQLResult {
 
 func TestStoreSQL(t *testing.T) {
 	s := sqlStore(t, 6)
-	res := sqlRows(t, s, `SELECT service, code, count(*) AS n FROM logs."app" GROUP BY ALL ORDER BY ALL`, 100)
-	if strings.Join(res.Columns, ",") != "service,code,n" {
+	res := sqlRows(t, s, `SELECT app_key, code, count(*) AS n FROM logs GROUP BY ALL ORDER BY ALL`, 100)
+	if strings.Join(res.Columns, ",") != "app_key,code,n" {
 		t.Fatalf("columns %v", res.Columns)
 	}
 	if got := fmt.Sprint(res.Rows); got != "[[api 200 1] [api 300 1] [api 400 1] [web 200 1] [web 300 1] [web 400 1]]" {
@@ -55,11 +55,11 @@ func TestStoreSQL(t *testing.T) {
 
 func TestStoreSQLCapsRows(t *testing.T) {
 	s := sqlStore(t, 25)
-	res := sqlRows(t, s, `SELECT seq FROM logs."app"`, 10)
+	res := sqlRows(t, s, `SELECT seq FROM logs`, 10)
 	if len(res.Rows) != 10 || !res.Truncated {
 		t.Fatalf("%d rows, truncated %v", len(res.Rows), res.Truncated)
 	}
-	res = sqlRows(t, s, `SELECT seq FROM logs."app"`, 25)
+	res = sqlRows(t, s, `SELECT seq FROM logs`, 25)
 	if len(res.Rows) != 25 || res.Truncated {
 		t.Fatalf("%d rows, truncated %v", len(res.Rows), res.Truncated)
 	}
@@ -70,7 +70,7 @@ func TestStoreSQLRefusesWrites(t *testing.T) {
 	if _, err := s.SQL(context.Background(), `DELETE FROM loghorn_db.main.records`, 10); err == nil {
 		t.Fatal("DELETE allowed")
 	}
-	if n := sqlRows(t, s, `SELECT count(*) FROM logs."app"`, 10).Rows[0][0]; n != int64(2) {
+	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(2) {
 		t.Fatalf("count after refused DELETE = %v", n)
 	}
 }
@@ -78,17 +78,19 @@ func TestStoreSQLRefusesWrites(t *testing.T) {
 func TestStoreSQLEmpty(t *testing.T) {
 	s := New(ModeLive, t0)
 	sqlRows(t, s, `SHOW ALL TABLES`, 10)
-	_, err := s.SQL(context.Background(), `FROM logs."app"`, 10)
-	if err == nil || !strings.Contains(err.Error(), "does not exist") {
-		t.Fatalf("error %v", err)
+	// An empty store still has both tables, with no rows.
+	for _, q := range []string{`FROM logs`, `FROM spans`} {
+		if res := sqlRows(t, s, q, 10); len(res.Rows) != 0 {
+			t.Fatalf("%s: %v", q, res.Rows)
+		}
 	}
 }
 
 func TestStoreSQLSeesNewFields(t *testing.T) {
 	s := sqlStore(t, 2)
-	sqlRows(t, s, `SELECT count(*) FROM logs."app"`, 10)
+	sqlRows(t, s, `SELECT count(*) FROM logs`, 10)
 	s.Add(logRecord(t, sqlLine(3, "api", `,"region":"eu"`)), time.Time{})
-	res := sqlRows(t, s, `SELECT region FROM logs."app" WHERE region IS NOT NULL`, 10)
+	res := sqlRows(t, s, `SELECT region FROM logs WHERE region IS NOT NULL`, 10)
 	if fmt.Sprint(res.Rows) != "[[eu]]" {
 		t.Fatalf("rows %v", res.Rows)
 	}
@@ -103,7 +105,7 @@ func TestStoreSQLThisRun(t *testing.T) {
 	if fmt.Sprint(res.Rows) != "[[r2 true]]" {
 		t.Fatalf("rows %v", res.Rows)
 	}
-	res = sqlRows(t, s, `SELECT count(*) FROM logs."app" WHERE "time" >= loghorn.this_run_start() AND ("loghorn.run.id" = loghorn.this_run_id() OR "loghorn.run.id" IS NULL)`, 10)
+	res = sqlRows(t, s, `SELECT count(*) FROM logs WHERE "time" >= loghorn.this_run_start() AND ("loghorn.run.id" = loghorn.this_run_id() OR "loghorn.run.id" IS NULL)`, 10)
 	if fmt.Sprint(res.Rows) != "[[2]]" {
 		t.Fatalf("this run's records: %v", res.Rows)
 	}
@@ -121,7 +123,7 @@ func TestStoreSQLConcurrent(t *testing.T) {
 		}(i)
 		go func() {
 			defer wg.Done()
-			if _, err := s.SQL(context.Background(), `SELECT count(*) FROM logs."app"`, 10); err != nil {
+			if _, err := s.SQL(context.Background(), `SELECT count(*) FROM logs`, 10); err != nil {
 				errs <- err
 			}
 		}()
@@ -143,22 +145,26 @@ func TestStoreSQLRoundsFloats(t *testing.T) {
 
 func TestStoreSQLLimitKeepsOrder(t *testing.T) {
 	s := sqlStore(t, 6)
-	res := sqlRows(t, s, "SELECT seq FROM logs.\"app\" ORDER BY seq DESC  -- newest first\n", 2)
+	res := sqlRows(t, s, "SELECT seq FROM logs ORDER BY seq DESC  -- newest first\n", 2)
 	if len(res.Rows) != 2 || !res.Truncated || res.Rows[0][0].(int64) < res.Rows[1][0].(int64) {
 		t.Fatalf("rows %v truncated %v", res.Rows, res.Truncated)
 	}
-	if res := sqlRows(t, s, `DESCRIBE logs."app"`, 3); len(res.Rows) != 3 || !res.Truncated {
+	if res := sqlRows(t, s, `DESCRIBE logs`, 3); len(res.Rows) != 3 || !res.Truncated {
 		t.Fatalf("DESCRIBE: %d rows", len(res.Rows))
 	}
 }
 
-func TestStoreSQLStreamsDifferingInCase(t *testing.T) {
+// TestStoreSQLOneTablePerSource: records of every old stream are in logs.
+func TestStoreSQLOneTablePerSource(t *testing.T) {
 	s := New(ModeLive, t0)
-	for i, stream := range []string{"app", "app", "App"} {
+	for i, stream := range []string{"app", "app", "App", "db"} {
 		s.Add(logRecord(t, strings.Replace(sqlLine(i, "api", ""), `"schema":"app"`, `"schema":"`+stream+`"`, 1)), time.Time{})
 	}
-	if n := sqlRows(t, s, `SELECT count(*) FROM logs."app"`, 10).Rows[0][0]; n != int64(2) {
-		t.Fatalf("logs.app has %v records, want the larger stream's 2", n)
+	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(4) {
+		t.Fatalf("logs has %v records, want 4", n)
+	}
+	if got := fmt.Sprint(sqlRows(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, 10).Rows); got != "[[logs] [spans]]" {
+		t.Fatalf("loghorn.tables = %s", got)
 	}
 }
 
@@ -181,7 +187,7 @@ func TestStoreSQLReviewAttacks(t *testing.T) {
 			t.Errorf("error leaks the file: %v", err)
 		}
 	}
-	if n := sqlRows(t, s, `SELECT count(*) FROM logs."app"`, 10).Rows[0][0]; n != int64(4) {
+	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(4) {
 		t.Fatalf("records after the attacks: %v", n)
 	}
 }
@@ -235,7 +241,7 @@ func TestSQLTrailingTextRefused(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 	// What the guard allows still runs inside the wrapper.
-	for _, q := range []string{`DESCRIBE logs."app"`, `SHOW ALL TABLES`, `SUMMARIZE logs."app"`, `FROM logs."app"`} {
+	for _, q := range []string{`DESCRIBE logs`, `SHOW ALL TABLES`, `SUMMARIZE logs`, `FROM logs`} {
 		sqlRows(t, s, q, 10)
 	}
 }

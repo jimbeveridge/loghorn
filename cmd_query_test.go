@@ -21,8 +21,9 @@ import (
 
 const cliPino = "testdata/web/pino.log"
 
-// allQuery names every record of the pino fixture (3 records in stream db).
-const allQuery = `{"stream":"db","range":{"from":"all"}}`
+// allQuery names the pino fixture's 3 database records (those with
+// databaseContext.metadata.operation).
+const allQuery = `{"range":{"from":"all"},"filters":[{"field":"databaseContext.metadata.operation","op":"not-empty"}]}`
 
 // cliHandler is a web handler over the pino fixture, with instance identity.
 func cliHandler(t *testing.T, pid, port int, cwd string) http.Handler {
@@ -246,7 +247,7 @@ func TestQueryOutputNotTouchedOnError(t *testing.T) {
 func TestQueryToSQL(t *testing.T) {
 	srv, rec := cliTCP(t)
 	r := runCLI(t, opts{url: qURL(srv.URL, allQuery), toSQL: true}, nil, "")
-	if r.code != 0 || !strings.Contains(r.stdout, `FROM logs."db"`) {
+	if r.code != 0 || !strings.Contains(r.stdout, "FROM logs\n") {
 		t.Fatalf("exit %d %s; stdout %q", r.code, r.stderr, r.stdout)
 	}
 	if !strings.Contains(rec.body(), `"format":"sql"`) {
@@ -254,7 +255,7 @@ func TestQueryToSQL(t *testing.T) {
 	}
 	sqlFile := filepath.Join(t.TempDir(), "q.sql")
 	r = runCLI(t, opts{url: qURL(srv.URL, allQuery), out: sqlFile}, nil, "")
-	if b, _ := os.ReadFile(sqlFile); r.code != 0 || !strings.Contains(string(b), `FROM logs."db"`) {
+	if b, _ := os.ReadFile(sqlFile); r.code != 0 || !strings.Contains(string(b), "FROM logs\n") {
 		t.Fatalf("-o q.sql: exit %d %s; file %q", r.code, r.stderr, b)
 	}
 	r = runCLI(t, opts{url: qURL(srv.URL, allQuery), toSQL: true, format: "csv"}, nil, "")

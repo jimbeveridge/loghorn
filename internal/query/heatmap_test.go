@@ -39,7 +39,7 @@ func bandOf(h *Heatmap, d float64) int {
 
 func heatmap(t *testing.T, recs []record.Record, s schema.Schema, q Query) *Heatmap {
 	t.Helper()
-	q.Source, q.Stream, q.View = record.SourceOtel, record.AllStreams, "heatmap"
+	q.Source, q.View = record.SourceOtel, "heatmap"
 	res := run(t, recs, s, q)
 	if res.Heatmap == nil {
 		t.Fatalf("no heatmap in %+v", res)
@@ -158,7 +158,7 @@ func TestHeatmapIntField(t *testing.T) {
 			t.Errorf("%s: total %d skipped %d counts %v", typ, h.Total, h.Skipped, h.Counts)
 		}
 		b := h.Bands[bandOf(h, 3)]
-		res := run(t, recs, s, Query{Source: "otel", Stream: "*",
+		res := run(t, recs, s, Query{Source: "otel",
 			Cell: &HeatCell{From: t0, To: t0.Add(time.Second), Lo: &b.Lo, Hi: b.Hi}})
 		if got := seqs(res); len(got) != 1 || got[0] != 1 {
 			t.Errorf("%s: cell rows = %v", typ, got)
@@ -175,7 +175,7 @@ func TestCellHalfOpen(t *testing.T) {
 		hspan(2, to, json.Number("2")),
 		hspan(3, t0.Add(-time.Nanosecond), json.Number("2")),
 	}
-	res := run(t, recs, hsch(schema.TFloat), Query{Source: "otel", Stream: "*",
+	res := run(t, recs, hsch(schema.TFloat), Query{Source: "otel",
 		Cell: &HeatCell{From: t0, To: to, Hi: 10}})
 	if got := seqs(res); len(got) != 1 || got[0] != 1 || res.Matched != 1 {
 		t.Errorf("rows = %v matched %d", got, res.Matched)
@@ -192,7 +192,7 @@ func TestCellBandBounds(t *testing.T) {
 		hspan(6, t0, nil),
 	}
 	lo := 1.5849
-	q := Query{Source: "otel", Stream: "*", Sort: Sort{Field: "timestamp"},
+	q := Query{Source: "otel", Sort: Sort{Field: "timestamp"},
 		Cell: &HeatCell{From: t0, To: t0.Add(time.Minute), Lo: &lo, Hi: 2.5119}}
 	if got := seqs(run(t, recs, hsch(schema.TFloat), q)); len(got) != 2 || got[0]+got[1] != 3 {
 		t.Errorf("[1.5849, 2.5119) rows = %v", got)
@@ -209,7 +209,7 @@ func TestCellAfterFilters(t *testing.T) {
 		hspan(2, t0, json.Number("2"), "name", "b"),
 		hspan(3, t0.Add(time.Hour), json.Number("2"), "name", "a"),
 	}
-	q := Query{Source: "otel", Stream: "*", Filters: []Filter{{Field: "name", Op: "=", Values: []string{"a"}}},
+	q := Query{Source: "otel", Filters: []Filter{{Field: "name", Op: "=", Values: []string{"a"}}},
 		Cell: &HeatCell{From: t0, To: t0.Add(time.Minute), Hi: 10}}
 	if got := seqs(run(t, recs, hsch(schema.TFloat), q)); len(got) != 1 || got[0] != 1 {
 		t.Errorf("rows = %v", got)
@@ -253,7 +253,7 @@ func TestHeatmapCellsMatchCounts(t *testing.T) {
 				c.Lo = &lo
 			}
 			cq := q
-			cq.Source, cq.Stream, cq.View, cq.Cell, cq.Limit = "otel", "*", "", c, MaxLimit
+			cq.Source, cq.View, cq.Cell, cq.Limit = "otel", "", c, MaxLimit
 			res := run(t, recs, s, cq)
 			if res.Matched != hp.Counts[ti][bi] {
 				t.Errorf("cell %d,%d: %d rows, count %d", ti, bi, res.Matched, hp.Counts[ti][bi])

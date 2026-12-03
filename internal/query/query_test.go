@@ -7,7 +7,7 @@ import (
 )
 
 func TestValidateOpTypeMismatch(t *testing.T) {
-	s := schema.Schema{Stream: "a", Fields: []schema.Field{
+	s := schema.Schema{Fields: []schema.Field{
 		{Path: "n", Type: schema.TInt}, {Path: "s", Type: schema.TString},
 		{Path: "d", Type: schema.TDuration}, {Path: "t", Type: schema.TTimestamp},
 	}}

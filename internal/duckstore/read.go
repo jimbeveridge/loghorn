@@ -13,17 +13,16 @@ import (
 
 var bg = context.Background()
 
-// Relation is a SELECT over the records of one stream (record.AllStreams:
-// every stream of source) and service ("" or "*": every service). Its
-// columns are _id, _time, _time_inherited, _service, _source, _stream, _raw
+// Relation is a SELECT over the records of source and app ("" or "*": every
+// app). Its columns are _id, _time, _time_inherited, _app_key, _source, _raw
 // (the bytes), _text (_raw as text for searching; escaped where it is not
 // valid UTF-8), then for each field i: vi, the value converted to cols[i].Type (NULL when
 // missing, empty or not convertible), and xi, true when the value is present
 // but not convertible ("bad"). Values are read from the attributes JSON and
 // converted per record as schema.Convert converts them.
-func (e *Engine) Relation(source, service, stream string, cols []schema.Field) (string, []any) {
+func (e *Engine) Relation(source, app string, cols []schema.Field) (string, []any) {
 	var args []any
-	q := relation(source, service, stream, cols, func(v string) string {
+	q := relation(source, app, cols, func(v string) string {
 		args = append(args, v)
 		return "?"
 	})
@@ -32,15 +31,13 @@ func (e *Engine) Relation(source, service, stream string, cols []schema.Field) (
 
 // relation is Relation with each compared value written by bind: a
 // parameter, or a literal for a view.
-func relation(source, service, stream string, cols []schema.Field, bind func(string) string) string {
-	base := "_id, _time, _time_inherited, _service, _source, _stream, _raw"
-	text := base + ", coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
+func relation(source, app string, cols []schema.Field, bind func(string) string) string {
+	base := "_id, _time, _time_inherited, _app_key, _source, _raw"
+	// The stored column is still _service; schema v2 renames it.
+	text := "_id, _time, _time_inherited, _service AS _app_key, _source, _raw, coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
 	where := " WHERE _source = " + bind(source)
-	if service != "" && service != "*" {
-		where += " AND _service = " + bind(service)
-	}
-	if stream != record.AllStreams {
-		where += " AND _stream = " + bind(stream)
+	if app != "" && app != "*" {
+		where += " AND _service = " + bind(app)
 	}
 	if len(cols) == 0 {
 		return "SELECT " + text + " FROM " + sessionSchema + "all_records" + where
@@ -109,11 +106,11 @@ func jsonConv(j string, f schema.Field) string {
 // Records returns the records of all_records matching where (SQL over its
 // columns), oldest _id first, rebuilt from _raw as they were first built.
 func (e *Engine) Records(ctx context.Context, where string, args ...any) ([]record.Record, error) {
-	return e.rowsToRecords(ctx, "SELECT _id, _time, _time_inherited, _service, _source, _stream, _raw FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
+	return e.rowsToRecords(ctx, "SELECT _id, _time, _time_inherited, _service, _source, _raw FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
 }
 
 // rowsToRecords rebuilds the records of a query returning _id, _time,
-// _time_inherited, _service, _source, _stream and _raw.
+// _time_inherited, the app key, _source and _raw.
 func (e *Engine) rowsToRecords(ctx context.Context, q string, args ...any) ([]record.Record, error) {
 	rows, err := e.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -131,35 +128,35 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 		var id int64
 		var tm sql.NullTime
 		var inh sql.NullBool
-		var svc, src, stream string
+		var app, src string
 		var raw []byte
-		if err := rows.Scan(&id, &tm, &inh, &svc, &src, &stream, &raw); err != nil {
+		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw); err != nil {
 			return nil, err
 		}
-		out = append(out, e.Rebuild(id, tm.Time, inh.Bool, svc, src, stream, string(raw)))
+		out = append(out, e.Rebuild(id, tm.Time, inh.Bool, app, src, string(raw)))
 	}
 	return out, rows.Err()
 }
 
 // Rebuild is the record a stored row stands for: its line normalized again,
-// with the row's id, time and service. A zero t means no time. A line that
+// with the row's id, time and app key. A zero t means no time. A line that
 // no longer normalizes (the input config changed, or a record made by hand)
-// keeps the row's stream and source with no fields.
-func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, service, source, stream, raw string) record.Record {
+// keeps the row's source with no fields.
+func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw string) record.Record {
 	r, ok := e.rebuild(source, []byte(raw))
 	if !ok {
-		r = record.Record{Stream: stream, Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
+		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}
-	r.Seq, r.AppKey, r.TimeInherited, r.Time = int(id), service, inherited, t
+	r.Seq, r.AppKey, r.TimeInherited, r.Time = int(id), app, inherited, t
 	return r
 }
 
-// Tallies merges the per-path tallies of one stream (record.AllStreams:
-// every stream) of source, for one service ("" or "*": every service).
-func (e *Engine) Tallies(source, service, kind string) (map[string]schema.Tally, error) {
-	every := service == "" || service == "*"
-	rows, err := e.db.Query("SELECT path, CAST(sum(n) AS BIGINT), bit_or(kinds) FROM "+sessionSchema+"all_fields WHERE source = ? AND (? OR service = ?) AND (? OR kind = ?) GROUP BY path",
-		source, every, service, kind == record.AllStreams, kind)
+// Tallies merges the per-path tallies of every kind of source, for one app
+// ("" or "*": every app).
+func (e *Engine) Tallies(source, app string) (map[string]schema.Tally, error) {
+	every := app == "" || app == "*"
+	rows, err := e.db.Query("SELECT path, CAST(sum(n) AS BIGINT), bit_or(kinds) FROM "+sessionSchema+"all_fields WHERE source = ? AND (? OR service = ?) GROUP BY path",
+		source, every, app)
 	if err != nil {
 		return nil, err
 	}

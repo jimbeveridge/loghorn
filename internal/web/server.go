@@ -89,7 +89,6 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
-	mux.HandleFunc("GET /api/streams", s.streams)
 	mux.HandleFunc("GET /api/kinds", s.kinds)
 	mux.HandleFunc("GET /api/pins", s.getPins)
 	mux.HandleFunc("PUT /api/pins", s.putPins)
@@ -276,25 +275,6 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type streamJSON struct {
-	Name   string `json:"name"`
-	Source string `json:"source"`
-	Count  int    `json:"count"`
-}
-
-func (s *server) streams(w http.ResponseWriter, r *http.Request) {
-	streams, err := s.o.Store.Streams()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out := []streamJSON{}
-	for _, sc := range streams {
-		out = append(out, streamJSON{sc.Name, sc.Source, sc.Count})
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 type countJSON struct {
 	Name  string `json:"name"`
 	Count int    `json:"count"`
@@ -305,8 +285,9 @@ type serviceCountJSON struct {
 	Count int    `json:"count"`
 }
 
-// kinds counts the kinds of one service (or "*") and the records of every
-// service, for one source, within the ?from=&to= range (query range values).
+// kinds counts the records of every service, for one source, within the
+// ?from=&to= range (query range values). Its kinds list is always empty:
+// records have no kinds since schema v2.
 func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
 	if !ok {
@@ -318,7 +299,7 @@ func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	kc, sc, err := s.o.Store.Kinds(src, serviceParam(r), from, to)
+	sc, err := s.o.Store.Apps(src, from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -326,10 +307,7 @@ func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Kinds    []countJSON        `json:"kinds"`
 		Services []serviceCountJSON `json:"services"`
-	}{make([]countJSON, 0, len(kc)), make([]serviceCountJSON, 0, len(sc))}
-	for _, c := range kc {
-		out.Kinds = append(out.Kinds, countJSON{c.Name, c.Count})
-	}
+	}{[]countJSON{}, make([]serviceCountJSON, 0, len(sc))}
 	for _, c := range sc {
 		out.Services = append(out.Services, serviceCountJSON{c.Name, c.Count})
 	}
@@ -383,20 +361,20 @@ func (s *server) putPins(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// effective returns the effective schema of stream k within service svc: the
-// inferred schema (cached by the store until the data changes) with the
-// service's saved field settings applied. For allServices it infers over
-// every service and applies no saved settings. k.Source must already be
+// effective returns the effective schema of source's records within service
+// svc: the inferred schema (cached by the store until the data changes) with
+// the service's saved field settings applied. For allServices it infers over
+// every service and applies no saved settings. source must already be
 // parsed (record.ParseSource).
-func (s *server) effective(svc string, k record.StreamKey) (schema.Schema, error) {
-	inferred, err := s.o.Store.Schema(svc, k.Source, k.Name)
+func (s *server) effective(svc, source string) (schema.Schema, error) {
+	inferred, err := s.o.Store.Schema(svc, source)
 	if err != nil {
 		return schema.Schema{}, err
 	}
 	if svc == allServices {
 		return schema.Effective(inferred, nil), nil
 	}
-	saved, err := schema.LoadFields(s.svcDir(svc), k.Source)
+	saved, err := schema.LoadFields(s.svcDir(svc), source)
 	if err != nil {
 		return schema.Schema{}, err
 	}
@@ -417,16 +395,11 @@ func sourceParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func (s *server) getSchema(w http.ResponseWriter, r *http.Request) {
-	stream := r.URL.Query().Get("stream")
-	if stream == "" {
-		writeError(w, http.StatusBadRequest, "stream is required")
-		return
-	}
 	src, ok := sourceParam(w, r)
 	if !ok {
 		return
 	}
-	sch, err := s.effective(serviceParam(r), record.StreamKey{Source: src, Name: stream})
+	sch, err := s.effective(serviceParam(r), src)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -442,8 +415,8 @@ func (s *server) getSchema(w http.ResponseWriter, r *http.Request) {
 }
 
 // putSchema merges the body's fields, by path, into the service's saved
-// field settings for the source; other saved fields are kept. The stream is
-// not needed: field settings apply to every kind of the source.
+// field settings for the source; other saved fields are kept. Field
+// settings apply to every kind of the source.
 func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
 	if !ok {
@@ -471,7 +444,7 @@ func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
 }
 
 // saveStatus maps a MergeFields error to 500 for file-system failures and 400
-// for everything else (unsavable stream, invalid field).
+// for everything else (unsavable source, invalid field).
 func saveStatus(err error) int {
 	var pe *fs.PathError
 	var le *os.LinkError
@@ -486,10 +459,6 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 	var q query.Query
 	if err := decode(r, &q); err != nil {
 		writeError(w, http.StatusBadRequest, "bad query: "+err.Error())
-		return
-	}
-	if q.Stream == "" {
-		writeError(w, http.StatusBadRequest, "stream is required")
 		return
 	}
 	var format export.Format
@@ -507,7 +476,7 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Service = orDefault(q.Service)
-	sch, err := s.effective(q.Service, record.StreamKey{Source: src, Name: q.Stream})
+	sch, err := s.effective(q.Service, src)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -665,7 +634,8 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 	if json.Indent(&buf, rec.Raw, "", "  ") == nil {
 		raw = buf.String()
 	}
-	sch, err := s.effective(orDefault(rec.AppKey), rec.Key())
+	src, _ := record.ParseSource(rec.Source) // a stored record's source is valid
+	sch, err := s.effective(orDefault(rec.AppKey), src)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

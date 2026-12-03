@@ -25,7 +25,7 @@ func sqlSocket(t *testing.T) string {
 	return path
 }
 
-const countDB = `SELECT count(*) AS n FROM logs."db"`
+const countDB = `SELECT count(*) AS n FROM logs WHERE "databaseContext.metadata.operation" IS NOT NULL`
 
 func TestQuerySQL(t *testing.T) {
 	path := sqlSocket(t)
@@ -63,7 +63,7 @@ func TestQuerySQLFormats(t *testing.T) {
 
 func TestQuerySQLLimitNote(t *testing.T) {
 	path := sqlSocket(t)
-	r := runCLI(t, opts{sql: `SELECT seq FROM logs."db" ORDER BY seq`, limit: 2, limitSet: true}, nil, path)
+	r := runCLI(t, opts{sql: `SELECT seq FROM logs ORDER BY seq`, limit: 2, limitSet: true}, nil, path)
 	if r.code != 0 || tsvRows(r.stdout) != 2 || !strings.Contains(r.stderr, "showing the first 2 rows") {
 		t.Fatalf("exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
 	}
@@ -71,7 +71,7 @@ func TestQuerySQLLimitNote(t *testing.T) {
 
 func TestQuerySQLErrors(t *testing.T) {
 	path := sqlSocket(t)
-	r := runCLI(t, opts{sql: `DROP VIEW logs."db"`}, nil, path)
+	r := runCLI(t, opts{sql: `DROP VIEW logs`}, nil, path)
 	if r.code != 1 || !strings.HasPrefix(r.stderr, "loghorn: only one query") {
 		t.Fatalf("refused: exit %d; stderr %q", r.code, r.stderr)
 	}
@@ -104,8 +104,13 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 			t.Errorf("help lacks %q", want)
 		}
 	}
-	if strings.Contains(queryUsage, `DESCRIBE logs."app"`) {
-		t.Error(`help still starts from logs."app", which may not exist`)
+	if strings.Contains(queryUsage, `logs."`) || strings.Contains(queryUsage, `spans."`) {
+		t.Error(`help still names per-stream tables (logs."<stream>"), gone since schema v2`)
+	}
+	for _, want := range []string{"DESCRIBE spans", "SELECT app_key, count(*) AS n FROM logs"} {
+		if !strings.Contains(queryUsage, want) {
+			t.Errorf("help lacks %q", want)
+		}
 	}
 }
 

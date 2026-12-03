@@ -33,23 +33,22 @@ and print its rows (TSV by default; -format csv, md, json or jsonl). At most
 1000 rows are printed unless -limit says more (at most 100000), and
 a note on stderr says when rows were cut.
 
-Tables: logs."<stream>" for log records, spans."<stream>" for spans, and
-logs."*" / spans."*" for every stream at once. Each has seq (store order),
-"time" (TIMESTAMPTZ, printed in UTC), service, raw (the original line),
-then one typed column per field, named by its path. Quote dotted names and
-keywords:
-"http.route", "loghorn.run.id", "time". Streams have different fields; list
-every table with its columns, ready to paste, or one table's columns
-(SHOW TABLES lists internal tables that -sql cannot read):
+Tables: logs for log records and spans for spans. Each has seq (store
+order), "time" (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
+line), then one typed column per field, named by its path. Quote dotted
+names and keywords:
+"http.route", "loghorn.run.id", "time". List every table with its columns,
+ready to paste, or one table's columns (SHOW TABLES lists internal tables
+that -sql cannot read):
   loghorn query -sql 'SELECT * FROM loghorn.tables'
-  loghorn query -sql 'DESCRIBE logs."<stream>"'
+  loghorn query -sql 'DESCRIBE spans'
 Records from 'loghorn run' carry their run in "loghorn.run.id";
 loghorn.this_run_id() is the latest run and loghorn.this_run_start() the
 time of its first record:
-  loghorn query -sql 'SELECT service, count(*) AS n FROM logs."*" WHERE "loghorn.run.id" = loghorn.this_run_id() GROUP BY ALL'
+  loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs WHERE "loghorn.run.id" = loghorn.this_run_id() GROUP BY ALL'
 SQL string literals take single quotes, so pass such SQL on stdin:
   loghorn query -sql @- <<'SQL'
-  SELECT "time", message FROM logs."*" WHERE level = 'error' ORDER BY seq DESC LIMIT 20
+  SELECT "time", message FROM logs WHERE level = 'error' ORDER BY seq DESC LIMIT 20
   SQL
 `
 

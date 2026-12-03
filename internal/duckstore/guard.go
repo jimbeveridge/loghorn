@@ -33,11 +33,15 @@ var allowedTableFunctions = map[string]bool{
 	"range": true, "generate_series": true, "unnest": true, "json_each": true, "json_tree": true,
 }
 
-// modelSchemas are the schemas a query may read tables from: the table model
-// and DuckDB's catalog views.
+// modelSchemas are the schemas a query may read any table from: the table
+// model's loghorn schema and DuckDB's catalog views.
 var modelSchemas = map[string]bool{
-	"logs": true, "spans": true, "loghorn": true, "information_schema": true, "pg_catalog": true,
+	"loghorn": true, "information_schema": true, "pg_catalog": true,
 }
+
+// modelTables are the table model's tables, in the session database's main
+// schema; nothing else there may be read.
+var modelTables = map[string]bool{"logs": true, "spans": true}
 
 // CheckReadOnly lets q through only when DuckDB's parser reads it as exactly
 // one query (SELECT, WITH, FROM-first, DESCRIBE, SHOW, SUMMARIZE or a set
@@ -94,7 +98,8 @@ func checkRefs(x any, ctes map[string]bool) error {
 			catalog, _ := v["catalog_name"].(string)
 			sch, _ := v["schema_name"].(string)
 			table, _ := v["table_name"].(string)
-			ok := (catalog == "" || strings.EqualFold(catalog, "memory")) && modelSchemas[strings.ToLower(sch)]
+			ok := (catalog == "" || strings.EqualFold(catalog, "memory")) &&
+				(modelSchemas[strings.ToLower(sch)] || (sch == "" || strings.EqualFold(sch, "main")) && modelTables[strings.ToLower(table)])
 			if catalog == "" && sch == "" && ctes[strings.ToLower(table)] {
 				ok = true
 			}
@@ -106,7 +111,7 @@ func checkRefs(x any, ctes map[string]bool) error {
 				if catalog != "" {
 					name = catalog + "." + name
 				}
-				return fmt.Errorf("table %q is not allowed: read logs.\"<stream>\" or spans.\"<stream>\" (SELECT * FROM loghorn.tables lists them)", name)
+				return fmt.Errorf("table %q is not allowed: read logs or spans (SELECT * FROM loghorn.tables lists them)", name)
 			}
 		}
 		ctes, err := withCTEs(v, ctes)

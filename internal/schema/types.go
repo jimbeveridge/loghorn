@@ -1,4 +1,4 @@
-// Package schema describes the fields of a log stream: their types, how to
+// Package schema describes the fields of log records: their types, how to
 // show them, how to convert raw record values to typed ones, and how to infer
 // a first schema from the records themselves.
 package schema
@@ -80,9 +80,9 @@ type Field struct {
 	Saved    bool `toml:"-" json:"saved"`
 }
 
-// Schema is the field list and default columns of one stream.
+// Schema is the field list and default columns of one source's records
+// (within one app, or every app).
 type Schema struct {
-	Stream string `toml:"stream" json:"stream"`
 	// Source is record.SourceLog or record.SourceOtel; "" means log. Log
 	// schemas save without it.
 	Source  string   `toml:"source,omitempty" json:"source"`

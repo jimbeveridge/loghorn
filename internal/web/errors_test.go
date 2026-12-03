@@ -27,7 +27,6 @@ func TestStoreErrorsAreServerErrors(t *testing.T) {
 	defer srv.Close()
 	st.Close()
 	for _, c := range []struct{ method, path, body string }{
-		{"GET", "/api/streams", ""},
 		{"GET", "/api/kinds?source=log", ""},
 		{"GET", "/api/record?seq=1", ""},
 		{"GET", "/api/trace?trace=0af7651916cd43dd8448eb211c80319c", ""},

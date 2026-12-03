@@ -16,9 +16,9 @@ import (
 // Backend is the SQL store RunSQL reads. Relation and Rebuild are described
 // by duckstore.Engine.
 type Backend interface {
-	Relation(source, service, stream string, cols []schema.Field) (string, []any)
+	Relation(source, app string, cols []schema.Field) (string, []any)
 	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
-	Rebuild(id int64, t time.Time, inherited bool, service, source, stream, raw string) record.Record
+	Rebuild(id int64, t time.Time, inherited bool, app, source, raw string) record.Record
 }
 
 // RunSQL answers q, with SQL deciding which records match, their order,
@@ -31,10 +31,6 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now, runSt
 	from, to, err := q.Range.Resolve(now, runStart)
 	if err != nil {
 		return Result{}, err
-	}
-	stream := q.Stream
-	if stream == "" {
-		stream = s.Stream
 	}
 	src := q.Source
 	if src == "" {
@@ -61,7 +57,7 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now, runSt
 			x.sort = x.need(sf)
 		}
 	}
-	rel, args := b.Relation(src, q.Service, stream, x.cols)
+	rel, args := b.Relation(src, q.Service, x.cols)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "
 	x.args = append(args, x.args...)
 
@@ -284,7 +280,7 @@ func (x *sqlRun) samples(res *Result) error {
 	}
 	off := min(x.q.Offset, res.Matched)
 	res.Truncated = res.Matched-off > limit
-	rows, err := x.query("SELECT _id, _time, _time_inherited, _service, _source, _stream, _raw FROM m ORDER BY "+order+" LIMIT ? OFFSET ?", []any{limit, off})
+	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw FROM m ORDER BY "+order+" LIMIT ? OFFSET ?", []any{limit, off})
 	if err != nil {
 		return err
 	}
@@ -294,11 +290,11 @@ func (x *sqlRun) samples(res *Result) error {
 		var id int64
 		var tm sql.NullTime
 		var inh sql.NullBool
-		var svc, src, stream, raw string
-		if err := rows.Scan(&id, &tm, &inh, &svc, &src, &stream, &raw); err != nil {
+		var app, src, raw string
+		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw); err != nil {
 			return err
 		}
-		r := x.b.Rebuild(id, tm.Time, inh.Bool, svc, src, stream, raw)
+		r := x.b.Rebuild(id, tm.Time, inh.Bool, app, src, raw)
 		page = append(page, &r)
 	}
 	if err := rows.Err(); err != nil {

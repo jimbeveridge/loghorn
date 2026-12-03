@@ -21,7 +21,7 @@ func tallied(fields ...map[string]any) Schema {
 			tl[path] = t
 		}
 	}
-	return FromTallies(record.SourceLog, "a", tl)
+	return FromTallies(record.SourceLog, tl)
 }
 
 func typeOf(t *testing.T, s Schema, path string) Type {

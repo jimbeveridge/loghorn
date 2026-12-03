@@ -73,9 +73,9 @@ func (g *rig) one(q string, args ...any) any {
 
 // relation runs Relation for one field and returns (value, bad) per row in
 // _id order.
-func (g *rig) relation(src, svc, stream string, f schema.Field) (vals []any, bad []bool) {
+func (g *rig) relation(src, svc string, f schema.Field) (vals []any, bad []bool) {
 	g.t.Helper()
-	q, args := g.e.Relation(src, svc, stream, []schema.Field{f})
+	q, args := g.e.Relation(src, svc, []schema.Field{f})
 	rows, err := g.e.DB().Query("SELECT v0, x0 FROM ("+q+") ORDER BY _id", args...)
 	if err != nil {
 		g.t.Fatalf("%v\n%s", err, q)
@@ -117,8 +117,8 @@ func TestRecordsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestTallies: a path's tally counts the records of the source, service
-// and stream that hold it (nulls included), and its kinds give the type:
+// TestTallies: a path's tally counts the records of the source and service
+// that hold it, over every kind (nulls included), and its kinds give the type:
 // int with float is float, a number with a string is a string.
 func TestTallies(t *testing.T) {
 	g := newRig(t)
@@ -135,21 +135,20 @@ func TestTallies(t *testing.T) {
 	}
 	none := tally{}
 	for _, c := range []struct {
-		src, svc, stream string
-		want             map[string]tally
+		src, svc string
+		want     map[string]tally
 	}{
-		{record.SourceLog, "*", "api", map[string]tally{"n": {3, schema.TString}, "x": {1, schema.TString}, "severity": {3, schema.TString}, "w": none, "duration_ms": none}},
-		{record.SourceLog, "", "api", map[string]tally{"n": {3, schema.TString}}},
-		{record.SourceLog, "s1", "api", map[string]tally{"n": {2, schema.TFloat}, "x": {1, schema.TString}}},
-		{record.SourceLog, "s2", "api", map[string]tally{"n": {1, schema.TString}, "x": none}},
-		{record.SourceLog, "*", record.AllStreams, map[string]tally{"n": {3, schema.TString}, "w": {1, schema.TInt}, "severity": {4, schema.TString}, "duration_ms": none}},
-		{record.SourceOtel, "*", record.AllStreams, map[string]tally{"duration_ms": {1, schema.TInt}, "n": none, "w": none}},
+		{record.SourceLog, "*", map[string]tally{"n": {3, schema.TString}, "x": {1, schema.TString}, "w": {1, schema.TInt}, "severity": {4, schema.TString}, "duration_ms": none}},
+		{record.SourceLog, "", map[string]tally{"n": {3, schema.TString}, "w": {1, schema.TInt}}},
+		{record.SourceLog, "s1", map[string]tally{"n": {2, schema.TFloat}, "x": {1, schema.TString}, "w": {1, schema.TInt}}},
+		{record.SourceLog, "s2", map[string]tally{"n": {1, schema.TString}, "x": none, "w": none}},
+		{record.SourceOtel, "*", map[string]tally{"duration_ms": {1, schema.TInt}, "n": none, "w": none}},
 	} {
-		tl, err := g.e.Tallies(c.src, c.svc, c.stream)
+		tl, err := g.e.Tallies(c.src, c.svc)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sch := schema.FromTallies(c.src, c.stream, tl)
+		sch := schema.FromTallies(c.src, tl)
 		for path, w := range c.want {
 			f, ok := sch.Field(path)
 			got := tally{}
@@ -157,7 +156,7 @@ func TestTallies(t *testing.T) {
 				got = tally{f.Count, f.Type}
 			}
 			if got != w {
-				t.Errorf("%s %s %s: %s = %+v, want %+v", c.src, c.svc, c.stream, path, got, w)
+				t.Errorf("%s %s: %s = %+v, want %+v", c.src, c.svc, path, got, w)
 			}
 		}
 	}
@@ -168,7 +167,7 @@ func TestTallies(t *testing.T) {
 func TestNumbersAsTextAreCanonical(t *testing.T) {
 	g := newRig(t)
 	g.add(logRec(t, "s", "api", `,"v":5`), logRec(t, "s", "api", `,"v":1.50`), logRec(t, "s", "api", `,"v":"x"`))
-	vals, _ := g.relation(record.SourceLog, "s", "api", schema.Field{Path: "v", Type: schema.TString})
+	vals, _ := g.relation(record.SourceLog, "s", schema.Field{Path: "v", Type: schema.TString})
 	want := []any{"5", "1.5", "x"}
 	if !reflect.DeepEqual(vals, want) {
 		t.Errorf("values %v, want %v", vals, want)
@@ -252,7 +251,7 @@ func TestCommonColumns(t *testing.T) {
 func TestBadValueIsNullAndFlagged(t *testing.T) {
 	g := newRig(t)
 	g.add(logRec(t, "s", "api", `,"receiveTimestamp":"soon"`), logRec(t, "s", "api", ``))
-	vals, bad := g.relation(record.SourceLog, "s", "api", schema.Field{Path: "receiveTimestamp", Type: schema.TTimestamp})
+	vals, bad := g.relation(record.SourceLog, "s", schema.Field{Path: "receiveTimestamp", Type: schema.TTimestamp})
 	if vals[0] != nil || !bad[0] {
 		t.Errorf("bad value: got (%v, %v), want (nil, true)", vals[0], bad[0])
 	}
@@ -276,20 +275,20 @@ func TestNamesDifferingInCaseStaySeparate(t *testing.T) {
 		logRec(t, "S", "API", `,"userId":3`),
 	)
 	for _, c := range []struct {
-		svc, stream, path string
-		want              []any
+		svc, path string
+		want      []any
 	}{
-		{"s", "api", "userId", []any{int64(1), nil}},
-		{"s", "api", "userID", []any{nil, int64(2)}},
-		{"s", "api", "a.b", []any{"dot", nil}},
-		{"S", "API", "userId", []any{int64(3)}},
+		{"s", "userId", []any{int64(1), nil}},
+		{"s", "userID", []any{nil, int64(2)}},
+		{"s", "a.b", []any{"dot", nil}},
+		{"S", "userId", []any{int64(3)}},
 	} {
-		vals, _ := g.relation(record.SourceLog, c.svc, c.stream, schema.Field{Path: c.path, Type: schema.TInt})
+		vals, _ := g.relation(record.SourceLog, c.svc, schema.Field{Path: c.path, Type: schema.TInt})
 		if c.path == "a.b" {
-			vals, _ = g.relation(record.SourceLog, c.svc, c.stream, schema.Field{Path: c.path, Type: schema.TString})
+			vals, _ = g.relation(record.SourceLog, c.svc, schema.Field{Path: c.path, Type: schema.TString})
 		}
 		if !reflect.DeepEqual(vals, c.want) {
-			t.Errorf("%s/%s %s = %v, want %v", c.svc, c.stream, c.path, vals, c.want)
+			t.Errorf("%s %s = %v, want %v", c.svc, c.path, vals, c.want)
 		}
 	}
 }
@@ -331,7 +330,7 @@ func TestRelationConvertsLikeConvert(t *testing.T) {
 			}
 			f := schema.Field{Path: "f", Type: et}
 			want := schema.Convert(raw, f)
-			vals, bad := g.relation(record.SourceLog, svc, "conv", f)
+			vals, bad := g.relation(record.SourceLog, svc, f)
 			if len(vals) != 1 {
 				t.Fatalf("%s: %d rows", svc, len(vals))
 			}

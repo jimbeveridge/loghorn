@@ -45,14 +45,6 @@ type Info struct {
 	Count            int
 }
 
-// StreamCount is a stream's name, source and record count. The same name
-// under two sources is two streams.
-type StreamCount struct {
-	Name   string
-	Source string
-	Count  int
-}
-
 // Store holds the session's records.
 type Store struct {
 	e        *duckstore.Engine
@@ -75,7 +67,7 @@ type Store struct {
 	timedOut time.Time       // when a read's wait last timed out
 
 	cacheMu sync.Mutex
-	cache   map[[3]string]cached
+	cache   map[[2]string]cached
 }
 
 type cached struct {
@@ -102,7 +94,7 @@ func NewWithInput(mode Mode, runStart time.Time, in config.Input) *Store {
 func wrap(e *duckstore.Engine, mode Mode, runStart time.Time) *Store {
 	return &Store{e: e, mode: mode, runStart: runStart, now: time.Now, waitFor: e.Sync, maxSeq: e.MaxSeq, warn: e.Warn, tryRead: e.TryReadLock,
 		seq: map[int]int{}, seqRead: map[int]bool{},
-		fallback: record.DefaultApp, cache: map[[3]string]cached{}}
+		fallback: record.DefaultApp, cache: map[[2]string]cached{}}
 }
 
 // SetFallbackApp sets the app key given to records added from now on that
@@ -297,34 +289,6 @@ func (s *Store) Info() (Info, error) {
 // RunStart is when this run began (zero for stored days); it reads nothing.
 func (s *Store) RunStart() time.Time { return s.runStart }
 
-// Streams returns per-stream counts sorted by name, then source.
-func (s *Store) Streams() ([]StreamCount, error) {
-	defer s.read()()
-	out := []StreamCount{}
-	rows, err := s.e.DB().Query("SELECT _stream, _source, count(*) FROM all_records GROUP BY 1, 2")
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var c StreamCount
-		if err := rows.Scan(&c.Name, &c.Source, &c.Count); err != nil {
-			return []StreamCount{}, err
-		}
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
-		return []StreamCount{}, err
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Name != out[j].Name {
-			return out[i].Name < out[j].Name
-		}
-		return out[i].Source < out[j].Source
-	})
-	return out, nil
-}
-
 // Preload reads stored log or span files into s, in order, with no received
 // time, and waits until they are written.
 func Preload(s *Store, paths []string, in config.Input) error {
@@ -355,16 +319,14 @@ type Count struct {
 	Count int
 }
 
-// Kinds counts the records of source ("" is log) whose time is in [from,
-// to). A zero bound is unbounded; a record with no time counts only when
-// from is zero. services counts per service, ignoring service; kinds counts
-// per Stream, limited to service unless it is "*". Both sort by count
-// descending, then name, and are never nil.
-func (s *Store) Kinds(source, service string, from, to time.Time) (kinds, services []Count, err error) {
-	kinds, services = []Count{}, []Count{}
+// Apps counts the records of source ("" is log) per app whose time is in
+// [from, to). A zero bound is unbounded; a record with no time counts only
+// when from is zero. The counts sort by count descending, then name, and
+// are never nil.
+func (s *Store) Apps(source string, from, to time.Time) ([]Count, error) {
 	src, ok := record.ParseSource(source)
 	if !ok {
-		return
+		return []Count{}, nil
 	}
 	defer s.read()()
 	cond := "_source = ?"
@@ -377,27 +339,24 @@ func (s *Store) Kinds(source, service string, from, to time.Time) (kinds, servic
 		cond += " AND (_time IS NULL OR _time < make_timestamp_ns(CAST(? AS BIGINT)))"
 		args = append(args, to.UnixNano())
 	}
-	rows, err := s.e.DB().Query("SELECT _service, _stream, count(*) FROM all_records WHERE "+cond+" GROUP BY 1, 2", args...)
+	rows, err := s.e.DB().Query("SELECT _service, count(*) FROM all_records WHERE "+cond+" GROUP BY 1", args...)
 	if err != nil {
-		return kinds, services, err
+		return []Count{}, err
 	}
 	defer rows.Close()
-	kc, sc := map[string]int{}, map[string]int{}
+	counts := map[string]int{}
 	for rows.Next() {
-		var svc, stream string
+		var app string
 		var n int
-		if err := rows.Scan(&svc, &stream, &n); err != nil {
-			return []Count{}, []Count{}, err
+		if err := rows.Scan(&app, &n); err != nil {
+			return []Count{}, err
 		}
-		sc[svc] += n
-		if service == "*" || svc == service {
-			kc[stream] += n
-		}
+		counts[app] += n
 	}
 	if err := rows.Err(); err != nil {
-		return []Count{}, []Count{}, err
+		return []Count{}, err
 	}
-	return sortedCounts(kc), sortedCounts(sc), nil
+	return sortedCounts(counts), nil
 }
 
 func sortedCounts(m map[string]int) []Count {
@@ -414,12 +373,12 @@ func sortedCounts(m map[string]int) []Count {
 	return out
 }
 
-// Schema is the inferred schema of a stream (record.AllStreams: every
-// stream of source) within service ("" or "*": every service), exactly as
-// FromTallies gives it for DuckDB's tallies, cached until the data changes.
-func (s *Store) Schema(service, source, stream string) (schema.Schema, error) {
+// Schema is the inferred schema of source's records (every kind) within
+// app ("" or "*": every app), exactly as FromTallies gives it for DuckDB's
+// tallies, cached until the data changes.
+func (s *Store) Schema(app, source string) (schema.Schema, error) {
 	defer s.read()()
-	k := [3]string{service, source, stream}
+	k := [2]string{app, source}
 	v := s.e.Version()
 	s.cacheMu.Lock()
 	c, ok := s.cache[k]
@@ -431,11 +390,11 @@ func (s *Store) Schema(service, source, stream string) (schema.Schema, error) {
 	if !ok {
 		src = source
 	}
-	tl, err := s.e.Tallies(src, service, stream)
+	tl, err := s.e.Tallies(src, app)
 	if err != nil {
 		return schema.Schema{}, err
 	}
-	sch := schema.FromTallies(src, stream, tl)
+	sch := schema.FromTallies(src, tl)
 	s.cacheMu.Lock()
 	s.cache[k] = cached{v, sch}
 	s.cacheMu.Unlock()

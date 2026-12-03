@@ -21,7 +21,7 @@ import (
 // replaced with it before the SQL runs.
 var duckNow = time.Date(2026, 3, 9, 18, 0, 0, 0, time.UTC)
 
-var duckLogSchema = schema.Schema{Stream: "app", Fields: []schema.Field{
+var duckLogSchema = schema.Schema{Fields: []schema.Field{
 	{Path: "code", Type: schema.TInt},
 	{Path: "duration_ms", Type: schema.TFloat},
 	{Path: "latency", Type: schema.TDuration},
@@ -30,14 +30,14 @@ var duckLogSchema = schema.Schema{Stream: "app", Fields: []schema.Field{
 	{Path: "severity", Type: schema.TString},
 }}
 
-var duckSpanSchema = schema.Schema{Stream: "http.server", Source: record.SourceOtel, Fields: []schema.Field{
+var duckSpanSchema = schema.Schema{Source: record.SourceOtel, Fields: []schema.Field{
 	{Path: "duration_ms", Type: schema.TFloat},
 	{Path: "name", Type: schema.TString},
 }}
 
 // duckRecords is a fixed record set with no bad values: logs every 53
 // minutes from 2026-03-07 12:00 UTC (across the US daylight-saving change
-// of March 8), two with no time, and spans of stream http.server.
+// of March 8), two with no time, and http.server spans.
 func duckRecords() []record.Record {
 	methods := []any{"GET", "POST", "PUT", nil, "get", "DELETE"}
 	sevs := []any{"INFO", "error", "WARN", " Fatal\t", "DEBUG", nil, "critical"}
@@ -61,7 +61,7 @@ func duckRecords() []record.Record {
 		if i == 5 || i == 40 {
 			at = time.Time{}
 		}
-		recs = append(recs, record.Record{Seq: seq, Time: at, Stream: "app", Fields: f,
+		recs = append(recs, record.Record{Seq: seq, Time: at, Fields: f,
 			Raw: []byte(fmt.Sprintf(`{"line":%d,"method":%q}`, i, methods[i%len(methods)]))})
 	}
 	names := []string{"GET /a", "GET /b", "POST /c"}
@@ -76,30 +76,28 @@ func duckRecords() []record.Record {
 			"duration_ms": json.Number(strconv.FormatFloat(d, 'g', -1, 64)),
 		}
 		at := base.Add(time.Duration(i) * 7 * time.Minute)
-		recs = append(recs, record.Record{Seq: seq, Time: at, Stream: "http.server", Source: record.SourceOtel, Fields: f,
+		recs = append(recs, record.Record{Seq: seq, Time: at, Source: record.SourceOtel, Fields: f,
 			Raw: []byte(fmt.Sprintf(`{"span":%d}`, i))})
 	}
 	return recs
 }
 
-// duckLoad writes the table model of recs: schema logs table "app" and
-// schema spans table "http.server".
+// duckLoad writes the table model of recs: tables logs and spans.
 func duckLoad(t *testing.T, recs []record.Record) string {
 	t.Helper()
 	var b strings.Builder
-	b.WriteString("SET TimeZone='UTC';\nCREATE SCHEMA logs;\nCREATE SCHEMA spans;\nCREATE SCHEMA loghorn;\n")
+	b.WriteString("SET TimeZone='UTC';\nCREATE SCHEMA loghorn;\n")
 	b.WriteString("CREATE MACRO loghorn.this_run_start() AS TIMESTAMPTZ '2026-03-07 12:00:00+00';\n")
 	b.WriteString("CREATE MACRO loghorn.this_run_id() AS 'run-1';\n")
 	for _, tbl := range []struct {
-		sch, stream, src string
-		s                schema.Schema
+		name, src string
+		s         schema.Schema
 	}{
-		{"logs", "app", record.SourceLog, duckLogSchema},
-		{"spans", "http.server", record.SourceOtel, duckSpanSchema},
+		{"logs", record.SourceLog, duckLogSchema},
+		{"spans", record.SourceOtel, duckSpanSchema},
 	} {
-		id, _ := quoteIdent(tbl.stream)
-		name := tbl.sch + "." + id
-		cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "service VARCHAR", "raw VARCHAR"}
+		name := tbl.name
+		cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "raw VARCHAR"}
 		for _, f := range tbl.s.Fields {
 			typ, _ := schema.SQLType(f.Type)
 			fid, _ := quoteIdent(f.Path)
@@ -108,7 +106,7 @@ func duckLoad(t *testing.T, recs []record.Record) string {
 		b.WriteString("CREATE TABLE " + name + " (" + strings.Join(cols, ", ") + ");\n")
 		var rows []string
 		for _, r := range recs {
-			if r.Stream != tbl.stream || r.Key().Source != tbl.src {
+			if r.Key().Source != tbl.src {
 				continue
 			}
 			tm := "NULL"
@@ -270,34 +268,34 @@ type duckCase struct {
 func duckCases() []duckCase {
 	all := Range{From: "all"}
 	return []duckCase{
-		{"table by method", Query{Stream: "app", Range: all, View: "table", GroupBy: []string{"method"},
+		{"table by method", Query{Range: all, View: "table", GroupBy: []string{"method"},
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}, {Op: "p95", Field: "duration_ms"}, {Op: "error_rate"}, {Op: "sum", Field: "latency"}, {Op: "sum", Field: "code"}},
 			Top:        10}},
-		{"table by code and ok, p50 ascending", Query{Stream: "app", Range: Range{From: "2026-03-07T20:00:00Z", To: "2026-03-09T06:00:00Z"}, View: "table",
+		{"table by code and ok, p50 ascending", Query{Range: Range{From: "2026-03-07T20:00:00Z", To: "2026-03-09T06:00:00Z"}, View: "table",
 			GroupBy: []string{"code", "ok"}, Search: "line", Filters: []Filter{{Field: "method", Op: "!=", Values: []string{"PUT"}}},
 			Aggregates: []Aggregate{{Op: "p50", Field: "latency"}, {Op: "max", Field: "code"}, {Op: "min", Field: "duration_ms"}, {Op: "p99", Field: "duration_ms"}},
 			Order:      &Order{Op: "p50", Field: "latency", Asc: true}, Top: 3}},
-		{"table by error rate", Query{Stream: "app", Range: all, View: "table", GroupBy: []string{"method"},
+		{"table by error rate", Query{Range: all, View: "table", GroupBy: []string{"method"},
 			Aggregates: []Aggregate{{Op: "error_rate"}, {Op: "p90", Field: "code"}}, Order: &Order{Op: "error_rate"}, Limit: 4}},
-		{"table no group-by", Query{Stream: "app", Range: Range{From: "30h"}, View: "table",
+		{"table no group-by", Query{Range: Range{From: "30h"}, View: "table",
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}, {Op: "error_rate"}, {Op: "avg", Field: "latency"}}}},
-		{"table no match", Query{Stream: "app", Range: all, View: "table", Search: "nothing matches this",
+		{"table no match", Query{Range: all, View: "table", Search: "nothing matches this",
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}, {Op: "error_rate"}}}},
-		{"graph top 2 avg", Query{Stream: "app", Range: all, View: "graph", GroupBy: []string{"method"}, Bucket: "15m",
+		{"graph top 2 avg", Query{Range: all, View: "graph", GroupBy: []string{"method"}, Bucket: "15m",
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}}, Plot: &Aggregate{Op: "avg", Field: "duration_ms"}, Top: 2}},
-		{"graph auto count", Query{Stream: "app", Range: all, View: "graph"}},
-		{"graph 6h by code", Query{Stream: "app", Range: all, View: "graph", GroupBy: []string{"code"}, Bucket: "6h",
+		{"graph auto count", Query{Range: all, View: "graph"}},
+		{"graph 6h by code", Query{Range: all, View: "graph", GroupBy: []string{"code"}, Bucket: "6h",
 			Aggregates: []Aggregate{{Op: "p90", Field: "latency"}}, Plot: &Aggregate{Op: "p90", Field: "latency"}, Order: &Order{Op: "p90", Field: "latency"}, Top: 3}},
-		{"graph 1d error rate", Query{Stream: "app", Range: all, View: "graph", GroupBy: []string{"ok", "method"}, Bucket: "1d",
+		{"graph 1d error rate", Query{Range: all, View: "graph", GroupBy: []string{"ok", "method"}, Bucket: "1d",
 			Aggregates: []Aggregate{{Op: "error_rate"}}, Plot: &Aggregate{Op: "error_rate"}, Top: 4}},
-		{"graph 1h sum", Query{Stream: "app", Range: Range{From: "30h"}, View: "graph", Bucket: "1h",
+		{"graph 1h sum", Query{Range: Range{From: "30h"}, View: "graph", Bucket: "1h",
 			Aggregates: []Aggregate{{Op: "sum", Field: "duration_ms"}}, Plot: &Aggregate{Op: "sum", Field: "duration_ms"}}},
-		{"heatmap auto", Query{Stream: "http.server", Source: record.SourceOtel, Range: all, View: "heatmap"}},
-		{"heatmap 1h filtered", Query{Stream: "http.server", Source: record.SourceOtel, Range: all, View: "heatmap", Bucket: "1h",
+		{"heatmap auto", Query{Source: record.SourceOtel, Range: all, View: "heatmap"}},
+		{"heatmap 1h filtered", Query{Source: record.SourceOtel, Range: all, View: "heatmap", Bucket: "1h",
 			Filters: []Filter{{Field: "name", Op: "contains", Values: []string{"get"}}}}},
-		{"samples not-contains", Query{Stream: "http.server", Source: record.SourceOtel, Range: all,
+		{"samples not-contains", Query{Source: record.SourceOtel, Range: all,
 			Filters: []Filter{{Field: "name", Op: "not-contains", Values: []string{"get"}}}}},
-		{"samples regex", Query{Stream: "http.server", Source: record.SourceOtel, Range: all,
+		{"samples regex", Query{Source: record.SourceOtel, Range: all,
 			Filters: []Filter{{Field: "name", Op: "regex", Values: []string{`^GET /`}}}}},
 	}
 }

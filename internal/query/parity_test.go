@@ -28,12 +28,12 @@ func BenchmarkRunSQLSmall(b *testing.B) {
 	}
 	e.Sync(time.Minute)
 	be := backend{e}
-	tl, _ := e.Tallies("log", "*", "api")
-	sch := schema.FromTallies("log", "api", tl)
+	tl, _ := e.Tallies("log", "*")
+	sch := schema.FromTallies("log", tl)
 	now := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	for _, q := range []Query{
-		{Stream: "api", Source: "log"},
-		{Stream: "api", Source: "log", View: "table", GroupBy: []string{"severity"}},
+		{Source: "log"},
+		{Source: "log", View: "table", GroupBy: []string{"severity"}},
 	} {
 		b.Run(q.View, func(b *testing.B) {
 			for b.Loop() {
@@ -102,7 +102,7 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 		for _, k := range keys {
 			groups = append(groups, fmt.Sprint([]any{k, 1}))
 		}
-		sch := schema.Effective(b.schema(t, "*", "log", "api"), []schema.Field{{Path: "receiveTimestamp", Type: schema.TTimestamp, Unit: c.unit}})
+		sch := schema.Effective(b.schema(t, "*", "log"), []schema.Field{{Path: "receiveTimestamp", Type: schema.TTimestamp, Unit: c.unit}})
 		ask := func(q Query) Result {
 			t.Helper()
 			res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{})
@@ -119,16 +119,16 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 					after = append(after, i+1)
 				}
 			}
-			res := ask(Query{Stream: "api", Filters: []Filter{{Field: "receiveTimestamp", Op: ">=", Values: []string{cut.Format(time.RFC3339)}}}})
+			res := ask(Query{Filters: []Filter{{Field: "receiveTimestamp", Op: ">=", Values: []string{cut.Format(time.RFC3339)}}}})
 			if fmt.Sprint(seqs(res)) != fmt.Sprint(after) {
 				t.Errorf("unit %q filter >= %s: %v, want %v", c.unit, cut.Format(time.RFC3339), seqs(res), after)
 			}
 		}
-		res := ask(Query{Stream: "api", Sort: Sort{Field: "receiveTimestamp", Desc: true}})
+		res := ask(Query{Sort: Sort{Field: "receiveTimestamp", Desc: true}})
 		if got := fmt.Sprint(seqs(res)); got != "[6 5 4 3 2 1]" {
 			t.Errorf("unit %q sort: %v", c.unit, got)
 		}
-		res = ask(Query{Stream: "api", View: "table", GroupBy: []string{"receiveTimestamp"}})
+		res = ask(Query{View: "table", GroupBy: []string{"receiveTimestamp"}})
 		var got []string
 		for i := range res.Rows {
 			got = append(got, fmt.Sprint(cellsOf(res, i)))
@@ -152,8 +152,8 @@ func TestErrorRateTrimsLikeGo(t *testing.T) {
 		}
 	}
 	b := newBackend(t, recs)
-	sch := b.schema(t, "*", "log", "api")
-	q := Query{Stream: "api", Source: "log", View: "table", Aggregates: []Aggregate{{Op: "error_rate"}}}
+	sch := b.schema(t, "*", "log")
+	q := Query{Source: "log", View: "table", Aggregates: []Aggregate{{Op: "error_rate"}}}
 	now := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{})
 	if err != nil {
@@ -176,7 +176,7 @@ func TestSearchFoldsUnicodeCase(t *testing.T) {
 		}
 	}
 	b := newBackend(t, recs)
-	sch := b.schema(t, "*", "log", "api")
+	sch := b.schema(t, "*", "log")
 	now := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	count := func(search, text string) (got, want int) {
 		for _, r := range recs {
@@ -184,7 +184,7 @@ func TestSearchFoldsUnicodeCase(t *testing.T) {
 				want++
 			}
 		}
-		res, err := RunSQL(context.Background(), b, sch, Query{Stream: "api", Source: "log", Search: search, Limit: 1000}, now, time.Time{})
+		res, err := RunSQL(context.Background(), b, sch, Query{Source: "log", Search: search, Limit: 1000}, now, time.Time{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -27,7 +27,7 @@ func TestQueriesWhileKindsChange(t *testing.T) {
 		s.Add(logRecord(t, line("1")), time.Time{})
 	}
 	s.Flush()
-	sch, err := s.Schema("*", "log", "api")
+	sch, err := s.Schema("*", "log")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestQueriesWhileKindsChange(t *testing.T) {
 					return
 				default:
 				}
-				q := query.Query{Stream: "api", Filters: []query.Filter{{Field: fmt.Sprintf("f%d", (i+r)%fields), Op: "!=", Values: []string{"2"}}}}
+				q := query.Query{Filters: []query.Filter{{Field: fmt.Sprintf("f%d", (i+r)%fields), Op: "!=", Values: []string{"2"}}}}
 				if _, err := s.Query(context.Background(), sch, q, time.Now()); err != nil {
 					select {
 					case errs <- err:
