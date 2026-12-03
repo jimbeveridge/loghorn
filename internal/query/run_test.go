@@ -544,14 +544,14 @@ func TestSpanRoot(t *testing.T) {
 }
 
 func TestAllStreams(t *testing.T) {
-	mk := func(seq int, src, stream string) record.Record {
+	mk := func(seq int, src string) record.Record {
 		r := rec(seq, t0, "x")
-		r.Source, r.Stream = src, stream
+		r.Source = src
 		return r
 	}
 	recs := []record.Record{
-		mk(1, record.SourceOtel, "db"), mk(2, record.SourceOtel, "http"),
-		mk(3, record.SourceOtel, "GET /x"), mk(4, record.SourceLog, "log"),
+		mk(1, record.SourceOtel), mk(2, record.SourceOtel),
+		mk(3, record.SourceOtel), mk(4, record.SourceLog),
 	}
 	res := run(t, recs, sch(), Query{Source: "otel"})
 	if res.Matched != 3 || res.StreamTotal != 3 {

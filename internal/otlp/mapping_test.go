@@ -232,21 +232,22 @@ func TestCollisions(t *testing.T) {
 	}
 }
 
-// The stream comes from standard OTel fields only: event name, the event.name
-// attribute, the scope name, else "otel".
-func TestStreamFallbacks(t *testing.T) {
+// A mapped log line carries no labels and normalizes with its event name
+// (from the field or the event.name attribute) and scope name as fields.
+func TestMappedLineHasNoLabels(t *testing.T) {
 	ev := kv("event.name", sv("x"))
 	lib := &commonpb.InstrumentationScope{Name: "lib"}
 	cases := []struct {
-		lr    *logspb.LogRecord
-		scope *commonpb.InstrumentationScope
-		want  string
+		lr     *logspb.LogRecord
+		scope  *commonpb.InstrumentationScope
+		event  string
+		scoped string
 	}{
-		{&logspb.LogRecord{EventName: "app.db", Attributes: []*commonpb.KeyValue{ev}}, nil, "app.db"},
-		{&logspb.LogRecord{Attributes: []*commonpb.KeyValue{ev}}, lib, "x"},
-		{&logspb.LogRecord{}, lib, "lib"},
-		{&logspb.LogRecord{}, nil, "otel"},
-		{&logspb.LogRecord{EventName: "", Attributes: []*commonpb.KeyValue{ev}}, nil, "x"},
+		{&logspb.LogRecord{EventName: "app.db", Attributes: []*commonpb.KeyValue{ev}}, nil, "app.db", ""},
+		{&logspb.LogRecord{Attributes: []*commonpb.KeyValue{ev}}, lib, "x", "lib"},
+		{&logspb.LogRecord{}, lib, "", "lib"},
+		{&logspb.LogRecord{}, nil, "", ""},
+		{&logspb.LogRecord{EventName: "", Attributes: []*commonpb.KeyValue{ev}}, nil, "x", ""},
 	}
 	for i, c := range cases {
 		line := MapLogs(req(nil, c.scope, c.lr), now)[0]
@@ -257,8 +258,10 @@ func TestStreamFallbacks(t *testing.T) {
 		if !ok {
 			t.Fatalf("case %d: not normalized: %s", i, line)
 		}
-		if r.Stream != c.want {
-			t.Errorf("case %d: stream %q, want %q", i, r.Stream, c.want)
+		ev, _ := r.Fields["event.name"].(string)
+		sc, _ := r.Fields["otel.scope.name"].(string)
+		if ev != c.event || sc != c.scoped {
+			t.Errorf("case %d: event.name %q scope %q, want %q %q", i, ev, sc, c.event, c.scoped)
 		}
 	}
 }
@@ -298,8 +301,8 @@ func TestMappedLineNormalizes(t *testing.T) {
 	if !ok {
 		t.Fatalf("not normalized: %s", lines[0])
 	}
-	if r.Stream != "app.db" {
-		t.Errorf("stream %q", r.Stream)
+	if r.Fields["event.name"] != "app.db" {
+		t.Errorf("event.name %v", r.Fields["event.name"])
 	}
 	if r.Fields["service.name"] != "api" {
 		t.Errorf("service.name %v", r.Fields["service.name"])

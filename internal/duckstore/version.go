@@ -13,7 +13,7 @@ import (
 // reads: the DuckDB file's tables and the Parquet archives. A file at an
 // older version is migrated (Migrate) before the store opens; a file at a
 // newer one stops loghorn (NewerSchemaError).
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // MetaTable, in the DuckDB file, holds the file's schema version under the
 // key schema_version. A file without it, or without that key, is version 1:

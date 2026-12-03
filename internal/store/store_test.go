@@ -18,8 +18,9 @@ import (
 
 var t0 = time.Date(2026, 11, 17, 17, 0, 0, 0, time.UTC)
 
-func rec(stream string, t time.Time) record.Record {
-	return record.Record{Stream: stream, Time: t, Fields: map[string]any{}}
+// rec is a log record at t; the name it once took as its stream is ignored.
+func rec(_ string, t time.Time) record.Record {
+	return record.Record{Time: t, Fields: map[string]any{}}
 }
 
 func TestAddAssignsSeq(t *testing.T) {
@@ -142,8 +143,10 @@ func TestConcurrentAddAndRead(t *testing.T) {
 	}
 }
 
-func svcRec(service, kind string, t time.Time) record.Record {
-	return record.Record{Source: record.SourceOtel, AppKey: service, Stream: kind, Time: t, Fields: map[string]any{"k": "v"}}
+// svcRec is a span record of app service at t; kind, once its stream, is
+// ignored.
+func svcRec(service, _ string, t time.Time) record.Record {
+	return record.Record{Source: record.SourceOtel, AppKey: service, Time: t, Fields: map[string]any{"k": "v"}}
 }
 
 func TestAppsRangeEdges(t *testing.T) {
@@ -209,7 +212,6 @@ func TestAppsBudget(t *testing.T) {
 		r := record.Record{
 			Source: []string{record.SourceLog, record.SourceOtel}[i%2],
 			AppKey: fmt.Sprintf("svc%d", i%3),
-			Stream: fmt.Sprintf("kind%d", i%30),
 			Time:   t0.Add(time.Duration(i) * time.Millisecond),
 			Fields: map[string]any{"a": "b", "c": "d"},
 		}

@@ -2,7 +2,12 @@ package duckstore
 
 import (
 	"database/sql"
+	"fmt"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/config"
 )
 
 // BenchmarkDurationSQL: durationSQL over 1,000,000 single-unit integer
@@ -30,5 +35,84 @@ func BenchmarkDurationSQL(b *testing.B) {
 		if n != 1000000 {
 			b.Fatalf("%d values parsed, want 1000000", n)
 		}
+	}
+}
+
+// BenchmarkPresenceFilters: the two presence filters the built-in
+// favorites use ("Server · HTTP", "Client · DB") over 3 days of 300,000
+// generated spans each, the two closed days archived to Parquet and today
+// in the DuckDB file, through all_records. Each op is the filter's count
+// and its first 100 rows by _time; p50-ms is the median op.
+func BenchmarkPresenceFilters(b *testing.B) {
+	const perDay = 300_000
+	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: b.TempDir(), KeepDays: 7})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	today := int(time.Now().Unix() / 86400)
+	// A third each of server spans with an HTTP method, client spans with a
+	// database system, and internal spans; attributes of a realistic size.
+	gen := `SELECT (? << 32) + i, make_timestamp_ns((CAST(? AS BIGINT) * 86400 + i // 4) * 1000000000), false, 'otel', 'shop-api',
+		'shop-api', NULL, 'i-1', 'dev', 4242, 'app',
+		printf('%032x', i), printf('%016x', i), NULL,
+		['server', 'client', 'internal'][i % 3 + 1],
+		'INFO', 'op ' || (i % 50), (i % 997) / 10.0,
+		CAST(CASE i % 3
+			WHEN 0 THEN '{"http.request.method":"GET","http.route":"/items/{id}","http.response.status_code":200,"url.path":"/items/' || i || '","server.address":"localhost","user_agent.original":"Mozilla/5.0","name":"GET /items/{id}","kind":"server"}'
+			WHEN 1 THEN '{"db.system.name":"postgresql","db.query.text":"SELECT * FROM items WHERE id = $1","db.namespace":"shop","db.operation.name":"SELECT","server.address":"db","name":"SELECT items","kind":"client"}'
+			ELSE '{"job":"sweep","name":"sweep ' || (i % 7) || '","kind":"internal"}' END AS JSON),
+		encode('{"span_id":"' || printf('%016x', i) || '"}')
+		FROM range(` + itoa(perDay) + `) t(i)`
+	e.wmu.Lock()
+	for d := today - 2; d <= today; d++ {
+		if err := e.exec("INSERT INTO "+e.dest.ref()+" ("+columnList()+") "+gen, d, d); err != nil {
+			e.wmu.Unlock()
+			b.Fatal(err)
+		}
+	}
+	e.wmu.Unlock()
+	if err := e.Archive(today); err != nil {
+		b.Fatal(err)
+	}
+	if len(e.arch.files) != 2 {
+		b.Fatalf("%d archives, want 2", len(e.arch.files))
+	}
+	for _, c := range []struct{ name, where string }{
+		{"server-http", `"span.kind" = 'server' AND attributes->>'http.request.method' IS NOT NULL`},
+		{"client-db", `"span.kind" = 'client' AND attributes->>'db.system.name' IS NOT NULL`},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			var took []time.Duration
+			for range b.N {
+				start := time.Now()
+				var n int
+				if err := e.DB().QueryRow("SELECT count(*) FROM all_records WHERE " + c.where).Scan(&n); err != nil {
+					b.Fatal(err)
+				}
+				if n != perDay {
+					b.Fatalf("%d rows, want %d", n, perDay)
+				}
+				rows, err := e.DB().Query("SELECT * FROM all_records WHERE " + c.where + " ORDER BY _time LIMIT 100")
+				if err != nil {
+					b.Fatal(err)
+				}
+				k := 0
+				for rows.Next() {
+					k++
+				}
+				rows.Close()
+				if k != 100 {
+					b.Fatalf("%d first rows", k)
+				}
+				took = append(took, time.Since(start))
+			}
+			slices.Sort(took)
+			p50 := took[len(took)/2]
+			b.ReportMetric(float64(p50.Microseconds())/1000, "p50-ms")
+			if testing.Verbose() {
+				fmt.Printf("%s: p50 %v over %d\n", c.name, p50, len(took))
+			}
+		})
 	}
 }

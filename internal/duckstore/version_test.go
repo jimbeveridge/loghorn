@@ -1,7 +1,10 @@
 package duckstore
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
@@ -53,13 +56,33 @@ func TestNewFileIsStamped(t *testing.T) {
 	}
 }
 
-func TestExistingFileKeepsItsVersion(t *testing.T) {
+// OpenFiles refuses a DuckDB file or an archive at another version and
+// leaves it as it was: an older one is Migrate's to change.
+func TestOpenFilesRefusesOtherVersions(t *testing.T) {
 	dir := t.TempDir()
 	openFiles(t, dir, nil).Close()
 	setFileVersion(t, dir, SchemaVersion+1)
-	openFiles(t, dir, nil).Close()
+	_, err := OpenFiles(config.Default().Input, nil, FileOptions{Dir: dir})
+	var ne *NewerSchemaError
+	if !errors.As(err, &ne) || ne.Found != SchemaVersion+1 {
+		t.Fatalf("newer file: err = %v", err)
+	}
 	if v := versions(t, dir)[FileName]; v != SchemaVersion+1 {
-		t.Errorf("reopened file at version %d, want its own %d", v, SchemaVersion+1)
+		t.Errorf("refused file at version %d, want its own %d", v, SchemaVersion+1)
+	}
+
+	dir = t.TempDir()
+	e := openFiles(t, dir, nil)
+	twoDays(t, e)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	path := archivePath(dir, archDay-1)
+	setArchiveVersion(t, path, SchemaVersion-1)
+	_, err = OpenFiles(config.Default().Input, nil, FileOptions{Dir: dir})
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), fmt.Sprintf("schema %d", SchemaVersion-1)) || !strings.Contains(err.Error(), fmt.Sprintf("schema %d", SchemaVersion)) {
+		t.Fatalf("older archive: err = %v", err)
 	}
 }
 

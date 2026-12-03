@@ -62,7 +62,7 @@ func TestLineStoresEverywhere(t *testing.T) {
 		t.Errorf("sink = %q", g.sink)
 	}
 	recs := g.st.Records()
-	if len(recs) != 2 || recs[0].Stream != "web" || recs[1].Stream != "text" {
+	if len(recs) != 2 || recs[0].Fields["labels.schema"] != "web" || recs[1].Fields["message"] != "plain b" {
 		t.Errorf("store = %+v", recs)
 	}
 }

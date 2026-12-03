@@ -106,7 +106,7 @@ func duckLoad(t *testing.T, recs []record.Record) string {
 		b.WriteString("CREATE TABLE " + name + " (" + strings.Join(cols, ", ") + ");\n")
 		var rows []string
 		for _, r := range recs {
-			if r.Key().Source != tbl.src {
+			if r.SourceOrLog() != tbl.src {
 				continue
 			}
 			tm := "NULL"

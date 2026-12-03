@@ -519,6 +519,41 @@ or has not yet answered.
   the store. A change to `RunSQL` that also changes an answer must now
   change a written expected value, which a reviewer sees.
 
+## D-034 Schema v2: versioned migrations, no stored stream, promoted OTel columns
+
+- **Date:** 2026-12-03 · **Status:** Accepted · **Decided by:** Jim, in
+  the schema v2 design (`docs/superpowers/specs/2026-12-03-schema-v2-favorites-design.md`)
+- **Decision:** The stored records carry a schema version (the DuckDB
+  file's `_meta` row, each archive's Parquet key-value metadata), and
+  `duckstore.Migrate` brings every file to `SchemaVersion` one file at a
+  time before the store opens; `OpenFiles` refuses any file at another
+  version. Version 2 drops `_stream` (and the code that computed it:
+  stream labels, `span.type`, the span classifier) and renames `_service`
+  to `_app_key`; `_fields` is keyed by `(day, app_key, source, path)`. Seven
+  OTel attributes are columns of their own, named exactly as the attribute:
+  `"service.name"`, `"service.namespace"`, `"service.instance.id"`,
+  `"deployment.environment.name"`, `"process.pid"`, `"otel.scope.name"`
+  and `"span.kind"` (resource value first; NULL when absent). The v1→v2
+  step normalizes each row's `_raw` again and keeps its `_id`, `_time`,
+  `_time_inherited`, `_source` and app key; a row that no longer
+  normalizes is kept with empty attributes. The waterfall's colour group
+  is worked out when a trace is read (`trace.spanGroup`).
+- **Why:** A stored classification that loghorn invents hides how records
+  are grouped and can't be changed without rewriting the data; filters the
+  user can see replace it (favorites, plan 2). Typed columns for the
+  common attributes filter and group without parsing JSON per row.
+  Versioned files give every later layout change a safe path.
+- **Consequences:** Plain-text lines and JSON lines with no stream label
+  become records: `record.Normalize` rejects only blank lines. An older
+  loghorn can't read a v2 folder (it sees unknown columns); a newer
+  folder stops this one with `NewerSchemaError`. `BenchmarkPresenceFilters`
+  (3 days × 300,000 spans, two days in Parquet) measured a p50 of 37 ms
+  for `"span.kind" = 'server' AND attributes->>'http.request.method' IS
+  NOT NULL` and 38 ms for the client/`db.system.name` filter (count plus
+  the first 100 rows by `_time`, Apple M5 Pro), well under the 500 ms
+  target, so `"http.request.method"` and `"db.system.name"` stay in
+  `attributes`.
+
 ---
 
 ## Open questions

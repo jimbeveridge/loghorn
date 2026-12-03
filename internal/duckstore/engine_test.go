@@ -490,3 +490,95 @@ func TestConfigLockedAfterHarden(t *testing.T) {
 		t.Fatal("SET enable_external_access succeeded")
 	}
 }
+
+// TestRowV2: the promoted columns hold an OTLP span's resource attributes,
+// scope and kind, attributes keeps every field, and a plain-text log has
+// them NULL.
+func TestRowV2(t *testing.T) {
+	g := newRig(t)
+	sp := spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"GET /x","kind":"server","start":"2026-11-17T17:01:01.000Z","duration_ms":3,"service.name":"top","otel.resource.service.name":"shop-api","otel.resource.service.namespace":"shop","otel.resource.service.instance.id":"i-1","otel.resource.deployment.environment.name":"dev","otel.resource.process.pid":4242,"otel.scope.name":"net/http","attributes":{"http.request.method":"GET"}}`)
+	pt, ok := record.Normalize(adapter.ParseLine([]byte("panic: boom")), config.Input{})
+	if !ok {
+		t.Fatal("plain text not a record")
+	}
+	g.add(sp, pt)
+	type cols struct {
+		svc, ns, inst, env, scope, kind, msg sql.NullString
+		pid                                  sql.NullInt64
+		attrs                                string
+	}
+	read := func(src string) cols {
+		var c cols
+		if err := g.e.DB().QueryRow(`SELECT "service.name", "service.namespace", "service.instance.id", "deployment.environment.name", "process.pid", "otel.scope.name", "span.kind", message, CAST(attributes AS VARCHAR) FROM all_records WHERE _source = ?`, src).
+			Scan(&c.svc, &c.ns, &c.inst, &c.env, &c.pid, &c.scope, &c.kind, &c.msg, &c.attrs); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	s := read(record.SourceOtel)
+	if s.svc.String != "shop-api" || s.ns.String != "shop" || s.inst.String != "i-1" || s.env.String != "dev" ||
+		s.pid.Int64 != 4242 || s.scope.String != "net/http" || s.kind.String != "server" {
+		t.Errorf("span columns %+v", s)
+	}
+	var attrs map[string]any
+	if err := json.Unmarshal([]byte(s.attrs), &attrs); err != nil {
+		t.Fatal(err)
+	}
+	for k := range sp.Fields {
+		if _, ok := attrs[k]; !ok {
+			t.Errorf("attributes lost %q", k)
+		}
+	}
+	if len(attrs) != len(sp.Fields) || attrs["service.name"] != "top" {
+		t.Errorf("attributes %v", attrs)
+	}
+	l := read(record.SourceLog)
+	if l.svc.Valid || l.ns.Valid || l.inst.Valid || l.env.Valid || l.pid.Valid || l.scope.Valid || l.kind.Valid || l.msg.String != "panic: boom" {
+		t.Errorf("plain-text columns %+v", l)
+	}
+}
+
+// TestTalliesKeyedByApp: records of one app and source that had different
+// streams tally into one row per path.
+func TestTalliesKeyedByApp(t *testing.T) {
+	g := newRig(t)
+	g.add(logRec(t, "shop-api", "api", ""), logRec(t, "shop-api", "db", ""))
+	var rows, paths int
+	if err := g.e.DB().QueryRow("SELECT count(*), count(DISTINCT path) FROM all_fields").Scan(&rows, &paths); err != nil {
+		t.Fatal(err)
+	}
+	if rows != paths || rows == 0 {
+		t.Errorf("%d tally rows for %d paths", rows, paths)
+	}
+	if n := g.one("SELECT n FROM all_fields WHERE path = 'message' AND app_key = 'shop-api' AND source = 'log'"); n != int64(2) {
+		t.Errorf("message n = %v, want 2", n)
+	}
+}
+
+// TestRelationReadsPromotedColumn: a field with a column of its own is read
+// from the column (the resource value), not from attributes.
+func TestRelationReadsPromotedColumn(t *testing.T) {
+	g := newRig(t)
+	g.add(spanRec(t, `{"span_id":"a000000000000001","name":"n","kind":"client","start":"2026-11-17T17:01:01.000Z","service.name":"top","otel.resource.service.name":"shop-api","attributes":{"db.system.name":"pg"}}`))
+	fs := []schema.Field{{Path: "service.name", Type: schema.TString}, {Path: "db.system.name", Type: schema.TString}}
+	q, args := g.e.Relation(record.SourceOtel, "*", fs)
+	if !strings.Contains(q, `to_json("service.name")`) || strings.Contains(q, lit(jsonPointer("service.name"))) {
+		t.Errorf("service.name not read from its column:\n%s", q)
+	}
+	var v0, v1 string
+	if err := g.e.DB().QueryRow("SELECT v0, v1 FROM ("+q+")", args...).Scan(&v0, &v1); err != nil {
+		t.Fatalf("%v\n%s", err, q)
+	}
+	if v0 != "shop-api" || v1 != "pg" {
+		t.Errorf("v0 %q v1 %q", v0, v1)
+	}
+	// Only promoted fields: no attributes parse at all.
+	q, _ = g.e.Relation(record.SourceOtel, "*", fs[:1])
+	if strings.Contains(q, "json_extract(attributes") {
+		t.Errorf("attributes parsed for a promoted field only:\n%s", q)
+	}
+	vals, bad := g.relation(record.SourceOtel, "*", schema.Field{Path: "process.pid", Type: schema.TInt})
+	if len(vals) != 1 || vals[0] != nil || bad[0] {
+		t.Errorf("missing pid: %v %v", vals, bad)
+	}
+}

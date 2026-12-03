@@ -43,8 +43,8 @@ func TestNormalizePinoDB(t *testing.T) {
 	if !ok {
 		t.Fatal("not ok")
 	}
-	if r.Stream != "db" {
-		t.Errorf("Stream = %q", r.Stream)
+	if r.Fields["labels.schema"] != "db" {
+		t.Errorf("labels.schema = %v", r.Fields["labels.schema"])
 	}
 	if got := r.Fields["databaseContext.metadata.operation"]; got != "CREATE" {
 		t.Errorf("operation = %v", got)
@@ -136,13 +136,13 @@ func TestNormalizeSnakeCase(t *testing.T) {
 }
 
 func TestNormalizeUnlabelled(t *testing.T) {
-	for line, want := range map[string]string{
-		"> app@1.0.0 start":                          StreamText,
-		`{"severity":"INFO","message":"no labels"}`:  StreamUnlabeled,
-		`{"labels":{"schema":""},"message":"empty"}`: StreamUnlabeled,
+	for _, line := range []string{
+		"> app@1.0.0 start",
+		`{"severity":"INFO","message":"no labels"}`,
+		`{"labels":{"schema":""},"message":"empty"}`,
 	} {
-		if r, ok := norm(t, line, auto); !ok || r.Stream != want {
-			t.Errorf("%q: stream %q ok=%v, want %q", line, r.Stream, ok, want)
+		if r, ok := norm(t, line, auto); !ok || r.Source != SourceLog {
+			t.Errorf("%q: source %q ok=%v, want a log record", line, r.Source, ok)
 		}
 	}
 }
@@ -170,8 +170,8 @@ func TestNormalizeActionsPrefix(t *testing.T) {
 		t.Errorf("severity = %v (recomputed from stripped bytes)", r.Fields["severity"])
 	}
 	for _, i := range []int{0, 1, 2, 6} {
-		if r, ok := norm(t, lines[i], auto); !ok || (r.Stream != StreamText && r.Stream != StreamUnlabeled) {
-			t.Errorf("line %d: want an unlabelled record, got %q ok=%v", i, r.Stream, ok)
+		if r, ok := norm(t, lines[i], auto); !ok || r.Fields["labels.schema"] != nil {
+			t.Errorf("line %d: want an unlabelled record, got %v ok=%v", i, r.Fields, ok)
 		}
 	}
 }
@@ -234,15 +234,15 @@ func TestNormalizeCollision(t *testing.T) {
 }
 
 func TestNormalizeNoObject(t *testing.T) {
-	if r, ok := Normalize(entry.Entry{Raw: []byte("plain"), Message: "plain"}, auto); !ok || r.Stream != StreamText {
+	if r, ok := Normalize(entry.Entry{Raw: []byte("plain"), Message: "plain"}, auto); !ok || r.Fields["message"] != "plain" {
 		t.Error("plain text is a text record")
 	}
 }
 
 // A Cloud Run request log has an httpRequest and nothing else: no payload and
-// no labels.schema. It goes to the http-request stream rather than being
-// skipped, in either key spelling.
-func TestNormalizeHTTPRequestStream(t *testing.T) {
+// no labels.schema. It is a record with its httpRequest.* fields, in either
+// key spelling.
+func TestNormalizeHTTPRequestOnly(t *testing.T) {
 	for _, line := range []string{
 		`{"insertId":"r1","timestamp":"2026-11-17T17:00:00Z","severity":"INFO","logName":"projects/p/logs/run.googleapis.com%2Frequests","httpRequest":{"requestMethod":"GET","requestUrl":"https://x.run.app/a?b=1","status":200,"latency":"0.0025s"}}`,
 		`{"insert_id":"r1","timestamp":"2026-11-17T17:00:00Z","severity":"INFO","log_name":"projects/p/logs/run.googleapis.com%2Frequests","http_request":{"requestMethod":"GET","requestUrl":"https://x.run.app/a?b=1","status":200,"latency":"0.0025s"}}`,
@@ -251,34 +251,23 @@ func TestNormalizeHTTPRequestStream(t *testing.T) {
 		if !ok {
 			t.Fatalf("not ok: %s", line)
 		}
-		if r.Stream != HTTPRequestStream {
-			t.Errorf("Stream = %q", r.Stream)
-		}
 		if r.Fields["httpRequest.status"] != json.Number("200") || r.Fields["httpRequest.requestMethod"] != "GET" {
 			t.Errorf("fields = %v", r.Fields)
 		}
 	}
 }
 
-// labels.schema wins over the httpRequest fallback.
-func TestNormalizeHTTPRequestLabelledKeepsStream(t *testing.T) {
-	r, ok := norm(t, fixture(t, "gcloud.json")[1], auto)
-	if !ok || r.Stream != "api" {
-		t.Fatalf("ok=%v Stream=%q", ok, r.Stream)
-	}
-}
-
-// An httpRequest that is not an object does not make a request record.
+// An httpRequest that is not an object is kept as a plain field.
 func TestNormalizeHTTPRequestNotObject(t *testing.T) {
-	if r, ok := norm(t, `{"httpRequest":"GET /"}`, auto); !ok || r.Stream != StreamUnlabeled {
-		t.Errorf("stream %q for a non-object httpRequest", r.Stream)
+	if r, ok := norm(t, `{"httpRequest":"GET /"}`, auto); !ok || r.Fields["httpRequest"] != "GET /" {
+		t.Errorf("fields %v ok=%v for a non-object httpRequest", r.Fields, ok)
 	}
 }
 
 // The api request line as pino writes it locally (httpRequest at the root of
 // the line) and as Cloud Logging stores it (promoted to LogEntry.httpRequest,
-// beside jsonPayload) gives the same httpRequest.* fields, in the line's own
-// stream; the flat latency stays a separate payload field.
+// beside jsonPayload) gives the same httpRequest.* fields and labels.schema;
+// the flat latency stays a separate payload field.
 func TestNormalizeHTTPRequestLocalAndCloudSame(t *testing.T) {
 	hr := `{"requestMethod":"POST","requestUrl":"http://localhost:3000/api/v1/bids","requestSize":42,"status":201,"responseSize":17,"userAgent":"ua","remoteIp":"","latency":"0.012s"}`
 	local := `{"severity":"INFO","time":"2026-11-18T01:05:42.142Z","pid":5978,"hostname":"h","logging.googleapis.com/labels":{"schema":"api"},"message":"API request: POST /api/v1/bids returned 201 in 0.012s","latency":"0.012s","requestId":"r","httpRequest":` + hr + `,"api":{"methodName":"POST /api/v1/bids"}}`
@@ -295,8 +284,8 @@ func TestNormalizeHTTPRequestLocalAndCloudSame(t *testing.T) {
 	var got []map[string]any
 	for _, line := range []string{local, cloud} {
 		r, ok := norm(t, line, auto)
-		if !ok || r.Stream != "api" {
-			t.Fatalf("ok=%v Stream=%q", ok, r.Stream)
+		if !ok || r.Fields["labels.schema"] != "api" {
+			t.Fatalf("ok=%v labels.schema=%v", ok, r.Fields["labels.schema"])
 		}
 		got = append(got, pick(r))
 	}
@@ -312,7 +301,7 @@ func TestNormalizePlainText(t *testing.T) {
 	e := adapter.RawTextAdapter{}
 	ent, _ := e.Parse([]byte("panic: boom\n"))
 	r, ok := Normalize(ent, auto)
-	if !ok || r.Source != SourceLog || r.Stream != StreamText || r.Fields["message"] != "panic: boom" || string(r.Raw) != "panic: boom" {
+	if !ok || r.Source != SourceLog || r.Fields["message"] != "panic: boom" || string(r.Raw) != "panic: boom" {
 		t.Fatalf("got %+v ok=%v", r, ok)
 	}
 	if _, has := r.Fields["severity"]; has {
@@ -338,7 +327,7 @@ func TestNormalizePlainTextBlank(t *testing.T) {
 
 func TestNormalizeUnlabeledJSON(t *testing.T) {
 	r, ok := norm(t, `{"msg":"hi","level":"info"}`, auto)
-	if !ok || r.Stream != StreamUnlabeled || r.Fields["msg"] != "hi" {
+	if !ok || r.Source != SourceLog || r.Fields["msg"] != "hi" {
 		t.Fatalf("got %+v ok=%v", r, ok)
 	}
 }

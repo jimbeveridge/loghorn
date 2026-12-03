@@ -37,7 +37,7 @@ type step struct {
 
 // steps are the migrations Migrate runs, one per version below
 // SchemaVersion.
-var steps []step
+var steps = []step{{from: 1, apply: renormalizeV1}}
 
 // migrator migrates the stored files to version target.
 type migrator struct {
@@ -319,12 +319,18 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 }
 
 // recordBatches reads the rows of oldRows (with today's _id, _time,
-// _time_inherited, _service, _source and _raw columns) in batches
-// of migrateBatch, by _id, rebuilds their records (Rebuild) and calls f
-// with each batch. It reads on the writer's connection, so it sees the
-// writer's open transaction, and closes each batch's rows before f runs.
+// _time_inherited, _app_key, _source and _raw columns) in batches of
+// migrateBatch, by _id, rebuilds their records (Rebuild) and calls f with
+// each batch. It reads on the writer's connection, so it sees the writer's
+// open transaction, and closes each batch's rows before f runs.
 func (e *Engine) recordBatches(oldRows string, f func([]record.Record) error) error {
-	q := "SELECT _id, _time, _time_inherited, _service, _source, _raw FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
+	return e.rowBatches(oldRows, "_app_key", f)
+}
+
+// rowBatches is recordBatches with the app key read from column app (a
+// layout before version 2 calls it _service).
+func (e *Engine) rowBatches(oldRows, app string, f func([]record.Record) error) error {
+	q := "SELECT _id, _time, _time_inherited, " + app + ", _source, _raw FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
 	last := int64(math.MinInt64)
 	for {
 		rows, err := e.wc.QueryContext(bg, q, last)

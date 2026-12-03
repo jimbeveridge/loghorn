@@ -9,11 +9,15 @@ import (
 
 // columns are the fixed columns of the records table, in table order.
 // Every normalized field is in attributes; the common ones are copied to
-// their own columns for filtering and trace correlation.
+// their own columns for filtering and trace correlation. Columns named
+// after an OTel attribute (record.PromotedColumns) are quoted.
 var columns = []struct{ name, typ string }{
 	{"_id", "BIGINT"}, {"_time", "TIMESTAMP_NS"}, {"_time_inherited", "BOOLEAN"},
-	{"_source", "VARCHAR"}, {"_service", "VARCHAR"}, {"_stream", "VARCHAR"},
+	{"_source", "VARCHAR"}, {"_app_key", "VARCHAR"},
+	{`"service.name"`, "VARCHAR"}, {`"service.namespace"`, "VARCHAR"}, {`"service.instance.id"`, "VARCHAR"},
+	{`"deployment.environment.name"`, "VARCHAR"}, {`"process.pid"`, "BIGINT"}, {`"otel.scope.name"`, "VARCHAR"},
 	{"trace_id", "VARCHAR"}, {"span_id", "VARCHAR"}, {"parent_span_id", "VARCHAR"},
+	{`"span.kind"`, "VARCHAR"},
 	{"severity", "VARCHAR"}, {"message", "VARCHAR"}, {"duration_ms", "DOUBLE"},
 	{"attributes", "JSON"}, {"_raw", "BLOB"},
 }
@@ -35,10 +39,10 @@ func tableDDL(ref string) string {
 	return "CREATE TABLE IF NOT EXISTS " + ref + " (" + strings.Join(defs, ", ") + ")"
 }
 
-// fieldsDDL is the per-day tallies of field paths that schema inference
-// reads (schema.FromTallies); kind is the record's stream.
+// fieldsDDL is the per-day tallies of field paths, per app and source, that
+// schema inference reads (schema.FromTallies).
 func fieldsDDL(ref string) string {
-	return "CREATE TABLE IF NOT EXISTS " + ref + " (day INTEGER, service VARCHAR, source VARCHAR, kind VARCHAR, path VARCHAR, n BIGINT, kinds INTEGER, PRIMARY KEY (day, service, source, kind, path))"
+	return "CREATE TABLE IF NOT EXISTS " + ref + " (day INTEGER, app_key VARCHAR, source VARCHAR, path VARCHAR, n BIGINT, kinds INTEGER, PRIMARY KEY (day, app_key, source, path))"
 }
 
 // recordsTable holds logs and spans alike; _source tells them apart.

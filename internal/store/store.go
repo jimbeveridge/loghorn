@@ -339,7 +339,7 @@ func (s *Store) Apps(source string, from, to time.Time) ([]Count, error) {
 		cond += " AND (_time IS NULL OR _time < make_timestamp_ns(CAST(? AS BIGINT)))"
 		args = append(args, to.UnixNano())
 	}
-	rows, err := s.e.DB().Query("SELECT _service, count(*) FROM all_records WHERE "+cond+" GROUP BY 1", args...)
+	rows, err := s.e.DB().Query("SELECT _app_key, count(*) FROM all_records WHERE "+cond+" GROUP BY 1", args...)
 	if err != nil {
 		return []Count{}, err
 	}
@@ -465,7 +465,7 @@ func (s *Store) AggregateRecords(name, service string, from, to time.Time) ([]re
 	cand := "_source = 'otel' AND message = ?"
 	args := []any{name}
 	if service != "" && service != "*" {
-		cand += " AND _service = ?"
+		cand += " AND _app_key = ?"
 		args = append(args, service)
 	}
 	if !from.IsZero() {

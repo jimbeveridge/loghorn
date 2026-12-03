@@ -178,7 +178,12 @@ func row(r record.Record) []driver.Value {
 	if TimeFits(r.Time) {
 		tm = r.Time.UTC()
 	}
-	src := r.Key().Source
+	src := r.SourceOrLog()
+	pr := record.PromotedOf(r)
+	var pid any
+	if pr.ProcessPID != nil {
+		pid = *pr.ProcessPID
+	}
 	tid, sid := record.TraceRef(r.Fields)
 	sev, _ := r.Fields["severity"].(string)
 	var parent, msg, dur any
@@ -200,8 +205,11 @@ func row(r record.Record) []driver.Value {
 	if raw == nil {
 		raw = []byte{}
 	}
-	return []driver.Value{int64(r.Seq), tm, r.TimeInherited, src, r.AppKey, r.Stream,
-		nullStr(tid), nullStr(sid), parent, nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw}
+	return []driver.Value{int64(r.Seq), tm, r.TimeInherited, src, r.AppKey,
+		nullStr(pr.ServiceName), nullStr(pr.ServiceNamespace), nullStr(pr.ServiceInstanceID),
+		nullStr(pr.DeploymentEnvironmentName), pid, nullStr(pr.OtelScopeName),
+		nullStr(tid), nullStr(sid), parent, nullStr(pr.SpanKind),
+		nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw}
 }
 
 func (e *Engine) appendRows(p *part, recs []record.Record) error {
@@ -227,8 +235,8 @@ func (e *Engine) appendTo(catalog, table string, recs []record.Record) error {
 }
 
 type tallyKey struct {
-	day                         int
-	service, source, kind, path string
+	day               int
+	app, source, path string
 }
 
 type tallies map[tallyKey]*schema.Tally
@@ -244,7 +252,7 @@ func (e *Engine) saveTallies(p *part, recs []record.Record) error {
 func (tl tallies) add(recs []record.Record) {
 	for _, r := range recs {
 		for path, v := range r.Fields {
-			k := tallyKey{dayOf(r.Seq), r.AppKey, r.Key().Source, r.Stream, path}
+			k := tallyKey{dayOf(r.Seq), r.AppKey, r.SourceOrLog(), path}
 			t := tl[k]
 			if t == nil {
 				t = &schema.Tally{}
@@ -266,15 +274,15 @@ func (e *Engine) insertTallies(p *part, tl tallies) error {
 	for len(keys) > 0 {
 		n := min(len(keys), 500)
 		var sb strings.Builder
-		args := make([]any, 0, n*7)
+		args := make([]any, 0, n*6)
 		sb.WriteString("INSERT INTO " + p.fieldsRef() + " VALUES ")
 		for i, k := range keys[:n] {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString("(?, ?, ?, ?, ?, ?, ?)")
+			sb.WriteString("(?, ?, ?, ?, ?, ?)")
 			t := tl[k]
-			args = append(args, k.day, k.service, k.source, k.kind, k.path, int64(t.Count), int32(t.Kinds))
+			args = append(args, k.day, k.app, k.source, k.path, int64(t.Count), int32(t.Kinds))
 		}
 		sb.WriteString(" ON CONFLICT DO UPDATE SET n = n + excluded.n, kinds = kinds | excluded.kinds")
 		if err := e.exec(sb.String(), args...); err != nil {

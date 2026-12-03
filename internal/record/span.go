@@ -14,30 +14,12 @@ const (
 	SourceOtel = "otel"
 )
 
-// Span stream names.
-const (
-	StreamGenAI      = "gen_ai"
-	StreamMessaging  = "messaging"
-	StreamRPC        = "rpc"
-	StreamDB         = "db"
-	StreamHTTPServer = "http.server"
-	StreamHTTPClient = "http.client"
-	StreamSpan       = "span"
-)
-
-// AllStreams is the stream name that matches every stream of a source.
-const AllStreams = "*"
-
-// StreamKey identifies a stream: the same name under two sources is two streams.
-type StreamKey struct{ Source, Name string }
-
-// Key returns the record's stream key; an empty Source means SourceLog.
-func (r Record) Key() StreamKey {
-	s := r.Source
-	if s == "" {
-		s = SourceLog
+// SourceOrLog returns the record's source; an empty Source means SourceLog.
+func (r Record) SourceOrLog() string {
+	if r.Source == "" {
+		return SourceLog
 	}
-	return StreamKey{Source: s, Name: r.Stream}
+	return r.Source
 }
 
 // ParseSource validates a source value; "" means SourceLog.
@@ -49,51 +31,6 @@ func ParseSource(s string) (string, bool) {
 		return SourceOtel, true
 	}
 	return "", false
-}
-
-func has(attrs map[string]any, keys ...string) bool {
-	for _, k := range keys {
-		if attrs[k] != nil {
-			return true
-		}
-	}
-	return false
-}
-
-var spanRules = []struct {
-	stream string
-	match  func(kind string, attrs map[string]any) bool
-}{
-	{StreamGenAI, func(_ string, a map[string]any) bool {
-		for k, v := range a {
-			if v != nil && strings.HasPrefix(k, "gen_ai.") {
-				return true
-			}
-		}
-		return false
-	}},
-	{StreamMessaging, func(_ string, a map[string]any) bool { return has(a, "messaging.system.name", "messaging.system") }},
-	{StreamRPC, func(_ string, a map[string]any) bool { return has(a, "rpc.system.name", "rpc.system") }},
-	{StreamDB, func(k string, a map[string]any) bool { return k == "client" && has(a, "db.system.name", "db.system") }},
-	{StreamHTTPServer, func(k string, a map[string]any) bool {
-		return k == "server" && has(a, "http.request.method", "http.method")
-	}},
-	{StreamHTTPClient, func(k string, a map[string]any) bool {
-		return k == "client" && has(a, "http.request.method", "http.method")
-	}},
-}
-
-// SpanStream returns a span's span.type (not the record's stream, which for an
-// unclassified span is its name), by its kind and attributes: the first
-// matching rule wins, else StreamSpan. An attribute is present when its key
-// exists with a non-nil value.
-func SpanStream(kind string, attrs map[string]any) string {
-	for _, r := range spanRules {
-		if r.match(kind, attrs) {
-			return r.stream
-		}
-	}
-	return StreamSpan
 }
 
 // DefaultApp is the app key of a record that names none, until the store
@@ -162,12 +99,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		}
 	}
 	start, _ := obj["start"].(string)
-	kind, _ := obj["kind"].(string)
 	attrs, isMap := obj["attributes"].(map[string]any)
-	// span.type is set before the attributes so a colliding attribute is
-	// moved to attributes.span.type by spanKeyTaken.
-	spanType := SpanStream(kind, attrs)
-	fields["span.type"] = spanType
 	// span.event_count makes the number of span events a column.
 	evs, _ := obj["events"].([]any)
 	fields["span.event_count"] = json.Number(strconv.Itoa(len(evs)))
@@ -211,14 +143,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	for k, v := range aw.fields {
 		fields[k] = v
 	}
-	// An unclassified span is its own kind: the stream is its name.
-	stream := spanType
-	if stream == StreamSpan {
-		if name, _ := obj["name"].(string); name != "" && name != AllStreams {
-			stream = name
-		}
-	}
-	r := Record{Source: SourceOtel, Stream: stream, AppKey: AppKey(fields), Fields: fields, Raw: append([]byte(nil), raw...)}
+	r := Record{Source: SourceOtel, AppKey: AppKey(fields), Fields: fields, Raw: append([]byte(nil), raw...)}
 	if t, err := time.Parse(time.RFC3339Nano, start); err == nil {
 		r.Time = t
 	}
@@ -231,7 +156,7 @@ var spanOwnFields = map[string]bool{
 	"trace_id": true, "span_id": true, "parent_span_id": true, "name": true, "kind": true,
 	"start": true, "end": true, "duration_ms": true, "status": true, "status_message": true,
 	"events": true, "links": true, "service.name": true, "loghorn.run.id": true,
-	"span.type": true, "span.event_count": true, "timestamp": true, "severity": true, "attributes": true,
+	"span.event_count": true, "timestamp": true, "severity": true, "attributes": true,
 }
 
 // IsSpanAttribute reports whether a span record field came from the span's

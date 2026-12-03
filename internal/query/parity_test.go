@@ -146,7 +146,7 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 func TestErrorRateTrimsLikeGo(t *testing.T) {
 	var recs []record.Record
 	for _, r := range parityRecords(t) {
-		if r.Key().Source == record.SourceLog && r.Stream == "api" && len(recs) < 4 {
+		if r.SourceOrLog() == record.SourceLog && r.Fields["labels.schema"] == "api" && len(recs) < 4 {
 			r.Fields["severity"] = []string{"ERROR\n", "\tfatal", "ERROR\u00a0", "INFO"}[len(recs)]
 			recs = append(recs, r)
 		}
@@ -171,7 +171,7 @@ func TestErrorRateTrimsLikeGo(t *testing.T) {
 func TestSearchFoldsUnicodeCase(t *testing.T) {
 	var recs []record.Record
 	for _, r := range parityRecords(t) {
-		if r.Key().Source == record.SourceLog && r.Stream == "api" {
+		if r.SourceOrLog() == record.SourceLog && r.Fields["labels.schema"] == "api" {
 			recs = append(recs, r)
 		}
 	}

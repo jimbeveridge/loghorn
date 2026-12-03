@@ -52,7 +52,7 @@ func PromotedOf(r Record) Promoted {
 		DeploymentEnvironmentName: str("deployment.environment.name"),
 	}
 	p.OtelScopeName, _ = r.Fields["otel.scope.name"].(string)
-	if r.Key().Source == SourceOtel {
+	if r.SourceOrLog() == SourceOtel {
 		if k, _ := r.Fields["kind"].(string); k != "" {
 			p.SpanKind = strings.ToLower(k)
 		}

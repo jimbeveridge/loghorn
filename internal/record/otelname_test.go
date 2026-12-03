@@ -8,7 +8,6 @@ func TestOTelName(t *testing.T) {
 		ok                 bool
 	}{
 		{SourceOtel, "attributes.name", "name", true},           // collided with the span's name
-		{SourceOtel, "attributes.span.type", "span.type", true}, // collided with span.type
 		{SourceOtel, "http.method", "", false},                  // stored under its own key
 		{SourceOtel, "attributes", "", false},                   // a non-object attributes value
 		{SourceOtel, "duration_ms", "", false},                  // a span field

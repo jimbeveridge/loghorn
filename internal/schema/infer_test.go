@@ -218,7 +218,7 @@ func TestDefaultColumnsAlways(t *testing.T) {
 func TestDefaultColumnsSpanAttributes(t *testing.T) {
 	var fs []Field
 	for _, p := range []string{"timestamp", "name", "duration_ms", "severity", "trace_id", "parent_span_id",
-		"kind", "span_id", "span.type", "end", "otel.resource.host.name", "otel.scope.name",
+		"kind", "span_id", "end", "otel.resource.host.name", "otel.scope.name",
 		"db.system.name", "db.query.text", "db.namespace", "db.operation.name", "db.collection.name", "db.response.returned_rows", "attributes.name"} {
 		fs = append(fs, Field{Path: p, Type: TString, Count: 10})
 	}

@@ -28,56 +28,16 @@ func spanLines(t *testing.T) [][]byte {
 	return out
 }
 
-func TestSpanStream(t *testing.T) {
-	m := func(kv ...any) map[string]any {
-		out := map[string]any{}
-		for i := 0; i < len(kv); i += 2 {
-			out[kv[i].(string)] = kv[i+1]
-		}
-		return out
-	}
-	cases := []struct {
-		name  string
-		kind  string
-		attrs map[string]any
-		want  string
-	}{
-		{"gen_ai", "client", m("gen_ai.operation.name", "chat"), StreamGenAI},
-		{"messaging", "producer", m("messaging.system.name", "q"), StreamMessaging},
-		{"messaging legacy", "producer", m("messaging.system", "q"), StreamMessaging},
-		{"rpc", "client", m("rpc.system.name", "grpc"), StreamRPC},
-		{"rpc legacy", "client", m("rpc.system", "grpc"), StreamRPC},
-		{"db", "client", m("db.system.name", "sqlite"), StreamDB},
-		{"db legacy", "client", m("db.system", "pg"), StreamDB},
-		{"http.server", "server", m("http.request.method", "GET"), StreamHTTPServer},
-		{"http.server legacy", "server", m("http.method", "GET"), StreamHTTPServer},
-		{"http.client", "client", m("http.request.method", "GET"), StreamHTTPClient},
-		{"http.client legacy", "client", m("http.method", "GET"), StreamHTTPClient},
-		{"gen_ai over http", "client", m("gen_ai.request.model", "x", "http.request.method", "POST"), StreamGenAI},
-		{"messaging over rpc", "producer", m("messaging.system.name", "q", "rpc.system.name", "grpc"), StreamMessaging},
-		{"internal db", "internal", m("db.system.name", "sqlite"), StreamSpan},
-		{"server db", "server", m("db.system.name", "sqlite"), StreamSpan},
-		{"internal http", "internal", m("http.request.method", "GET"), StreamSpan},
-		{"nil attrs", "client", nil, StreamSpan},
-		{"nil value", "client", m("db.system.name", nil), StreamSpan},
-	}
-	for _, c := range cases {
-		if got := SpanStream(c.kind, c.attrs); got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
 func TestNormalizeSpanFixture(t *testing.T) {
-	want := []string{"gen_ai", "messaging", "rpc", "db", "db open", "http.server", "http.client", "job.run", "db"}
+	want := []string{"chat example-model", "send task", "Lookup", "SELECT items", "db open", "GET /items/{id}", "GET", "job.run", "SELECT orders"}
 	lines := spanLines(t)
 	if len(lines) != len(want) {
 		t.Fatalf("fixture has %d lines, want %d", len(lines), len(want))
 	}
 	for i, l := range lines {
 		r, ok := NormalizeSpan(l)
-		if !ok || r.Source != SourceOtel || r.Stream != want[i] {
-			t.Errorf("line %d: ok=%v source=%q stream=%q, want %q", i+1, ok, r.Source, r.Stream, want[i])
+		if !ok || r.Source != SourceOtel || r.Fields["name"] != want[i] {
+			t.Errorf("line %d: ok=%v source=%q name=%v, want %q", i+1, ok, r.Source, r.Fields["name"], want[i])
 		}
 	}
 }
@@ -159,7 +119,7 @@ func TestNormalizeRoutesSpans(t *testing.T) {
 	line := spanLines(t)[3]
 	want, _ := NormalizeSpan(line)
 	got, ok := Normalize(adapter.New(in).ParseLine(line), in)
-	if !ok || got.Stream != want.Stream || got.Source != want.Source || !reflect.DeepEqual(got.Fields, want.Fields) {
+	if !ok || got.Source != want.Source || !reflect.DeepEqual(got.Fields, want.Fields) {
 		t.Errorf("Normalize = %+v ok=%v, want %+v", got, ok, want)
 	}
 }
@@ -168,12 +128,12 @@ func TestNormalizeLogLineWithSpanIDStaysLog(t *testing.T) {
 	in := config.Default().Input
 	line := []byte(`{"time":"2026-11-17T17:00:00Z","trace_id":"t","span_id":"s","labels":{"schema":"api"},"message":"m"}`)
 	r, ok := Normalize(adapter.New(in).ParseLine(line), in)
-	if !ok || r.Stream != "api" || r.Source != SourceLog {
-		t.Errorf("got %q %q ok=%v", r.Stream, r.Source, ok)
+	if !ok || r.Fields["labels.schema"] != "api" || r.Source != SourceLog {
+		t.Errorf("got %v %q ok=%v", r.Fields["labels.schema"], r.Source, ok)
 	}
 	line = []byte(`{"time":"2026-11-17T17:00:00Z","trace_id":"t","span_id":"s","message":"m"}`)
-	if r, ok := Normalize(adapter.New(in).ParseLine(line), in); !ok || r.Stream != StreamUnlabeled || r.Source != SourceLog {
-		t.Errorf("log line without a stream: %q %q ok=%v", r.Stream, r.Source, ok)
+	if r, ok := Normalize(adapter.New(in).ParseLine(line), in); !ok || r.Source != SourceLog {
+		t.Errorf("log line without a stream: %q ok=%v", r.Source, ok)
 	}
 }
 
@@ -185,8 +145,8 @@ func TestNormalizeSpanShapeWithLabelsSchemaIsLog(t *testing.T) {
 	} {
 		line := []byte(`{"span_id":"s","start":"2026-11-17T17:00:00Z","time":"2026-11-17T17:00:00Z",` + extra + `}`)
 		r, ok := Normalize(adapter.New(in).ParseLine(line), in)
-		if !ok || r.Source != SourceLog || r.Stream != "db" {
-			t.Errorf("%s: got %q %q ok=%v", extra, r.Stream, r.Source, ok)
+		if !ok || r.Source != SourceLog {
+			t.Errorf("%s: got %q ok=%v", extra, r.Source, ok)
 		}
 		if _, ok := NormalizeSpan(line); ok {
 			t.Errorf("%s: NormalizeSpan accepted a log line", extra)
@@ -199,12 +159,12 @@ func TestNormalizeSpanShapeWithLabelsSchemaIsLog(t *testing.T) {
 	}
 }
 
-func TestRecordKeyAndParseSource(t *testing.T) {
-	if k := (Record{Stream: "db"}).Key(); k != (StreamKey{SourceLog, "db"}) {
-		t.Errorf("Key = %v", k)
+func TestSourceOrLogAndParseSource(t *testing.T) {
+	if s := (Record{}).SourceOrLog(); s != SourceLog {
+		t.Errorf("SourceOrLog = %q", s)
 	}
-	if k := (Record{Stream: "db", Source: SourceOtel}).Key(); k != (StreamKey{SourceOtel, "db"}) {
-		t.Errorf("Key = %v", k)
+	if s := (Record{Source: SourceOtel}).SourceOrLog(); s != SourceOtel {
+		t.Errorf("SourceOrLog = %q", s)
 	}
 	for in, want := range map[string]string{"": SourceLog, "log": SourceLog, "otel": SourceOtel} {
 		if got, ok := ParseSource(in); !ok || got != want {
@@ -213,12 +173,5 @@ func TestRecordKeyAndParseSource(t *testing.T) {
 	}
 	if got, ok := ParseSource("x"); ok || got != "" {
 		t.Errorf("ParseSource(x) = %q,%v", got, ok)
-	}
-}
-
-func TestSpanNamedStarGoesToSpanStream(t *testing.T) {
-	r, ok := NormalizeSpan([]byte(`{"trace_id":"a1000000000000000000000000000000","span_id":"a100000000000001","name":"*","kind":"internal","start":"2026-11-17T17:00:00.000Z","duration_ms":1,"attributes":{}}`))
-	if !ok || r.Stream != StreamSpan {
-		t.Errorf("stream = %q ok=%v, want %q", r.Stream, ok, StreamSpan)
 	}
 }

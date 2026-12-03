@@ -25,10 +25,16 @@ const FileName = "loghorn.duckdb"
 const fileAlias = "loghorn_db"
 
 // OpenFiles opens an engine over loghorn.duckdb in o.Dir (and the Parquet
-// archives beside it), creating a missing file.
+// archives beside it), creating a missing file. It refuses files at any
+// version but SchemaVersion (a *NewerSchemaError for a newer one; an older
+// one is Migrate's), so no query or write ever sees two versions.
 func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, error) {
 	e, err := open(in, warn)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.checkVersions(o.Dir); err != nil {
+		e.closeDB()
 		return nil, err
 	}
 	e.files = &o
@@ -50,6 +56,23 @@ func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, erro
 	}
 	e.start()
 	return e, nil
+}
+
+// checkVersions fails unless every stored file in dir is at SchemaVersion.
+func (e *Engine) checkVersions(dir string) error {
+	files, err := e.storedFiles(dir)
+	if err != nil {
+		return err
+	}
+	if err := newer(files, SchemaVersion); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if f.version != SchemaVersion {
+			return fmt.Errorf("%s is at schema %d; this loghorn reads schema %d and must upgrade it first", f.path, f.version, SchemaVersion)
+		}
+	}
+	return nil
 }
 
 func (e *Engine) attachFiles() error {

@@ -32,7 +32,7 @@ let restoreParams = null; // the page URL's {trace, span}, until restored
 
 export const GROUPS = ["db", "http", "rpc", "messaging", "gen_ai", "span"];
 
-// typeGroup maps a span.type to its colour group.
+// typeGroup maps a node's type (trace.spanGroup on the server) to its colour group.
 export function typeGroup(type) {
   const t = String(type || "");
   if (t === "db" || t.startsWith("db.")) return "db";

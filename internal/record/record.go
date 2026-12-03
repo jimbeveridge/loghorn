@@ -22,58 +22,28 @@ type Record struct {
 	Seq           int            // assigned by store.Add, 1-based
 	Time          time.Time      // effective time (store fills inherited ones)
 	TimeInherited bool           // Time was not the record's own
-	Stream        string         // labels.schema, or the span's kind
 	AppKey        string         // app key; empty until the store fills it
-	Source        string         // SourceLog or SourceOtel; empty means SourceLog, so compare sources with Key().Source
+	Source        string         // SourceLog or SourceOtel; empty means SourceLog, so compare sources with SourceOrLog
 	Fields        map[string]any // canonical dotted path -> string | json.Number | bool | nil | []any
 	Raw           []byte         // the line as searched/shown; GitHub prefix stripped
 }
 
-// HTTPRequestStream is the stream of a LogEntry that has an httpRequest object
-// but no labels.schema, such as a Cloud Run request log
-// (run.googleapis.com/requests), which carries no payload at all. Without it
-// those records would be skipped and their httpRequest.* fields never get a
-// schema.
-const HTTPRequestStream = "http-request"
-
 // OTLPSource is the loghorn.source value on a line mapped from an OTLP log
-// record (otlp.Source). Such a line carries no stream label; its stream is
-// derived by otlpStream.
+// record (otlp.Source).
 const OTLPSource = "otlp"
 
-// OTLPDefaultStream is the stream of an OTLP log record with neither an event
-// name nor an instrumentation scope name.
-const OTLPDefaultStream = "otel"
-
-// otlpStream names an OTLP log line's stream from standard OTel fields only:
-// event.name, then otel.scope.name, else OTLPDefaultStream.
-func otlpStream(fields map[string]any) string {
-	for _, k := range []string{"event.name", "otel.scope.name"} {
-		if s, ok := fields[k].(string); ok && s != "" {
-			return s
-		}
-	}
-	return OTLPDefaultStream
-}
-
-// StreamText and StreamUnlabeled are the streams of a plain-text line and of a
-// JSON log with no stream label. Temporary: they go when streams do.
-const (
-	StreamText      = "text"
-	StreamUnlabeled = "log"
-)
-
-// Normalize builds the canonical record for e. A line with no JSON object is a
-// plain-text record (stream StreamText) unless it is blank, and a JSON log with
-// no stream label is a record of StreamUnlabeled, so nothing but a blank line
-// is rejected.
+// Normalize builds the canonical record for e. Every JSON object, YAML
+// document and non-blank plain-text line is a record (a line with no JSON
+// object becomes a plain-text record); only a blank line is rejected.
 //
-// Rejection used to keep stray lines out of the store. Callers: the recorder
-// (a run's own output: test runner noise, stack traces, and any line from the
-// child now becomes a record, which is the point), store.Preload and
+// Rejection used to keep stray lines out of the store: a line with no stream
+// label (no labels.schema, not an OTLP log, no httpRequest) was skipped. Now
+// test runner noise, stack traces and any other line of a run's output are
+// records, which is the point. Callers: the recorder, store.Preload and
 // store.openWriter's text import (stored text files hold every line, so lines
 // once skipped are now imported), and duckstore's rebuild of a stored _raw
-// (every stored row already normalized, so the same row normalizes again). No
+// (every stored row already normalized, so the same row normalizes again).
+// -filter and alerts are unaffected: they work on entries, not records. No
 // caller relied on rejection for correctness.
 func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 	raw := bytes.TrimSpace(e.Raw)
@@ -113,17 +83,7 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 	}
 	n.payload()
 
-	stream, _ := n.fields["labels.schema"].(string)
-	if stream == "" && n.fields["loghorn.source"] == OTLPSource {
-		stream = otlpStream(n.fields)
-	}
-	if stream == "" && n.httpRequest {
-		stream = HTTPRequestStream
-	}
-	if stream == "" {
-		stream = StreamUnlabeled
-	}
-	r := Record{Stream: stream, Source: SourceLog, AppKey: AppKey(n.fields), Fields: n.fields, Raw: append([]byte(nil), raw...)}
+	r := Record{Source: SourceLog, AppKey: AppKey(n.fields), Fields: n.fields, Raw: append([]byte(nil), raw...)}
 	if ts, ok := n.fields["timestamp"].(string); ok {
 		if t, err := time.Parse(time.RFC3339, ts); err == nil {
 			r.Time = t
@@ -160,7 +120,7 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	if !ts.IsZero() {
 		fields["timestamp"] = ts.UTC().Format(time.RFC3339Nano)
 	}
-	return Record{Stream: StreamText, Source: SourceLog, AppKey: AppKey(fields), Fields: fields,
+	return Record{Source: SourceLog, AppKey: AppKey(fields), Fields: fields,
 		Raw: append([]byte(nil), raw...), Time: ts}, true
 }
 
@@ -171,8 +131,6 @@ type normalizer struct {
 	used   map[string]bool // root keys consumed by promotion
 	top    map[string]bool // first path segments written by promotion
 	w      *pathWriter     // payload and root keys; literal dotted keys beat nested ones
-
-	httpRequest bool // the LogEntry has an httpRequest object
 }
 
 // lookup finds the LogEntry key camel under the configured spelling, as
@@ -241,9 +199,6 @@ func (n *normalizer) promote(sev entry.Severity) {
 		if k, v, ok := n.lookup(name); ok {
 			n.used[k] = true
 			n.set(name, v)
-			if name == "httpRequest" {
-				_, n.httpRequest = v.(map[string]any)
-			}
 		}
 	}
 	if k, v, ok := n.lookup("textPayload"); ok {

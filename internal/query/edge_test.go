@@ -158,8 +158,8 @@ func edgeRecords(t *testing.T) []record.Record {
 		t.Fatalf("%d records, want 243", len(recs))
 	}
 	for i, r := range recs {
-		if r.Seq != i+1 || (i < 160) != (r.Key().Source == record.SourceLog && r.AppKey != "gamma") {
-			t.Fatalf("record %d: seq %d source %s service %s", i, r.Seq, r.Key().Source, r.AppKey)
+		if r.Seq != i+1 || (i < 160) != (r.SourceOrLog() == record.SourceLog && r.AppKey != "gamma") {
+			t.Fatalf("record %d: seq %d source %s service %s", i, r.Seq, r.SourceOrLog(), r.AppKey)
 		}
 	}
 	return recs
@@ -462,7 +462,7 @@ func TestEdgeGraphAcrossDST(t *testing.T) {
 		counts := make([]int, len(c.starts))
 		total := 0
 		for _, r := range e.recs {
-			if r.Key().Source != record.SourceLog || r.Seq == 241 || r.Time.Before(from) || r.Time.After(to) {
+			if r.SourceOrLog() != record.SourceLog || r.Seq == 241 || r.Time.Before(from) || r.Time.After(to) {
 				continue
 			}
 			total++
@@ -668,7 +668,7 @@ func TestEdgeInferredSchemas(t *testing.T) {
 				fld("end", ts, "local-time", 53), fld("events", schema.TJSON, "json", 8), fld("http.request.method", str, "raw", 13),
 				fld("http.route", str, "raw", 13), fld("job", str, "raw", 14), fld("kind", str, "raw", 53),
 				fld("name", str, "raw", 53), fld("parent_span_id", str, "raw", 40), fld("service.name", str, "raw", 53),
-				fld("severity", str, "severity", 53), fld("span.event_count", num, "number", 53), fld("span.type", str, "raw", 53),
+				fld("severity", str, "severity", 53), fld("span.event_count", num, "number", 53),
 				fld("span_id", str, "raw", 53), fld("start", ts, "local-time", 53), fld("status", str, "raw", 53),
 				fld("timestamp", ts, "local-time", 53), fld("trace_id", str, "raw", 53),
 			}}},

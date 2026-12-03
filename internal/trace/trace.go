@@ -52,7 +52,7 @@ type Node struct {
 	Kind       string         `json:"kind"`                 // "span" | "log" | "missing" | "event"
 	Seq        int            `json:"seq,omitempty"`        // not set for events
 	Name       string         `json:"name,omitempty"`       // span or event name; missing: the absent ID
-	Type       string         `json:"type,omitempty"`       // span.type
+	Type       string         `json:"type,omitempty"`       // colour group (spanGroup)
 	Service    string         `json:"service,omitempty"`    //
 	StartMs    float64        `json:"startMs"`              // from Trace.Start
 	DurationMs float64        `json:"durationMs"`           // 0 for logs and events
@@ -417,8 +417,8 @@ func spanItem(r *record.Record, sid string) *item {
 	f := r.Fields
 	it := &item{Node: Node{ID: sid, Kind: KindSpan, Seq: r.Seq}}
 	it.Name, _ = f["name"].(string)
-	it.Type, _ = f["span.type"].(string)
 	k, _ := f["kind"].(string)
+	it.Type = spanGroup(k, f)
 	it.spanKind = strings.ToLower(k)
 	it.Service = service(r)
 	s, _ := f["status"].(string)

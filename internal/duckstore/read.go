@@ -3,6 +3,7 @@ package duckstore
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,8 +19,9 @@ var bg = context.Background()
 // (the bytes), _text (_raw as text for searching; escaped where it is not
 // valid UTF-8), then for each field i: vi, the value converted to cols[i].Type (NULL when
 // missing, empty or not convertible), and xi, true when the value is present
-// but not convertible ("bad"). Values are read from the attributes JSON and
-// converted per record as schema.Convert converts them.
+// but not convertible ("bad"). Values are read from the attributes JSON, or
+// for a field in record.PromotedColumns from its own column, and converted
+// per record as schema.Convert converts them.
 func (e *Engine) Relation(source, app string, cols []schema.Field) (string, []any) {
 	var args []any
 	q := relation(source, app, cols, func(v string) string {
@@ -33,30 +35,45 @@ func (e *Engine) Relation(source, app string, cols []schema.Field) (string, []an
 // parameter, or a literal for a view.
 func relation(source, app string, cols []schema.Field, bind func(string) string) string {
 	base := "_id, _time, _time_inherited, _app_key, _source, _raw"
-	// The stored column is still _service; schema v2 renames it.
-	text := "_id, _time, _time_inherited, _service AS _app_key, _source, _raw, coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
+	text := base + ", coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
 	where := " WHERE _source = " + bind(source)
 	if app != "" && app != "*" {
-		where += " AND _service = " + bind(app)
+		where += " AND _app_key = " + bind(app)
 	}
 	if len(cols) == 0 {
 		return "SELECT " + text + " FROM " + sessionSchema + "all_records" + where
 	}
 	base += ", _text"
-	// One parse of attributes per record extracts every field.
-	ptrs := make([]string, len(cols))
+	// One parse of attributes per record extracts every field that has no
+	// column of its own; a promoted field is its column, as JSON, so it
+	// converts exactly as the attribute would.
+	var ptrs, inner []string
 	js := make([]string, len(cols))
 	out := make([]string, len(cols))
 	for i, f := range cols {
-		ptrs[i] = lit(jsonPointer(f.Path))
-		js[i] = "js[" + itoa(i+1) + "] AS j" + itoa(i)
 		j := "j" + itoa(i)
+		if promoted(f.Path) {
+			inner = append(inner, "to_json("+ident(f.Path)+") AS "+j)
+			js[i] = j
+		} else {
+			ptrs = append(ptrs, lit(jsonPointer(f.Path)))
+			js[i] = "js[" + itoa(len(ptrs)) + "] AS " + j
+		}
 		v := jsonConv(j, f)
 		out[i] = v + " AS v" + itoa(i) + ", (" + present(j) + " AND " + v + " IS NULL) AS x" + itoa(i)
 	}
-	inner := "SELECT " + text + ", json_extract(attributes, [" + strings.Join(ptrs, ", ") + "]) AS js FROM " + sessionSchema + "all_records" + where
-	mid := "SELECT " + base + ", " + strings.Join(js, ", ") + " FROM (" + inner + ")"
+	if len(ptrs) > 0 {
+		inner = append(inner, "json_extract(attributes, ["+strings.Join(ptrs, ", ")+"]) AS js")
+	}
+	in := "SELECT " + text + ", " + strings.Join(inner, ", ") + " FROM " + sessionSchema + "all_records" + where
+	mid := "SELECT " + base + ", " + strings.Join(js, ", ") + " FROM (" + in + ")"
 	return "SELECT " + base + ", " + strings.Join(out, ", ") + " FROM (" + mid + ")"
+}
+
+// promoted reports whether path is a column of its own
+// (record.PromotedColumns).
+func promoted(path string) bool {
+	return slices.Contains(record.PromotedColumns, path)
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
@@ -106,7 +123,7 @@ func jsonConv(j string, f schema.Field) string {
 // Records returns the records of all_records matching where (SQL over its
 // columns), oldest _id first, rebuilt from _raw as they were first built.
 func (e *Engine) Records(ctx context.Context, where string, args ...any) ([]record.Record, error) {
-	return e.rowsToRecords(ctx, "SELECT _id, _time, _time_inherited, _service, _source, _raw FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
+	return e.rowsToRecords(ctx, "SELECT _id, _time, _time_inherited, _app_key, _source, _raw FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
 }
 
 // rowsToRecords rebuilds the records of a query returning _id, _time,
@@ -140,22 +157,22 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 
 // Rebuild is the record a stored row stands for: its line normalized again,
 // with the row's id, time and app key. A zero t means no time. A line that
-// no longer normalizes (the input config changed, or a record made by hand)
-// keeps the row's source with no fields.
+// no longer normalizes, or normalizes as another source (the input config
+// changed, or a record made by hand), keeps the row's source with no fields.
 func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw string) record.Record {
 	r, ok := e.rebuild(source, []byte(raw))
-	if !ok {
+	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}
 	r.Seq, r.AppKey, r.TimeInherited, r.Time = int(id), app, inherited, t
 	return r
 }
 
-// Tallies merges the per-path tallies of every kind of source, for one app
-// ("" or "*": every app).
+// Tallies merges the per-path tallies of source for one app ("" or "*":
+// every app).
 func (e *Engine) Tallies(source, app string) (map[string]schema.Tally, error) {
 	every := app == "" || app == "*"
-	rows, err := e.db.Query("SELECT path, CAST(sum(n) AS BIGINT), bit_or(kinds) FROM "+sessionSchema+"all_fields WHERE source = ? AND (? OR service = ?) GROUP BY path",
+	rows, err := e.db.Query("SELECT path, CAST(sum(n) AS BIGINT), bit_or(kinds) FROM "+sessionSchema+"all_fields WHERE source = ? AND (? OR app_key = ?) GROUP BY path",
 		source, every, app)
 	if err != nil {
 		return nil, err

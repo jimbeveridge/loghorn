@@ -12,7 +12,9 @@ func sid(n int) string { return fmt.Sprintf("10000000000000%02d", n) }
 
 func dbSpan(seq int, id, parent, name string, startMs, endMs int) record.Record {
 	r := span(seq, id, parent, name, startMs, endMs)
-	r.Fields["span.type"] = "db"
+	// A client span with db.system.name is in spanGroup's db group.
+	r.Fields["kind"] = "client"
+	r.Fields["db.system.name"] = "postgresql"
 	return r
 }
 

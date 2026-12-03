@@ -11,29 +11,10 @@ func spanOf(t *testing.T, line string) Record {
 	return r
 }
 
-func TestSpanKind(t *testing.T) {
-	cases := []struct{ line, stream, typ string }{
-		{`{"span_id":"a","start":"2026-11-17T17:00:00Z","kind":"client","attributes":{"db.system.name":"x"},"name":"SELECT t"}`, "db", "db"},
-		{`{"span_id":"a","start":"2026-11-17T17:00:00Z","kind":"internal","name":"sweep orders"}`, "sweep orders", "span"},
-	}
-	for _, c := range cases {
-		r := spanOf(t, c.line)
-		if r.Stream != c.stream || r.Fields["span.type"] != c.typ {
-			t.Errorf("%s: stream=%q span.type=%v", c.line, r.Stream, r.Fields["span.type"])
-		}
-	}
-}
-
-func TestKindEmptyName(t *testing.T) {
-	r := spanOf(t, `{"span_id":"a","start":"2026-11-17T17:00:00Z","kind":"internal","name":""}`)
-	if r.Stream != "span" {
-		t.Errorf("stream = %q, want span", r.Stream)
-	}
-}
-
-func TestSpanTypeAttributeCollision(t *testing.T) {
+// span.type is no longer a field: an attribute of that name is the span's own.
+func TestSpanTypeAttributeKept(t *testing.T) {
 	r := spanOf(t, `{"span_id":"a","start":"2026-11-17T17:00:00Z","kind":"internal","name":"n","attributes":{"span.type":"mine"}}`)
-	if r.Fields["span.type"] != "span" || r.Fields["attributes.span.type"] != "mine" {
+	if r.Fields["span.type"] != "mine" {
 		t.Errorf("fields = %v", r.Fields)
 	}
 }
@@ -64,7 +45,7 @@ func TestIsSpanAttribute(t *testing.T) {
 		"db.query.text": true, "http.route": true, "attributes.name": true, "attributes.kind.x": true,
 		"name": false, "kind": false, "span_id": false, "trace_id": false, "parent_span_id": false,
 		"start": false, "end": false, "duration_ms": false, "status": false, "status_message": false,
-		"events": false, "links": false, "service.name": false, "loghorn.run.id": false, "span.type": false, "span.event_count": false,
+		"events": false, "links": false, "service.name": false, "loghorn.run.id": false, "span.event_count": false,
 		"timestamp": false, "severity": false, "otel.resource.host.name": false, "otel.scope.name": false,
 		"otel.scope.version": false, "attributes": false,
 	} {

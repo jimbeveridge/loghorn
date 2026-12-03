@@ -62,8 +62,8 @@ func MapLogs(req *collogspb.ExportLogsServiceRequest, now time.Time) [][]byte {
 
 func mapRecord(lr *logspb.LogRecord, resAttrs []*commonpb.KeyValue, scope *commonpb.InstrumentationScope, now time.Time) map[string]any {
 	m := map[string]any{"loghorn.source": Source}
-	// The reader derives the record's stream from event.name, then
-	// otel.scope.name (record.otlpStream); nothing here invents a label.
+	// event.name and otel.scope.name stay plain fields; nothing here
+	// invents a label.
 	name := EventName(lr)
 	if name != "" {
 		m["event.name"] = name
