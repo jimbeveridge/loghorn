@@ -227,6 +227,7 @@ Storage still writes `_stream` (task 4 removes it); nothing reads it after this 
 **Interfaces:**
 - Consumes: task 2 `Migrate`, `ClearStale`, `NewerSchemaError`, `MigrationError`, `ReadMigrating`, `MigrateOptions`; task 4's v2.
 - Produces:
+  - `recorder.Options` gains `RunID string`; `serve` sets it wherever it sets `Service` (`internal/serve/router.go` `recorderFor`, `internal/serve/adopt.go`). A plain-text record (no JSON object) stored by that recorder gets `Fields["loghorn.run.id"] = RunID` when the field is absent and `RunID != ""`, so a record's run is known for plain text as for tagged JSON. Live only: `loghorn.log` still writes plain-text lines unchanged (tagging them on disk is deferred, Jim 2026-12-03), so a re-import from text has no run for them. Test `TestPlainTextRecordCarriesRunID` (recorder): a recorder with `RunID: "r1"` storing `boom` → the stored record's `loghorn.run.id == "r1"`; a JSON line keeps its own run id.
   - `store.Options` gains `Progress io.Writer` and `ProgressLive bool`.
   - `openWriter`: when the files are marked imported, `duckstore.Migrate(o.Input, o.Warn, MigrateOptions{Dir: o.Dir, Progress: o.Progress, Live: o.ProgressLive, Now: o.Now})` runs before `OpenFiles`; any error is returned. When not marked imported, `duckstore.ClearStale(o.Dir)` runs before `OpenFiles` (the import rebuilds them); a `*NewerSchemaError` is returned.
   - `OpenFiles` refuses (error naming the file and both versions) a DuckDB file or archive whose version isn't `SchemaVersion`, as a guard: after `openWriter` nothing should reach it.

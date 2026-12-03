@@ -391,7 +391,10 @@ listed favorite is counted over all apps (an app favorite over its app).
   logger key present (`stack`, `stacktrace`, `stack_trace`, `err.stack`,
   `error.stack`); or `message` matching a stack header (Go `panic:` or
   `goroutine N [`, Python `Traceback (most recent call last)`, Java
-  `Exception in thread` or a `\tat ` frame, Node `    at `). Until
+  `Exception in thread` or a `\tat ` frame, Node `    at `), matched on
+  any line of `message`, not only the first: a joined trace starts with
+  the log line before the exception (multi-line joining design), so the
+  header is often the second line. Until
   multi-line joining lands, a plain-text trace matches on its header line
   only, and the frames are its neighbouring records.
 
