@@ -249,7 +249,10 @@ func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err 
 		e.exec("ROLLBACK")
 		return err
 	}
-	return e.exec("CHECKPOINT " + ident(migAlias))
+	// Committed is migrated (the write-ahead log holds it), so a failed
+	// checkpoint only leaves the log for the next open to replay.
+	e.exec("CHECKPOINT " + ident(migAlias))
+	return nil
 }
 
 // fillFile is migrateFile's transaction.
@@ -289,7 +292,10 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 			return err
 		}
 	}
-	// The archives are migrated before this file, so they are current. A
+	// The archives are migrated before this file, so they are current, and
+	// their tallies come from their rows rebuilt as stored (Rebuild), not
+	// from a step's output as the table's do; for a re-normalize step the
+	// two are the same. A
 	// day still in the table as well (a crash between publishing its archive
 	// and deleting its rows) is counted once, as archiveSelects reads it.
 	archives, err := listArchives(filepath.Join(filepath.Dir(f.path), ArchiveDir))

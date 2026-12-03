@@ -58,28 +58,47 @@ func (e *Engine) attachFiles() error {
 		return err
 	}
 	path := filepath.Join(o.Dir, FileName)
-	_, statErr := os.Stat(path)
-	created := errors.Is(statErr, os.ErrNotExist)
 	if err := e.exec("ATTACH " + lit(path) + " AS " + ident(fileAlias)); err != nil {
 		return fmt.Errorf("%s: %w", FileName, errors.New(firstLine(err)))
 	}
 	p := &part{alias: fileAlias, writable: true, file: true}
 	os.Chmod(path, 0o600)
-	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef())} {
-		if err := e.exec(ddl); err != nil {
-			return err
-		}
-	}
-	// A new file is at the current version. An existing file keeps its
-	// stamp: one at another version is Migrate's to change.
-	if created {
-		if err := e.stampFile(fileAlias, SchemaVersion); err != nil {
-			return err
-		}
+	if err := e.createTables(p); err != nil {
+		return err
 	}
 	e.dest = p
 	e.parts = append(e.parts, p)
 	return nil
+}
+
+// createTables creates a new file's tables and stamps it with the current
+// version, in one transaction, so a crash leaves either a file without a
+// records table (new again at the next open, and never migrated; see
+// storedFiles) or a complete, stamped one. A file that has a records table
+// keeps its stamp: one at another version is Migrate's to change.
+func (e *Engine) createTables(p *part) error {
+	created, err := e.missingTable(p.alias, recordsTable)
+	if err != nil {
+		return err
+	}
+	if err := e.exec("BEGIN TRANSACTION"); err != nil {
+		return err
+	}
+	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef())} {
+		if err = e.exec(ddl); err != nil {
+			break
+		}
+	}
+	if err == nil && created {
+		err = e.stampFile(p.alias, SchemaVersion)
+	}
+	if err == nil {
+		if err = e.exec("COMMIT"); err == nil {
+			return nil
+		}
+	}
+	e.exec("ROLLBACK")
+	return err
 }
 
 // ImportedFile, beside the database file, marks files that hold every

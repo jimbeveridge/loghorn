@@ -68,18 +68,25 @@ func (e *Engine) stampFile(catalog string, v int) error {
 	return e.exec("INSERT INTO "+ident(catalog)+".main."+MetaTable+" VALUES ('schema_version', ?) ON CONFLICT DO UPDATE SET value = excluded.value", strconv.Itoa(v))
 }
 
+// missingTable reports whether catalog has no table named table.
+func (e *Engine) missingTable(catalog, table string) (bool, error) {
+	var n int
+	err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' AND table_name = ?", catalog, table).Scan(&n)
+	return n == 0, err
+}
+
 // fileVersion reads the schema version of the DuckDB file attached as
 // catalog.
 func (e *Engine) fileVersion(catalog string) (int, error) {
-	var n int
-	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' AND table_name = ?", catalog, MetaTable).Scan(&n); err != nil {
+	missing, err := e.missingTable(catalog, MetaTable)
+	if err != nil {
 		return 0, err
 	}
-	if n == 0 {
+	if missing {
 		return 1, nil
 	}
 	var v string
-	err := e.wc.QueryRowContext(bg, "SELECT value FROM "+ident(catalog)+".main."+MetaTable+" WHERE key = 'schema_version'").Scan(&v)
+	err = e.wc.QueryRowContext(bg, "SELECT value FROM "+ident(catalog)+".main."+MetaTable+" WHERE key = 'schema_version'").Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 1, nil
 	}
@@ -131,8 +138,10 @@ type storedFile struct {
 const checkAlias = "loghorn_check"
 
 // storedFiles lists dir's archives (oldest first) and then its DuckDB file,
-// with their versions. Files that don't exist are left out; nothing is
-// created.
+// with their versions. Files that don't exist are left out, and so is a
+// DuckDB file without a records table (a crash while it was being created:
+// it holds nothing, and the next open creates and stamps its tables);
+// nothing is created.
 func (e *Engine) storedFiles(dir string) ([]storedFile, error) {
 	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
@@ -153,12 +162,19 @@ func (e *Engine) storedFiles(dir string) ([]storedFile, error) {
 	if err := e.exec("ATTACH " + lit(path) + " AS " + ident(checkAlias) + " (READ_ONLY)"); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
 	}
-	v, err := e.fileVersion(checkAlias)
+	empty, err := e.missingTable(checkAlias, recordsTable)
+	v := 0
+	if err == nil && !empty {
+		v, err = e.fileVersion(checkAlias)
+	}
 	if derr := e.exec("DETACH " + ident(checkAlias)); err == nil {
 		err = derr
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
+	}
+	if empty {
+		return out, nil
 	}
 	return append(out, storedFile{path, v, false}), nil
 }

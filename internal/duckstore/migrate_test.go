@@ -528,3 +528,55 @@ func TestClearStale(t *testing.T) {
 		}
 	})
 }
+
+// A crash while the store created its DuckDB file leaves a file without
+// tables. It holds nothing, so it is never migrated, and the next open
+// creates its tables and stamps it.
+func TestMigrateSkipsFileWithoutTables(t *testing.T) {
+	dir := t.TempDir()
+	e := rawEngine(t)
+	if err := e.exec("ATTACH " + lit(filepath.Join(dir, FileName)) + " AS c"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.exec("DETACH c"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, &out)); err != nil || out.Len() > 0 {
+		t.Fatalf("migrate: %v, %q", err, out.String())
+	}
+	if err := clearStale(dir, toV); err != nil {
+		t.Fatal(err)
+	}
+	openFiles(t, dir, nil).Close()
+	if v := versions(t, dir)[FileName]; v != SchemaVersion {
+		t.Errorf("version %d after open, want %d", v, SchemaVersion)
+	}
+}
+
+// A crash leaves the DuckDB file with a write-ahead log: the read-only
+// version check and the migration replay it.
+func TestMigrateReadsFileWithLog(t *testing.T) {
+	src, dir := t.TempDir(), t.TempDir()
+	e := openFiles(t, src, nil)
+	defer e.Close()
+	addSync(t, e, withSeq(logRec(t, "shop-api", "api", ""), archDay<<32+1))
+	for _, name := range []string{FileName, FileName + ".wal"} {
+		b, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v := versions(t, dir)[FileName]; v != fromV {
+		t.Fatalf("version %d, want %d", v, fromV)
+	}
+	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if rows := storedRows(t, dir, nil)[FileName]; len(rows) != 1 || rows[archDay<<32+1] != "M" {
+		t.Errorf("rows %v", rows)
+	}
+}

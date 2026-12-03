@@ -58,12 +58,12 @@ type progress struct {
 	total int // files
 
 	// The file being migrated.
-	i      int // 1-based
-	name   string
-	head   string // "loghorn:   i/n name…" plus its record count
-	start  time.Time
-	done   int // records written
-	shown  int // done / liveEvery at the last redraw
+	i     int // 1-based
+	name  string
+	head  string // "loghorn:   i/n name…" plus its record count
+	start time.Time
+	done  int // records written
+	shown int // done / liveEvery at the last redraw
 }
 
 func (p *progress) printf(format string, args ...any) {
