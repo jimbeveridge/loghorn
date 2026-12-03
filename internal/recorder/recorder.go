@@ -104,8 +104,8 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 			if rc.AppKey == "" {
 				rc.AppKey = r.o.Service
 			}
-			if _, has := rc.Fields[runIDField]; !has && e.JSON == nil && r.o.RunID != "" {
-				rc.Fields[runIDField] = r.o.RunID
+			if _, has := rc.Fields[record.RunIDField]; !has && e.JSON == nil && r.o.RunID != "" {
+				rc.Fields[record.RunIDField] = r.o.RunID
 			}
 			r.o.Store.Add(rc, received)
 		}
@@ -115,9 +115,6 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 	}
 	return e
 }
-
-// runIDField is the field naming a record's run (see otlp.AttrRunID).
-const runIDField = "loghorn.run.id"
 
 func isJSONObject(rec []byte) bool {
 	t := bytes.TrimSpace(rec)

@@ -61,8 +61,8 @@ type keptBackend struct {
 	recs map[int]record.Record
 }
 
-func (b keptBackend) Rebuild(id int64, t time.Time, inherited bool, app, source, raw string) record.Record {
-	r := b.backend.Rebuild(id, t, inherited, app, source, raw)
+func (b keptBackend) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
+	r := b.backend.Rebuild(id, t, inherited, app, source, raw, runID)
 	if o, ok := b.recs[int(id)]; ok {
 		r.Fields, r.Raw = o.Fields, o.Raw
 	}

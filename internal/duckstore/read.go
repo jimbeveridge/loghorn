@@ -16,8 +16,9 @@ var bg = context.Background()
 
 // Relation is a SELECT over the records of source and app ("" or "*": every
 // app). Its columns are _id, _time, _time_inherited, _app_key, _source, _raw
-// (the bytes), _text (_raw as text for searching; escaped where it is not
-// valid UTF-8), then for each field i: vi, the value converted to cols[i].Type (NULL when
+// (the bytes), attributes (the stored JSON, for runIDSQL; read it only for
+// the rows shown, as parsing it is costly), _text (_raw as text for
+// searching; escaped where it is not valid UTF-8), then for each field i: vi, the value converted to cols[i].Type (NULL when
 // missing, empty or not convertible), and xi, true when the value is present
 // but not convertible ("bad"). Values are read from the attributes JSON, or
 // for a field in record.PromotedColumns from its own column, and converted
@@ -34,7 +35,7 @@ func (e *Engine) Relation(source, app string, cols []schema.Field) (string, []an
 // relation is Relation with each compared value written by bind: a
 // parameter, or a literal for a view.
 func relation(source, app string, cols []schema.Field, bind func(string) string) string {
-	base := "_id, _time, _time_inherited, _app_key, _source, _raw"
+	base := "_id, _time, _time_inherited, _app_key, _source, _raw, attributes"
 	text := base + ", coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
 	where := " WHERE _source = " + bind(source)
 	if app != "" && app != "*" {
@@ -52,7 +53,7 @@ func relation(source, app string, cols []schema.Field, bind func(string) string)
 	out := make([]string, len(cols))
 	for i, f := range cols {
 		j := "j" + itoa(i)
-		if promoted(f.Path) {
+		if promoted(source, f.Path) {
 			inner = append(inner, "to_json("+ident(f.Path)+") AS "+j)
 			js[i] = j
 		} else {
@@ -70,9 +71,14 @@ func relation(source, app string, cols []schema.Field, bind func(string) string)
 	return "SELECT " + base + ", " + strings.Join(out, ", ") + " FROM (" + mid + ")"
 }
 
-// promoted reports whether path is a column of its own
-// (record.PromotedColumns).
-func promoted(path string) bool {
+// promoted reports whether path is read from a column of its own
+// (record.PromotedColumns) for records of source. The "span.kind" column is
+// filled only for spans (record.PromotedOf), so a log's own span.kind field
+// is read from its attributes.
+func promoted(source, path string) bool {
+	if path == "span.kind" && source != record.SourceOtel {
+		return false
+	}
 	return slices.Contains(record.PromotedColumns, path)
 }
 
@@ -120,14 +126,24 @@ func jsonConv(j string, f schema.Field) string {
 		" END)"
 }
 
+// runIDSQL is a stored row's run id (record.RunIDField in its attributes),
+// the one stored value besides _id, _time, _time_inherited, _app_key and
+// _source that _raw can't reproduce: the recorder adds it to plain-text
+// records. Rebuild sets it back when the rebuilt fields lack it.
+var runIDSQL = "json_extract_string(attributes, " + lit(jsonPointer(record.RunIDField)) + ")"
+
+// carried are the columns of a stored row that Rebuild takes: _id, _time,
+// _time_inherited, _app_key, _source, _raw and the run id (runIDSQL).
+var carried = "_id, _time, _time_inherited, _app_key, _source, _raw, " + runIDSQL
+
 // Records returns the records of all_records matching where (SQL over its
 // columns), oldest _id first, rebuilt from _raw as they were first built.
 func (e *Engine) Records(ctx context.Context, where string, args ...any) ([]record.Record, error) {
-	return e.rowsToRecords(ctx, "SELECT _id, _time, _time_inherited, _app_key, _source, _raw FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
+	return e.rowsToRecords(ctx, "SELECT "+carried+" FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
 }
 
 // rowsToRecords rebuilds the records of a query returning _id, _time,
-// _time_inherited, the app key, _source and _raw.
+// _time_inherited, the app key, _source, _raw and the run id.
 func (e *Engine) rowsToRecords(ctx context.Context, q string, args ...any) ([]record.Record, error) {
 	rows, err := e.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -146,23 +162,29 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 		var tm sql.NullTime
 		var inh sql.NullBool
 		var app, src string
+		var run sql.NullString
 		var raw []byte
-		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw); err != nil {
+		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw, &run); err != nil {
 			return nil, err
 		}
-		out = append(out, e.Rebuild(id, tm.Time, inh.Bool, app, src, string(raw)))
+		out = append(out, e.Rebuild(id, tm.Time, inh.Bool, app, src, string(raw), run.String))
 	}
 	return out, rows.Err()
 }
 
 // Rebuild is the record a stored row stands for: its line normalized again,
-// with the row's id, time and app key. A zero t means no time. A line that
-// no longer normalizes, or normalizes as another source (the input config
-// changed, or a record made by hand), keeps the row's source with no fields.
-func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw string) record.Record {
+// with the row's id, time and app key, and its stored run id (runIDSQL; ""
+// for none) when the line doesn't give one. A zero t means no time. A line
+// that no longer normalizes, or normalizes as another source (the input
+// config changed, or a record made by hand), keeps the row's source with no
+// fields but the run id.
+func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
 	r, ok := e.rebuild(source, []byte(raw))
 	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
+	}
+	if _, has := r.Fields[record.RunIDField]; !has && runID != "" {
+		r.Fields[record.RunIDField] = runID
 	}
 	r.Seq, r.AppKey, r.TimeInherited, r.Time = int(id), app, inherited, t
 	return r

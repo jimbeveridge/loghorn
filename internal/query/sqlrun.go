@@ -18,7 +18,7 @@ import (
 type Backend interface {
 	Relation(source, app string, cols []schema.Field) (string, []any)
 	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
-	Rebuild(id int64, t time.Time, inherited bool, app, source, raw string) record.Record
+	Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record
 }
 
 // RunSQL answers q, with SQL deciding which records match, their order,
@@ -280,7 +280,12 @@ func (x *sqlRun) samples(res *Result) error {
 	}
 	off := min(x.q.Offset, res.Matched)
 	res.Truncated = res.Matched-off > limit
-	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw FROM m ORDER BY "+order+" LIMIT ? OFFSET ?", []any{limit, off})
+	// The run id (duckstore's runIDSQL) is read from attributes only for
+	// the page's rows: parsing every matched row's attributes costs more
+	// than the rest of the query.
+	runID := "json_extract_string(attributes, '/" + record.RunIDField + "')"
+	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw, "+runID+
+		" FROM (SELECT * FROM m ORDER BY "+order+" LIMIT ? OFFSET ?) ORDER BY "+order, []any{limit, off})
 	if err != nil {
 		return err
 	}
@@ -291,10 +296,11 @@ func (x *sqlRun) samples(res *Result) error {
 		var tm sql.NullTime
 		var inh sql.NullBool
 		var app, src, raw string
-		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw); err != nil {
+		var run sql.NullString
+		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw, &run); err != nil {
 			return err
 		}
-		r := x.b.Rebuild(id, tm.Time, inh.Bool, app, src, raw)
+		r := x.b.Rebuild(id, tm.Time, inh.Bool, app, src, raw, run.String)
 		page = append(page, &r)
 	}
 	if err := rows.Err(); err != nil {

@@ -27,7 +27,10 @@ type MigrateOptions struct {
 
 // step takes stored rows from version from to from+1. oldRows is a SELECT
 // over one file's rows in version from's layout; apply writes every one of
-// them, changed, through put (in batches, see recordBatches). put takes
+// them, changed, through put (in batches, see recordBatches). A step that
+// re-normalizes _raw must carry over the values _raw can't reproduce: _id,
+// _time, _time_inherited, _source, the app key and the run id (runIDSQL),
+// as Rebuild does. put takes
 // records and stores them with row(), the current layout: a chain of more
 // than one step must give each earlier step its own layout.
 type step struct {
@@ -319,7 +322,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 }
 
 // recordBatches reads the rows of oldRows (with today's _id, _time,
-// _time_inherited, _app_key, _source and _raw columns) in batches of
+// _time_inherited, _app_key, _source, _raw and attributes columns) in batches of
 // migrateBatch, by _id, rebuilds their records (Rebuild) and calls f with
 // each batch. It reads on the writer's connection, so it sees the writer's
 // open transaction, and closes each batch's rows before f runs.
@@ -330,7 +333,7 @@ func (e *Engine) recordBatches(oldRows string, f func([]record.Record) error) er
 // rowBatches is recordBatches with the app key read from column app (a
 // layout before version 2 calls it _service).
 func (e *Engine) rowBatches(oldRows, app string, f func([]record.Record) error) error {
-	q := "SELECT _id, _time, _time_inherited, " + app + ", _source, _raw FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
+	q := "SELECT _id, _time, _time_inherited, " + app + ", _source, _raw, " + runIDSQL + " FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
 	last := int64(math.MinInt64)
 	for {
 		rows, err := e.wc.QueryContext(bg, q, last)

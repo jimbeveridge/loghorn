@@ -32,6 +32,11 @@ type Record struct {
 // record (otlp.Source).
 const OTLPSource = "otlp"
 
+// RunIDField is the field naming a record's run (otlp.AttrRunID). The
+// recorder adds it to a plain-text record, whose line can't carry it, so
+// the store keeps it as a stored value (see duckstore's Rebuild).
+const RunIDField = "loghorn.run.id"
+
 // Normalize builds the canonical record for e. Every JSON object, YAML
 // document and non-blank plain-text line is a record (a line with no JSON
 // object becomes a plain-text record); only a blank line is rejected.

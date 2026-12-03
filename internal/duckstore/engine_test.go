@@ -582,3 +582,58 @@ func TestRelationReadsPromotedColumn(t *testing.T) {
 		t.Errorf("missing pid: %v %v", vals, bad)
 	}
 }
+
+// TestRebuildKeepsStoredRunID: a plain-text record's run id, which the
+// recorder adds and its line can't carry, reads back from Records, from the
+// migration's batches and from a row whose line no longer normalizes; a JSON
+// record's own run id still comes from its line.
+func TestRebuildKeepsStoredRunID(t *testing.T) {
+	g := newRig(t)
+	plain, ok := record.Normalize(adapter.New(config.Input{}).ParseLine([]byte("plain text line")), config.Input{})
+	if !ok {
+		t.Fatal("plain line is not a record")
+	}
+	plain.AppKey = "shop-api"
+	plain.Fields[record.RunIDField] = "r1"
+	g.add(plain, logRec(t, "shop-api", "app", `,"loghorn.run.id":"r9"`))
+	want := []any{"r1", "r9"}
+	recs, err := g.e.Records(bg, "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []any
+	for _, r := range recs {
+		got = append(got, r.Fields[record.RunIDField])
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Records run ids %v, want %v", got, want)
+	}
+	got = nil
+	if err := g.e.recordBatches("SELECT * FROM "+sessionSchema+"all_records", func(recs []record.Record) error {
+		for _, r := range recs {
+			got = append(got, r.Fields[record.RunIDField])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("recordBatches run ids %v, want %v", got, want)
+	}
+	r := g.e.Rebuild(1, time.Time{}, false, "shop-api", record.SourceOtel, "not a span", "r1")
+	if !reflect.DeepEqual(r.Fields, map[string]any{record.RunIDField: "r1"}) {
+		t.Errorf("unnormalized row fields %v", r.Fields)
+	}
+}
+
+// TestRelationReadsLogSpanKindFromAttributes: the "span.kind" column is
+// filled only for spans, so a log's own span.kind field is read from its
+// attributes.
+func TestRelationReadsLogSpanKindFromAttributes(t *testing.T) {
+	g := newRig(t)
+	g.add(logRec(t, "shop-api", "app", `,"span.kind":"client"`))
+	vals, bad := g.relation(record.SourceLog, "*", schema.Field{Path: "span.kind", Type: schema.TString})
+	if len(vals) != 1 || vals[0] != "client" || bad[0] {
+		t.Errorf("log span.kind: %v %v", vals, bad)
+	}
+}
