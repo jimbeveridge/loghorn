@@ -18,15 +18,15 @@ import (
 
 var t0 = time.Date(2026, 11, 17, 17, 0, 0, 0, time.UTC)
 
-// rec is a log record at t; the name it once took as its stream is ignored.
-func rec(_ string, t time.Time) record.Record {
+// rec is a log record at t.
+func rec(t time.Time) record.Record {
 	return record.Record{Time: t, Fields: map[string]any{}}
 }
 
 func TestAddAssignsSeq(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
 	for i := 0; i < 3; i++ {
-		s.Add(rec("a", t0), time.Time{})
+		s.Add(rec(t0), time.Time{})
 	}
 	recs := s.Records()
 	if len(recs) != 3 {
@@ -41,8 +41,8 @@ func TestAddAssignsSeq(t *testing.T) {
 
 func TestInheritFromPrevious(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
-	s.Add(rec("a", t0), time.Time{})
-	s.Add(rec("a", time.Time{}), time.Time{})
+	s.Add(rec(t0), time.Time{})
+	s.Add(rec(time.Time{}), time.Time{})
 	recs := s.Records()
 	if !recs[1].Time.Equal(t0) || !recs[1].TimeInherited || recs[0].TimeInherited {
 		t.Fatalf("got %+v", recs)
@@ -52,7 +52,7 @@ func TestInheritFromPrevious(t *testing.T) {
 func TestInheritFromReceived(t *testing.T) {
 	s := New(ModeLive, t0)
 	rcv := t0.Add(5 * time.Second)
-	s.Add(rec("a", time.Time{}), rcv)
+	s.Add(rec(time.Time{}), rcv)
 	recs := s.Records()
 	if !recs[0].Time.Equal(rcv) || !recs[0].TimeInherited {
 		t.Fatalf("got %+v", recs[0])
@@ -61,12 +61,12 @@ func TestInheritFromReceived(t *testing.T) {
 
 func TestBackfillLeading(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
-	s.Add(rec("a", time.Time{}), time.Time{})
-	s.Add(rec("a", time.Time{}), time.Time{})
+	s.Add(rec(time.Time{}), time.Time{})
+	s.Add(rec(time.Time{}), time.Time{})
 	if in := mustInfo(t, s); !in.Earliest.IsZero() || !in.Latest.IsZero() {
 		t.Fatalf("bounds with no real time: %+v", in)
 	}
-	s.Add(rec("a", t0), time.Time{})
+	s.Add(rec(t0), time.Time{})
 	recs := s.Records()
 	for i, r := range recs {
 		if !r.Time.Equal(t0) {
@@ -80,10 +80,10 @@ func TestBackfillLeading(t *testing.T) {
 
 func TestInfoBounds(t *testing.T) {
 	s := New(ModeLive, t0)
-	s.Add(rec("a", t0.Add(2*time.Second)), time.Time{})
-	s.Add(rec("a", time.Time{}), time.Time{})
-	s.Add(rec("a", t0.Add(time.Second)), time.Time{})
-	s.Add(rec("a", t0.Add(9*time.Second)), time.Time{})
+	s.Add(rec(t0.Add(2*time.Second)), time.Time{})
+	s.Add(rec(time.Time{}), time.Time{})
+	s.Add(rec(t0.Add(time.Second)), time.Time{})
+	s.Add(rec(t0.Add(9*time.Second)), time.Time{})
 	in := mustInfo(t, s)
 	if in.Mode != ModeLive || !in.RunStart.Equal(t0) || in.Count != 4 ||
 		!in.Earliest.Equal(t0.Add(time.Second)) || !in.Latest.Equal(t0.Add(9*time.Second)) {
@@ -133,7 +133,7 @@ func TestConcurrentAddAndRead(t *testing.T) {
 		if i%3 != 0 && i > 5 {
 			tm = t0.Add(time.Duration(i) * time.Millisecond)
 		}
-		s.Add(rec("a", tm), time.Time{})
+		s.Add(rec(tm), time.Time{})
 	}
 	close(done)
 	wg.Wait()
@@ -143,18 +143,17 @@ func TestConcurrentAddAndRead(t *testing.T) {
 	}
 }
 
-// svcRec is a span record of app service at t; kind, once its stream, is
-// ignored.
-func svcRec(service, _ string, t time.Time) record.Record {
+// svcRec is a span record of app service at t.
+func svcRec(service string, t time.Time) record.Record {
 	return record.Record{Source: record.SourceOtel, AppKey: service, Time: t, Fields: map[string]any{"k": "v"}}
 }
 
 func TestAppsRangeEdges(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
 	t10 := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	s.Add(svcRec("a", "db", t10), time.Time{})
-	s.Add(svcRec("a", "x", t10.Add(5*time.Minute)), time.Time{})
-	s.Add(svcRec("b", "x", t10.Add(10*time.Minute)), time.Time{})
+	s.Add(svcRec("a", t10), time.Time{})
+	s.Add(svcRec("a", t10.Add(5*time.Minute)), time.Time{})
+	s.Add(svcRec("b", t10.Add(10*time.Minute)), time.Time{})
 	a, _ := s.Apps("otel", t10, t10.Add(10*time.Minute))
 	if !reflect.DeepEqual(a, []Count{{"a", 2}}) {
 		t.Fatalf("bounded: %v", a)
@@ -167,7 +166,7 @@ func TestAppsRangeEdges(t *testing.T) {
 
 func TestAppsZeroTime(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
-	s.Add(svcRec("a", "db", time.Time{}), time.Time{})
+	s.Add(svcRec("a", time.Time{}), time.Time{})
 	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); len(a) != 1 {
 		t.Fatalf("zero from should count: %v", a)
 	}
@@ -179,10 +178,10 @@ func TestAppsZeroTime(t *testing.T) {
 // TestAppsCountEveryKind: an app's count is its records of every kind.
 func TestAppsCountEveryKind(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
-	s.Add(svcRec("a", "db", t0), time.Time{})
-	s.Add(svcRec("a", "db", t0), time.Time{})
-	s.Add(svcRec("a", "rpc", t0), time.Time{})
-	s.Add(svcRec("b", "http.server", t0), time.Time{})
+	s.Add(svcRec("a", t0), time.Time{})
+	s.Add(svcRec("a", t0), time.Time{})
+	s.Add(svcRec("a", t0), time.Time{})
+	s.Add(svcRec("b", t0), time.Time{})
 	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); !reflect.DeepEqual(a, []Count{{"a", 3}, {"b", 1}}) {
 		t.Fatalf("apps: %v", a)
 	}
@@ -196,7 +195,7 @@ func TestAppsEmpty(t *testing.T) {
 	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
 		t.Fatalf("empty store: %#v", a)
 	}
-	s.Add(svcRec("a", "db", t0), time.Time{})
+	s.Add(svcRec("a", t0), time.Time{})
 	if a, _ := s.Apps("bogus", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
 		t.Fatalf("bogus source: %#v", a)
 	}
@@ -238,7 +237,7 @@ func TestAppsConcurrentAdd(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := 0; i < 10000; i++ {
-			s.Add(svcRec("a", "db", t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
+			s.Add(svcRec("a", t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
 		}
 	}()
 	for {
@@ -264,7 +263,7 @@ func TestReplayNeverSkips(t *testing.T) {
 	defer s.Close()
 	s.e.SetMaxQueue(10)
 	for i := 0; i < 2000; i++ {
-		s.Add(rec("a", t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
+		s.Add(rec(t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
 	}
 	if n := mustInfo(t, s).Count; n != 2000 {
 		t.Fatalf("stored %d of 2000", n)
@@ -364,11 +363,11 @@ func TestSeqSurvivesMaxSeqError(t *testing.T) {
 		}
 		return 0, nil // the records added so far aren't written yet
 	}
-	s.Add(rec("a", t0), time.Time{})
-	s.Add(rec("a", t0), time.Time{})
+	s.Add(rec(t0), time.Time{})
+	s.Add(rec(t0), time.Time{})
 	fail = false
-	s.Add(rec("a", t0), time.Time{})
-	s.Add(rec("a", t0), time.Time{})
+	s.Add(rec(t0), time.Time{})
+	s.Add(rec(t0), time.Time{})
 	if asked != 3 {
 		t.Errorf("MaxSeq asked %d times, want 3 (again after each failure, then not)", asked)
 	}
@@ -418,9 +417,9 @@ func TestInfoAnswersWhileReadsWait(t *testing.T) {
 func TestUntimedAfterOutOfRangeKeepsValidTime(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
 	defer s.Close()
-	s.Add(rec("a", t0), time.Time{})
-	s.Add(rec("a", time.Date(3000, 1, 1, 0, 0, 0, 0, time.UTC)), time.Time{})
-	s.Add(rec("a", time.Time{}), time.Time{})
+	s.Add(rec(t0), time.Time{})
+	s.Add(rec(time.Date(3000, 1, 1, 0, 0, 0, 0, time.UTC)), time.Time{})
+	s.Add(rec(time.Time{}), time.Time{})
 	s.Flush()
 	var got *time.Time
 	if err := s.e.DB().QueryRow("SELECT _time FROM all_records WHERE _id = 3").Scan(&got); err != nil {

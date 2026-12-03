@@ -68,7 +68,7 @@ func (f Format) ContentType() string {
 	return contentTypes[f] + "; charset=utf-8"
 }
 
-// Write writes res in format f. s is the schema of the queried stream.
+// Write writes res in format f. s is the schema of the queried source.
 func Write(w io.Writer, f Format, res *query.Result, s schema.Schema) error {
 	switch f {
 	case CSV, TSV, MD, JSONL:

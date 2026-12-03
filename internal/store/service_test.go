@@ -9,10 +9,10 @@ import (
 
 func TestStoreFallbackService(t *testing.T) {
 	s := New(ModeHistorical, time.Time{})
-	s.Add(rec("a", t0), time.Time{})
+	s.Add(rec(t0), time.Time{})
 	s.SetFallbackApp("shop-api")
-	s.Add(rec("a", t0), time.Time{})
-	named := rec("a", t0)
+	s.Add(rec(t0), time.Time{})
+	named := rec(t0)
 	named.AppKey = "x"
 	s.Add(named, time.Time{})
 	recs := s.Records()

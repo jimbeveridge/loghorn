@@ -62,7 +62,7 @@ func ValidUnit(t Type, unit string) bool {
 	return false
 }
 
-// Field is one field of a stream schema.
+// Field is one field of a schema (one source of an app).
 type Field struct {
 	Path       string `toml:"path" json:"path"`
 	Type       Type   `toml:"type,omitempty" json:"type"`

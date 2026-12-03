@@ -99,7 +99,7 @@ func samplesRows(matched []*record.Record, s schema.Schema, q Query, res *Result
 	}
 	if len(paths) == 0 {
 		// Nothing matched, so no field is present in the interval: keep the
-		// stream's own default columns, or the table loses its headings.
+		// schema's own default columns, or the table loses its headings.
 		paths = s.Columns
 	}
 	res.Columns = []Column{}

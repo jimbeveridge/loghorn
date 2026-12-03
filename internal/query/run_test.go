@@ -543,7 +543,9 @@ func TestSpanRoot(t *testing.T) {
 	}
 }
 
-func TestAllStreams(t *testing.T) {
+// TestSourceSelectsItsRecords: a query reads every record of its source
+// and none of another.
+func TestSourceSelectsItsRecords(t *testing.T) {
 	mk := func(seq int, src string) record.Record {
 		r := rec(seq, t0, "x")
 		r.Source = src
@@ -555,11 +557,11 @@ func TestAllStreams(t *testing.T) {
 	}
 	res := run(t, recs, sch(), Query{Source: "otel"})
 	if res.Matched != 3 || res.StreamTotal != 3 {
-		t.Errorf("otel * matched %d of %d, want 3 of 3", res.Matched, res.StreamTotal)
+		t.Errorf("otel matched %d of %d, want 3 of 3", res.Matched, res.StreamTotal)
 	}
 	res = run(t, recs, sch(), Query{Source: "log"})
 	if res.Matched != 1 {
-		t.Errorf("log * matched %d, want 1", res.Matched)
+		t.Errorf("log matched %d, want 1", res.Matched)
 	}
 }
 
