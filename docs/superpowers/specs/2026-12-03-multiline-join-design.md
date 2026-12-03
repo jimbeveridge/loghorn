@@ -230,6 +230,14 @@ Known replay differences, accepted:
   lines directly after another run's trace would join on replay. Tagging
   plain text on disk is deferred, so the joiner works without a run id;
   once text lines carry their run on disk, it should not join across runs.
+- The same holds for one run's two streams. Live, stdout and stderr each
+  have their own joiner, but both write to the same log file, which doesn't
+  record a line's stream. Without a PTY (stdout piped), a stdout line
+  directly before a stderr trace (`processing 5`, then an uncaught
+  `Traceback`) becomes the trace's lead line on replay; a frame-shaped
+  stdout line right after a stderr trace joins onto it. Once lines carry
+  their stream on disk, the joiner should not join across streams.
+  `TestStoredJoinsAcrossStreams` pins the current behaviour.
 
 ### No switch
 

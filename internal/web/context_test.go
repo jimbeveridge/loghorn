@@ -80,8 +80,8 @@ func TestContextEndpoint(t *testing.T) {
 	}
 
 	a = ctxAnswer{}
-	f.getJSON(t, "/api/context?seq=125&before=500&after=0", &a)
-	if len(a.Before) != 124 && len(a.Before) != 200 || len(a.After) != 0 || !a.MoreAfter {
+	f.getJSON(t, "/api/context?seq=250&before=500&after=0", &a)
+	if len(a.Before) != 200 || !a.MoreBefore || len(a.After) != 0 || a.MoreAfter {
 		t.Fatalf("cap: before %d after %d", len(a.Before), len(a.After))
 	}
 	a = ctxAnswer{}

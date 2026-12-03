@@ -15,7 +15,8 @@ import (
 // a run of one-JSON-object-per-line followed by a run of YAML documents came
 // back as every YAML line a separate entry. Stored instead frames the file
 // line by line, which CompactRecord's invariant allows: every record is on
-// one line except a YAML document, which keeps its newlines and begins "--".
+// one line except a YAML document, which keeps its newlines and begins "--",
+// and a joined stack trace, which keeps its newlines and is re-joined below.
 //
 // So a line beginning "--" starts a document, and the lines after it continue
 // it while they could be YAML: indented, a "- " sequence item, or a top-level
@@ -27,6 +28,12 @@ import (
 // Every record then goes through a replay joiner (quiet 0), which re-joins
 // the stack traces CompactRecord left multi-line (see Rejoins); YAML
 // documents are multi-line, so they pass through it whole.
+//
+// The file doesn't say which stream or run a plain-text line came from, so
+// one joiner sees them all: a stream's line next to another stream's trace
+// (a stdout line just before a stderr traceback) or another run's trace may
+// join on replay, though live kept them apart. Once lines carry their stream
+// and run on disk, the joiner should not join across them.
 //
 // The slice passed to emit is only valid during the call; emit must copy it
 // to retain it.

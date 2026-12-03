@@ -70,6 +70,35 @@ func TestStoredRegroupsJoinedTrace(t *testing.T) {
 	}
 }
 
+// Accepted replay difference (spec "Known replay differences"): live, a run's
+// stdout and stderr each have their own joiner, so a stdout line followed by
+// a stderr traceback are two records. Both go to one file, and the file does
+// not say which stream a line came from, so Stored's one joiner takes the
+// stdout line as the trace's lead line. If this test starts failing because
+// lines carry their stream on disk, update the spec and Stored's doc.
+func TestStoredJoinsAcrossStreams(t *testing.T) {
+	var live []string
+	emit := func(rec []byte) { live = append(live, string(rec)) }
+	stdout, stderr := NewJoiner(emit, 0), NewJoiner(emit, 0)
+	stdout.Add([]byte("processing 5"))
+	stdout.Close()
+	for _, l := range pyTrace {
+		stderr.Add([]byte(l))
+	}
+	stderr.Close()
+	if want := []string{"processing 5", nl(pyTrace...)}; !reflect.DeepEqual(live, want) {
+		t.Fatalf("live got %q\nwant %q", live, want)
+	}
+	var file strings.Builder
+	for _, r := range live {
+		file.WriteString(string(CompactRecord([]byte(r))) + "\n")
+	}
+	want := []string{"processing 5\n" + nl(pyTrace...)}
+	if got := collectStored(t, file.String()); !reflect.DeepEqual(got, want) {
+		t.Fatalf("replay got %q\nwant %q", got, want)
+	}
+}
+
 // Stored emits what its joiner holds when the read fails, then the error.
 func TestStoredFlushesJoinerOnError(t *testing.T) {
 	boom := errors.New("boom")

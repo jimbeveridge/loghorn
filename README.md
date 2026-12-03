@@ -209,6 +209,10 @@ A line is a **failure** if any of these holds:
 - its HTTP status is 500 or above
 - its message matches `panic`, `fatal`, `exception` or `traceback`, case-insensitively
 
+A Java, Python or Go stack trace (a panic, a `Traceback`, an exception with its
+`at` frames) is kept as one record with the log line just before it, live and when a
+stored log is read back, so `-filter` prints it whole rather than as dozens of lines.
+
 **Apps that send OpenTelemetry themselves** — point them at `serve` with the
 environment `loghorn status` prints:
 
@@ -329,7 +333,8 @@ serve-down = "record"   # record | skip | fail
 - **`format`** — how the stream is split into records. `auto` decides from the first
   line. `json` forces JSON-array framing, which is what a tail attached *mid-stream*
   needs, having missed the opening `[`. `yaml` forces `---` documents. `text` turns
-  all grouping off, one record per line.
+  off JSON and YAML grouping, one record per line, except that stack traces are
+  still joined.
 - **`field-naming`** — `auto` accepts either spelling of a `LogEntry` field name;
   `camel` and `snake` restrict it to one.
 - **`severity`** — `auto` accepts a string name or a numeric code; `string` and
@@ -459,6 +464,8 @@ its own row and the other filters keep working). Three modes share it:
   record, with each SQL or multiline field (a stack trace, or any text with
   line breaks) in its own block above it. A multiline cell shows its first
   line and how many more there are.
+  The detail also lists the records around it from the same run (or service),
+  ignoring the filters, with a button for more.
   Click a column name (in the header or under *Columns*) for its
   menu: visualizer, unit and label (saved to the app's field settings at once),
   Hide, Sort ascending/descending, *Add / Move* (put a field not shown, or

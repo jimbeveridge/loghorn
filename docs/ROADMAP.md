@@ -190,7 +190,7 @@ tidy` raises the `go` directive automatically.
 
 ## v1 — config & query-by-example  ·  planned
 
-- **Multi-line raw grouping** (stack traces) and general **JSONPath field resolution** (needed
+- ~~**Multi-line raw grouping**~~ (stack traces; **done**) and general **JSONPath field resolution** (needed
   by the query grid), both deferred out of v0.
 - **One field namespace over the root LogEntry** — real producers don't reliably nest
   non-standard fields under `jsonPayload`, so search and correlation should reach a field by one
@@ -255,7 +255,7 @@ overlaps an earlier section or a spec, it says so.
    nginx/Apache access logs; detected per stream, giving time, severity, file:line and
    message fields. The first rung of the raw → structured → OTel ladder has no fields
    today, and lnav ships dozens of formats. Extends "Additional format adapters" below.
-2. **Multi-line grouping** — Java, Python and Go panic stack traces kept as one record,
+2. ~~**Multi-line grouping**~~ — **done**. Java, Python and Go panic stack traces kept as one record,
    so failure detection and `-filter` don't show a traceback as dozens of lines. The v1
    item above.
 3. **Live auto-refresh** of Samples while the child runs (Logdy, Dozzle, lnav, Seq,
@@ -263,7 +263,7 @@ overlaps an earlier section or a spec, it says so.
 4. **User-defined extraction patterns and a regex filter op** — a pattern with named
    captures becomes typed fields, saved in `fields-log.toml` (lnav custom formats, Loki
    `pattern`/`regexp`, Logdy parsers). Covers in-house formats #1 can't anticipate.
-5. **Surrounding context** — the N lines around a record from the same run, ignoring the
+5. ~~**Surrounding context**~~ — **done**: the N lines around a record from the same run, ignoring the
    current filters (lnav, Seq, Kibana). Raw logs with no request IDs have only time order
    for context.
 6. **Request timeline without traces** — pivot on `requestId`, `trace` or `X-Request-ID`
