@@ -11,6 +11,17 @@
   store (which may import the text files first), then bind the socket and
   both ports, and only then serve. Consequence: serve is unreachable while
   the import runs, so clients see no socket until it ends.
+- `store.Open` brings the stored files to the current schema before the
+  engine opens them: files marked imported are migrated
+  (`duckstore.Migrate`, progress on serve's log); unmarked ones, about to be
+  rebuilt from text, are removed when stale (`duckstore.ClearStale`). A
+  newer-schema file or a failed migration (`store.SchemaFailure`) fails
+  serve's start and keeps the import mark, so the next start resumes; any
+  other store failure keeps the memory fallback. In `run -serve` this all
+  happens in `startOneShot`, before the child.
+- While a migration runs, `loghorn.migrating` in the data folder (fresh for
+  two minutes, `duckstore.ReadMigrating`) is how clients that find no socket
+  tell "upgrading" from "not running" (`downMessage` in `cmd_run.go`).
 - A failure in `serve` undoes what came before it, so a supervisor can
   restart serve cleanly. serve never forks.
 

@@ -27,6 +27,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/logfile"
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -594,4 +595,34 @@ func TestFailedStartClosesTheStore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(o.DataDir, duckstore.ImportedFile)); err != nil {
 		t.Errorf("the store wasn't closed cleanly: %v", err)
 	}
+}
+
+// TestStartFailsOnNewerSchema: a stored file from a newer loghorn fails the
+// start (no memory fallback), after releasing the folder's lock and binding
+// nothing, so a supervisor's restart (once loghorn is upgraded) can take it.
+func TestStartFailsOnNewerSchema(t *testing.T) {
+	o := testOpts(t)
+	day := time.Now().AddDate(0, 0, -1)
+	row := duckstoretest.V1Row{Time: day, Source: "log", Service: "default", Stream: "api", Raw: `{"message":"m"}`}
+	if err := duckstoretest.WriteV1(o.DataDir, nil, map[time.Time][]duckstoretest.V1Row{day: {row}}); err != nil {
+		t.Fatal(err)
+	}
+	arch := duckstoretest.ArchivePath(o.DataDir, day)
+	if err := duckstoretest.StampArchive(arch, 3); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Start(o)
+	var newer *duckstore.NewerSchemaError
+	if !errors.As(err, &newer) {
+		t.Fatalf("Start = %v, want a *NewerSchemaError", err)
+	}
+	if _, err := os.Stat(o.Socket); !os.IsNotExist(err) {
+		t.Errorf("socket after the failed start: %v, want none", err)
+	}
+	if _, err := os.Stat(arch); err != nil {
+		t.Errorf("the newer archive: %v", err)
+	}
+	// The lock is free: with the newer file gone, serve starts.
+	os.Remove(arch)
+	start(t, o)
 }

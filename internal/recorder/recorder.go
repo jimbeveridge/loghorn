@@ -25,7 +25,11 @@ type Options struct {
 	Alert           func(e entry.Entry) // called with each stored important entry; nil = none
 	DedupeAfterOTLP bool                // once an OTLP record arrives, stop storing input lines that are JSON objects
 	Service         string              // service of stored records that don't name their own; "" = the store's fallback
-	Now             func() time.Time    // nil = time.Now
+	// RunID is the run of stored plain-text records (lines that aren't a
+	// JSON object), which can't name it themselves; "" = none. Only the
+	// stored record gets it: Sink still gets the line unchanged.
+	RunID string
+	Now   func() time.Time // nil = time.Now
 }
 
 // Recorder serialises records from concurrent sources.
@@ -100,6 +104,9 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 			if rc.AppKey == "" {
 				rc.AppKey = r.o.Service
 			}
+			if _, has := rc.Fields[runIDField]; !has && e.JSON == nil && r.o.RunID != "" {
+				rc.Fields[runIDField] = r.o.RunID
+			}
 			r.o.Store.Add(rc, received)
 		}
 	}
@@ -108,6 +115,9 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 	}
 	return e
 }
+
+// runIDField is the field naming a record's run (see otlp.AttrRunID).
+const runIDField = "loghorn.run.id"
 
 func isJSONObject(rec []byte) bool {
 	t := bytes.TrimSpace(rec)

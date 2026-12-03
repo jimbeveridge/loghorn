@@ -95,6 +95,7 @@ func cmdServe(args []string, env cliEnv) int {
 		DataDir: *data, Socket: *socket,
 		WebPort: ports.Web, OTLPPort: ports.OTLPHTTP, OTLPGRPCPort: ports.OTLPGRPC,
 		Config: cfg, ConfigBase: base, Version: version(), Log: log,
+		LogIsTerminal: isTerminal(log),
 	})
 	if err != nil {
 		fmt.Fprintln(log, "loghorn serve: "+startError(err, cfgPath))

@@ -45,6 +45,9 @@ type Options struct {
 	ConfigBase string // svcconf base for the page's saved settings
 	Version    string
 	Log        io.Writer // serve's own log; nil = stderr
+	// LogIsTerminal says Log is a terminal: an upgrade of the stored files
+	// then counts records in place on its progress line.
+	LogIsTerminal bool
 	// OneShot marks a serve inside 'loghorn run -serve', which stops with
 	// that run; /api/session reports it so other runs can warn.
 	OneShot bool
@@ -99,8 +102,10 @@ type Server struct {
 // Start opens the data folder, binds the socket and the three ports, and
 // serves.
 // Its errors are *logfile.LockedError (another serve has the data folder),
-// *sock.LiveError (another serve answers on the socket), *PortError, or a
-// plain error; in every case nothing is left running, bound or locked.
+// *sock.LiveError (another serve answers on the socket), *PortError,
+// *duckstore.NewerSchemaError or *duckstore.MigrationError (the stored
+// files), or a plain error; in every case nothing is left running, bound or
+// locked.
 func Start(o Options) (*Server, error) {
 	if o.Log == nil {
 		o.Log = os.Stderr
@@ -136,7 +141,13 @@ func Start(o Options) (*Server, error) {
 	} else {
 		s.spans = w
 	}
-	s.openStore()
+	if err := s.openStore(); err != nil {
+		if s.spans != nil {
+			s.spans.Close()
+		}
+		logs.Close()
+		return nil, err
+	}
 	if o.storeOpened != nil {
 		o.storeOpened()
 	}
@@ -291,22 +302,31 @@ func (s *Server) checkSocket() {
 }
 
 // openStore opens the DuckDB files in the data folder: serve is their one
-// writer. The first open fills them from the stored days' text; later opens
-// read what they hold. If they can't be opened, the stored days are loaded
-// into a store in memory instead.
-func (s *Server) openStore() {
+// writer. The open first upgrades them to the current schema (reporting
+// progress on serve's log); the first open fills them from the stored days'
+// text; later opens read what they hold. A file from a newer loghorn or a
+// failed upgrade is returned, failing the start: a store in memory would
+// hide it, and the next start resumes the upgrade. If the files can't be
+// opened for any other reason, the stored days are loaded into a store in
+// memory instead.
+func (s *Server) openStore() error {
 	st, err := store.Open(store.Options{
 		Mode: store.ModeLive, RunStart: s.o.Now(), Input: s.o.Config.Input,
 		Dir: s.o.DataDir, Now: s.o.Now,
-		Warn: func(m string) { fmt.Fprintln(s.o.Log, m) },
+		Warn:     func(m string) { fmt.Fprintln(s.o.Log, m) },
+		Progress: s.o.Log, ProgressLive: s.o.LogIsTerminal,
 	})
 	if err == nil {
 		s.st = st
-		return
+		return nil
+	}
+	if store.SchemaFailure(err) {
+		return err
 	}
 	s.logf("DuckDB: %v; records are kept in memory only", err)
 	s.st = store.NewWithInput(store.ModeLive, s.o.Now(), s.o.Config.Input)
 	s.preload()
+	return nil
 }
 
 // preload loads the stored days, then the stored spans, into the store.

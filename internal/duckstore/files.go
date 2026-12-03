@@ -129,6 +129,13 @@ func (e *Engine) createTables(p *part) error {
 // in loghorn.duckdb, so it can be cleared when that file can't be written.
 const ImportedFile = FileName + ".imported"
 
+// Imported reports whether dir's files are marked as holding every record,
+// leaving the mark (see TakeImported).
+func Imported(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, ImportedFile))
+	return err == nil
+}
+
 // TakeImported reports whether dir's files are marked as holding every
 // record, and clears the mark. Until a clean Close sets it again, a crash,
 // a failed write or a session kept in memory leaves it cleared, so the next

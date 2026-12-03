@@ -25,6 +25,7 @@ func (s *Server) adopt() {
 		}
 		rec := recorder.New(recorder.Options{
 			Sink: taggedSink(s.sink, p.Meta.Service, p.Meta.RunID), Store: s.st, Input: in, Service: p.Meta.Service,
+			RunID: p.Meta.RunID,
 		})
 		n := 0
 		err := incoming.Adopt(p, func(line []byte) {

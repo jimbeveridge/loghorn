@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
@@ -224,4 +227,72 @@ func TestRunWarnsOnOtherRunsOneShot(t *testing.T) {
 	}
 	cmd.Process.Signal(syscall.SIGTERM)
 	e.waitExit(t, cmd, errw)
+}
+
+// v1Data writes e's data folder as schema 1 left it: a record of today in
+// loghorn.duckdb and one of yesterday's in an archive, marked imported when
+// imported is set. It returns the archive's path.
+func (e serveEnv) v1Data(t *testing.T, imported bool) string {
+	t.Helper()
+	now, y := time.Now(), time.Now().AddDate(0, 0, -1)
+	row := func(at time.Time) duckstoretest.V1Row {
+		return duckstoretest.V1Row{Time: at, Source: "log", Service: "default", Stream: "app",
+			Raw: `{"timestamp":"` + at.UTC().Format(time.RFC3339) + `","labels":{"schema":"app"},"message":"stored"}`}
+	}
+	if err := duckstoretest.WriteV1(e.data, []duckstoretest.V1Row{row(now)}, map[time.Time][]duckstoretest.V1Row{y: {row(y)}}); err != nil {
+		t.Fatal(err)
+	}
+	if imported {
+		if err := os.WriteFile(filepath.Join(e.data, duckstore.ImportedFile), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return duckstoretest.ArchivePath(e.data, y)
+}
+
+// TestRunServeMigratesBeforeChild: the one-shot serve upgrades the stored
+// files before run starts the command.
+func TestRunServeMigratesBeforeChild(t *testing.T) {
+	e := newServeEnv(t)
+	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.v1Data(t, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := e.cmd(t, ctx, "run", "-serve", "--", "sh", "-c", "echo child-started")
+	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=", "LOGHORN_ALLOW_AGENT=1")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out // one writer: one pipe, in order
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%v; output %q", err, out.String())
+	}
+	s := out.String()
+	done, child := strings.Index(s, "loghorn: upgrade done"), strings.Index(s, "child-started")
+	if done < 0 || child < 0 || done > child {
+		t.Fatalf("want the upgrade done before the command starts; output %q", s)
+	}
+	if !strings.Contains(s, "upgrading stored records to schema") {
+		t.Errorf("no upgrade header; output %q", s)
+	}
+}
+
+// TestRunServeNewerSchemaStillRunsChild: a stored file from a newer loghorn
+// fails the one-shot serve, but run still runs the command (recording it
+// per serve-down) and exits with its code.
+func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
+	e := newServeEnv(t)
+	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	arch := e.v1Data(t, true)
+	if err := duckstoretest.StampArchive(arch, 3); err != nil {
+		t.Fatal(err)
+	}
+	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "LOGHORN_ALLOW_AGENT=1"}, "run", "-serve", "--", "sh", "-c", "echo child-ran; exit 3")
+	if r.code != 3 || !strings.Contains(r.stdout, "child-ran") {
+		t.Fatalf("code %d stdout %q stderr %q; want the command run, exit 3", r.code, r.stdout, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "loghorn: can't start serve: "+arch+" was written by a newer loghorn (schema 3;") {
+		t.Errorf("stderr %q; want the newer-schema error", r.stderr)
+	}
+	if _, err := os.Stat(arch); err != nil {
+		t.Errorf("the newer archive: %v", err)
+	}
 }

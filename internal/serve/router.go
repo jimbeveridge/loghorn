@@ -71,7 +71,7 @@ func (r *router) recorderFor(l otlp.RunLine) *recorder.Recorder {
 	}
 	rec := recorder.New(recorder.Options{
 		Sink: taggedSink(r.sink, l.Service, l.RunID), Store: r.st, Input: in, Live: true, Now: r.now,
-		DedupeAfterOTLP: true, Service: l.Service,
+		DedupeAfterOTLP: true, Service: l.Service, RunID: l.RunID,
 	})
 	if _, ok := r.marked[l.RunID]; ok {
 		rec.MarkOTLP()

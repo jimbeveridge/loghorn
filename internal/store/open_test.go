@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
@@ -275,5 +277,115 @@ func TestIDsAfterTheClockStepsBack(t *testing.T) {
 	got := seqs(s)
 	if len(got) != 2 || got[0] == got[1] {
 		t.Fatalf("ids %v, want two distinct", got)
+	}
+}
+
+// v1Folder writes dir's stored files as schema 1 left them: two of today's
+// records in the DuckDB file and one of yesterday's in an archive.
+func v1Folder(t *testing.T, dir string) {
+	t.Helper()
+	y := dayNow.AddDate(0, 0, -1)
+	row := func(i int, day time.Time) duckstoretest.V1Row {
+		return duckstoretest.V1Row{Time: day.Add(time.Duration(i) * time.Minute), Source: "log", Service: "default", Stream: "api", Raw: logLine(i, day)}
+	}
+	if err := duckstoretest.WriteV1(dir, []duckstoretest.V1Row{row(3, dayNow), row(4, dayNow)},
+		map[time.Time][]duckstoretest.V1Row{y: {row(1, y)}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func markImported(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, duckstore.ImportedFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestOpenMigratesImportedFiles: files marked imported are migrated, not
+// thrown away, before they are opened; Progress gets the upgrade's lines.
+func TestOpenMigratesImportedFiles(t *testing.T) {
+	dir := t.TempDir()
+	v1Folder(t, dir)
+	markImported(t, dir)
+	var progress strings.Builder
+	s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow },
+		Warn: func(string) {}, Progress: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if n := total(s); n != 3 {
+		t.Errorf("records = %d, want the 3 stored (none from text)", n)
+	}
+	var msgs []string
+	for _, r := range s.Records() {
+		msgs = append(msgs, fmt.Sprint(r.Fields["message"]))
+	}
+	if want := []string{"m1", "m3", "m4"}; !reflect.DeepEqual(msgs, want) {
+		t.Errorf("messages = %v, want %v", msgs, want)
+	}
+	if !strings.Contains(progress.String(), "upgrading stored records to schema 2") || !strings.Contains(progress.String(), "upgrade done") {
+		t.Errorf("progress = %q, want the header and the done line", progress.String())
+	}
+}
+
+// TestOpenClearsStaleUnimported: stale files not marked imported are
+// removed and rebuilt from the text, at the current schema, plain-text
+// lines included.
+func TestOpenClearsStaleUnimported(t *testing.T) {
+	dir := textDir(t)
+	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour), "plain text line")
+	v1Folder(t, dir)
+	var progress strings.Builder
+	s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow },
+		Warn: func(string) {}, Progress: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if n := total(s); n != 7 {
+		t.Errorf("records = %d, want the text's 7", n)
+	}
+	plain := false
+	for _, r := range s.Records() {
+		plain = plain || r.Fields["message"] == "plain text line"
+	}
+	if !plain {
+		t.Error("the plain-text line wasn't imported")
+	}
+	if progress.Len() != 0 {
+		t.Errorf("progress = %q, want nothing (no migration)", progress.String())
+	}
+}
+
+// TestOpenRefusesNewer: a file from a newer loghorn fails the open, marked
+// imported or not, and nothing is removed.
+func TestOpenRefusesNewer(t *testing.T) {
+	for _, marked := range []bool{true, false} {
+		t.Run(fmt.Sprint("marked=", marked), func(t *testing.T) {
+			dir := t.TempDir()
+			v1Folder(t, dir)
+			arch := duckstoretest.ArchivePath(dir, dayNow.AddDate(0, 0, -1))
+			if err := duckstoretest.StampArchive(arch, 3); err != nil {
+				t.Fatal(err)
+			}
+			if marked {
+				markImported(t, dir)
+			}
+			_, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}})
+			var ne *duckstore.NewerSchemaError
+			if !errors.As(err, &ne) {
+				t.Fatalf("err = %v, want a *NewerSchemaError", err)
+			}
+			paths := []string{arch, filepath.Join(dir, duckstore.FileName)}
+			if marked {
+				paths = append(paths, filepath.Join(dir, duckstore.ImportedFile))
+			}
+			for _, p := range paths {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("%s: %v", p, err)
+				}
+			}
+		})
 	}
 }

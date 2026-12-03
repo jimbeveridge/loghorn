@@ -1,6 +1,8 @@
 package recorder
 
 import (
+	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -158,4 +160,26 @@ func TestConcurrentLineAndOTLP(t *testing.T) {
 	if recs := st.Records(); len(recs) != 3000 {
 		t.Errorf("store = %d", len(recs))
 	}
+}
+
+// TestPlainTextRecordCarriesRunID: a plain-text line names no run, so the
+// stored record gets the recorder's; a JSON line keeps its own. The sink
+// (loghorn.log) still gets the line unchanged. The run is in the stored
+// row's attributes, where queries read it (a record rebuilt from its raw
+// line has only what the line says).
+func TestPlainTextRecordCarriesRunID(t *testing.T) {
+	g := newRig(Options{Live: true, RunID: "r1"})
+	g.r.Line([]byte("boom"))
+	g.r.Line([]byte(`{"message":"j","loghorn.run.id":"r0"}`))
+	g.r.Line([]byte(`{"message":"no run"}`))
+	g.st.Flush()
+	res, err := g.st.SQL(context.Background(), `SELECT message, "loghorn.run.id" FROM logs ORDER BY seq`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(res.Rows)
+	if want := "[[boom r1] [j r0] [no run <nil>]]"; got != want {
+		t.Errorf("rows = %s, want %s", got, want)
+	}
+	eq(t, g.sink[:1], []string{"boom"})
 }

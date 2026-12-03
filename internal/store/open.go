@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,11 @@ type Options struct {
 	Dir  string
 	Now  func() time.Time // nil: time.Now
 	Warn func(string)     // nil: print to stderr
+	// Progress receives the lines of an upgrade of the stored files to the
+	// current schema (nil: silent); ProgressLive says it is a terminal, so
+	// the current file's line counts records in place.
+	Progress     io.Writer
+	ProgressLive bool
 }
 
 // Open opens the database file in o.Dir for writing, creating it if
@@ -59,10 +65,31 @@ func newStore(e *duckstore.Engine, o Options) *Store {
 }
 
 // openWriter opens the files for writing, importing the text first if they
-// aren't marked as holding it (see duckstore.TakeImported). The mark is
-// cleared before the files are opened, so an open that fails leaves it
-// cleared too.
+// aren't marked as holding it (see duckstore.TakeImported).
+//
+// First the files are brought to the current schema: marked files are
+// migrated (duckstore.Migrate), unmarked ones, about to be rebuilt from text
+// anyway, are removed when stale (duckstore.ClearStale). A file from a newer
+// loghorn (*duckstore.NewerSchemaError) or a failed migration
+// (*duckstore.MigrationError) fails the open and leaves the mark, so the next
+// open migrates what's left; any other failure clears it, as below.
+//
+// Then the mark is cleared before the files are opened, so an open that
+// fails, or a session the caller keeps in memory instead, leaves it cleared
+// too.
 func openWriter(o Options, today int) (*Store, error) {
+	if duckstore.Imported(o.Dir) {
+		err := duckstore.Migrate(o.Input, o.Warn, duckstore.MigrateOptions{
+			Dir: o.Dir, Progress: o.Progress, Live: o.ProgressLive, Now: o.Now})
+		if err != nil {
+			if !SchemaFailure(err) {
+				duckstore.TakeImported(o.Dir)
+			}
+			return nil, err
+		}
+	} else if err := duckstore.ClearStale(o.Dir); err != nil {
+		return nil, err
+	}
 	imported := duckstore.TakeImported(o.Dir)
 	e, err := duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o))
 	if err != nil {
@@ -97,6 +124,16 @@ func openWriter(o Options, today int) (*Store, error) {
 	e.MarkComplete()
 	e.Archive(today) // failures are warned about and retried next time
 	return newStore(e, o).ready(today)
+}
+
+// SchemaFailure reports whether err from Open is a stored file from a newer
+// loghorn or a failed upgrade of the stored files: serve must not start on
+// them (nor keep records in memory in their place), but stop, so they are
+// neither overwritten nor left half done.
+func SchemaFailure(err error) bool {
+	var newer *duckstore.NewerSchemaError
+	var mig *duckstore.MigrationError
+	return errors.As(err, &newer) || errors.As(err, &mig)
 }
 
 func archived(dir string) bool {

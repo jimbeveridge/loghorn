@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/serve"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -160,5 +162,32 @@ func TestUIServeDown(t *testing.T) {
 	_, errOut, code := dispatchIn(t, devNull(t), "ui")
 	if code != 1 || !strings.Contains(errOut, sock.ErrNotRunning.Error()) {
 		t.Fatalf("code %d stderr %q", code, errOut)
+	}
+}
+
+// TestStatusReportsMigration: with no socket, a fresh loghorn.migrating
+// says serve is upgrading the stored files; a stale one (a crashed upgrade)
+// is ignored.
+func TestStatusReportsMigration(t *testing.T) {
+	e := newServeEnv(t)
+	t.Setenv("HOME", e.home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("LOGHORN_DATA_DIR", e.data)
+	t.Setenv("LOGHORN_SOCKET", e.socket)
+	write := func(updated time.Time) {
+		b, _ := json.Marshal(duckstore.MigrationStatus{PID: 1, Done: 1, Total: 4, File: "loghorn.duckdb", Updated: updated})
+		if err := os.WriteFile(filepath.Join(e.data, duckstore.MigratingFile), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(time.Now())
+	_, errOut, code := dispatchIn(t, devNull(t), "status")
+	if code != 1 || !strings.Contains(errOut, "loghorn serve is upgrading stored records (2 of 4); try again when it finishes") {
+		t.Fatalf("code %d stderr %q", code, errOut)
+	}
+	write(time.Now().Add(-3 * time.Minute))
+	_, errOut, code = dispatchIn(t, devNull(t), "status")
+	if code != 1 || !strings.Contains(errOut, "loghorn serve isn't running") {
+		t.Fatalf("stale file: code %d stderr %q", code, errOut)
 	}
 }
