@@ -1,9 +1,12 @@
 package ingest
 
 import (
+	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func collectStored(t *testing.T, input string) []string {
@@ -52,6 +55,31 @@ func TestStoredYAMLThenLines(t *testing.T) {
 		"--- \nk2: v2",
 	}
 	if got := collectStored(t, in); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
+// CompactRecord leaves a joined trace multi-line in the file; Stored must
+// re-join it and still frame the records around it as before.
+func TestStoredRegroupsJoinedTrace(t *testing.T) {
+	trace := string(CompactRecord([]byte(nl(pyTrace...))))
+	in := "{\"a\":1}\n" + trace + "\n---\nseverity: 500\nmessage: boom\nplain\n"
+	want := []string{`{"a":1}`, nl(pyTrace...), "---\nseverity: 500\nmessage: boom", "plain"}
+	if got := collectStored(t, in); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
+// Stored emits what its joiner holds when the read fails, then the error.
+func TestStoredFlushesJoinerOnError(t *testing.T) {
+	boom := errors.New("boom")
+	r := io.MultiReader(strings.NewReader(nl(pyTrace...)+"\n"), iotest.ErrReader(boom))
+	var got []string
+	err := Stored(r, func(rec []byte) { got = append(got, string(rec)) })
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want boom", err)
+	}
+	if want := []string{nl(pyTrace...)}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }

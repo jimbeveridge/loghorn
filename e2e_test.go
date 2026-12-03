@@ -378,3 +378,27 @@ func TestWrapperFilterJoinsTraceback(t *testing.T) {
 		t.Errorf("stdout = %q, want the joined traceback once", r.stdout)
 	}
 }
+
+// -filter prints the same joined traceback live from run and from open of
+// the log file that run wrote.
+func TestFilterSameLiveAndReplayed(t *testing.T) {
+	e := newServeEnv(t) // no serve: run records to its own log under incoming/
+	trace := "ERROR:root:failed\nTraceback (most recent call last):\n  File \"a.py\", line 1, in <module>\n    main()\nValueError: boom"
+	live := e.run(t, nil, nil, "run", "-filter", "--", "sh", "-c",
+		`printf 'starting\nERROR:root:failed\nTraceback (most recent call last):\n  File "a.py", line 1, in <module>\n    main()\nValueError: boom\nok\n' >&2`)
+	if live.code != 0 || live.stdout != trace+"\n" {
+		t.Fatalf("run: code %d stdout %q stderr %q", live.code, live.stdout, live.stderr)
+	}
+	dirs := e.incomingDirs(t)
+	if len(dirs) != 1 {
+		t.Fatalf("incoming = %v", dirs)
+	}
+	stored := filepath.Join(dirs[0], "loghorn.log")
+	replay := e.run(t, nil, nil, "open", "-filter", stored)
+	if replay.code != 0 {
+		t.Fatalf("open: code %d stderr %q", replay.code, replay.stderr)
+	}
+	if replay.stdout != live.stdout {
+		t.Errorf("open -filter = %q, want what run -filter printed: %q\nstored file:\n%s", replay.stdout, live.stdout, readFile(t, stored))
+	}
+}

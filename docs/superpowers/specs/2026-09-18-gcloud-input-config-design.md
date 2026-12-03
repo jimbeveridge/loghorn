@@ -277,8 +277,13 @@ Fix: the log-file sink puts every record that a replay could not reassemble onto
 before writing. A new `ingest.CompactRecord(rec []byte) []byte` returns `rec` unchanged when
 it holds no newline, and the `json.Compact` result when the record is valid JSON.
 
-A multi-line record that is *not* valid JSON keeps its newlines only when its first line
-begins `--`. That is precisely the condition a replay's own detection tests, so the records
+A multi-line record that is *not* valid JSON keeps its newlines only when a replay re-groups
+it: YAML documents and joined stack traces. A YAML document's first line begins `--`, which
+is precisely the condition a replay's own detection tests. A joined stack trace is plain text
+whose lines, run one by one through a fresh stack-trace joiner, come back as this one record
+(`ingest.Rejoins`); `ingest.Stored` feeds its records through such a joiner, so the trace
+is re-grouped on the way back in (see
+`docs/superpowers/specs/2026-12-03-multiline-join-design.md`, "On disk"). So the records
 allowed to stay multi-line are exactly the records that get re-grouped on the way back in.
 Every other multi-line record has its line breaks collapsed to spaces, with all other bytes
 kept. The case that forces this is the partial object `jsonArray` emits at EOF: a tail

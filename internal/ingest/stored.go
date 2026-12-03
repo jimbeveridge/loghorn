@@ -24,9 +24,20 @@ import (
 // happens to read as "word: ..." directly after a document is taken into it;
 // that is the price of framing without a terminator.
 //
+// Every record then goes through a replay joiner (quiet 0), which re-joins
+// the stack traces CompactRecord left multi-line (see Rejoins); YAML
+// documents are multi-line, so they pass through it whole.
+//
 // The slice passed to emit is only valid during the call; emit must copy it
 // to retain it.
 func Stored(r io.Reader, emit func(rec []byte)) error {
+	j := NewJoiner(emit, 0)
+	defer j.Close()
+	return storedLines(r, j.Add)
+}
+
+// storedLines frames a stored file line by line, re-grouping YAML documents.
+func storedLines(r io.Reader, emit func(rec []byte)) error {
 	br := bufio.NewReader(r)
 	var doc, blanks [][]byte
 	flush := func() {

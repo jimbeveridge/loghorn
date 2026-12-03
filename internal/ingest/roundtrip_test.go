@@ -3,6 +3,7 @@ package ingest
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -30,13 +31,12 @@ func TestCompactRecord(t *testing.T) {
 			"---\nseverity: 500\nmessage: boom",
 		},
 		{
-			// Superseded by the "--" rule below: without that lead, replay can't
-			// re-group this, so it must collapse rather than stay multi-line.
-			// See TestCompactRecordCollapsesUnregroupableNewlines for the case
-			// this is standing in for.
-			"multi-line non-json without a --- lead is collapsed",
-			"Traceback:\n  at handler",
-			"Traceback:   at handler",
+			// Neither a "---" lead nor a stack trace: replay can't re-group
+			// this, so it must collapse rather than stay multi-line. See
+			// TestCompactRecordCollapsesUnregroupableNewlines.
+			"multi-line non-json that does not re-join is collapsed",
+			"error:\n  detail",
+			"error:   detail",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,6 +103,91 @@ func TestMultiLineRecordSurvivesTheLogFile(t *testing.T) {
 	}
 }
 
+func TestRejoins(t *testing.T) {
+	const actions = "2026-12-03T14:02:11.1234567Z "
+	for name, lines := range map[string][]string{
+		"python":            cat([]string{"ERROR:root:failed"}, pyTrace),
+		"java":              javaTrace,
+		"go":                goPanic,
+		"crlf":              suffixed("\r", pyTrace),
+		"actions prefix":    prefixed(actions, cat([]string{"INFO:root:next"}, goPanic)),
+		"header then frame": {"Traceback:", "  at handler"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			joined := joinAll(lines)
+			if len(joined) != 1 {
+				t.Fatalf("premise: the joiner gave %d records, want 1: %q", len(joined), joined)
+			}
+			if !Rejoins([]byte(joined[0])) {
+				t.Errorf("Rejoins(%q) = false", joined[0])
+			}
+		})
+	}
+	for name, rec := range map[string]string{
+		"two plain lines":           "a\nb",
+		"trace then unrelated line": nl(cat(pyTrace, []string{"INFO next"})...),
+		"single line":               "a",
+		"single frame line":         "  at handler",
+		"trailing newline":          nl(pyTrace...) + "\n",
+		"json lead":                 "{\n  at handler",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if Rejoins([]byte(rec)) {
+				t.Errorf("Rejoins(%q) = true", rec)
+			}
+		})
+	}
+}
+
+// A trace joined live and written with CompactRecord comes back from the log
+// file, through Stored, as the same records.
+func TestTraceSurvivesTheLogFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "logs")
+	w, err := logfile.Open(dir, time.Now, time.Local)
+	if err != nil {
+		t.Fatalf("logfile.Open: %v", err)
+	}
+	defer w.Close()
+
+	stream := nl(cat(
+		[]string{"starting"}, javaTrace,
+		[]string{"INFO between"}, pyTrace,
+		[]string{`{"a":1}`}, goPanic,
+		[]string{"done"},
+	)...) + "\n"
+
+	var live []string
+	j := NewJoiner(func(rec []byte) {
+		live = append(live, string(rec))
+		if err := w.Write(CompactRecord(rec)); err != nil {
+			t.Errorf("Write: %v", err)
+		}
+	}, 0)
+	if err := Records(strings.NewReader(stream), config.FormatAuto, j.Add); err != nil {
+		t.Fatalf("Records: %v", err)
+	}
+	j.Close()
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if len(live) != 6 {
+		t.Fatalf("premise: live gave %d records, want 6: %q", len(live), live)
+	}
+
+	f, err := os.Open(filepath.Join(dir, "loghorn.log"))
+	if err != nil {
+		t.Fatalf("open stored log: %v", err)
+	}
+	defer f.Close()
+	var replayed []string
+	if err := Stored(f, func(rec []byte) { replayed = append(replayed, string(rec)) }); err != nil {
+		t.Fatalf("Stored: %v", err)
+	}
+	if !reflect.DeepEqual(replayed, live) {
+		t.Fatalf("replay:\ngot:  %q\nwant: %q", replayed, live)
+	}
+}
+
 // A record that cannot be re-grouped on replay must not reach the file
 // multi-line. The fragment a Ctrl-C'd tail leaves behind is invalid JSON, so
 // compaction can't help it and only newline collapsing keeps the file's
@@ -123,9 +208,28 @@ func TestCompactRecordCollapsesUnregroupableNewlines(t *testing.T) {
 			"---\nseverity: 500\nmessage: boom",
 		},
 		{
-			"multi-line non-json without a --- lead is collapsed",
+			// Indented, but no frame shape: no joiner would build it.
+			"multi-line non-json that does not re-join is collapsed",
+			"error:\n  detail",
+			"error:   detail",
+		},
+		{
+			// "  at handler" has a frame's shape, so a joiner rebuilds this as
+			// a header and its frame, and a replay re-groups it.
+			"header and frame keep their newlines",
 			"Traceback:\n  at handler",
-			"Traceback:   at handler",
+			"Traceback:\n  at handler",
+		},
+		{
+			"python traceback keeps its newlines",
+			nl(pyTrace...),
+			nl(pyTrace...),
+		},
+		{
+			// Its lines come back as two records, so it can't stay multi-line.
+			"trace with an unrelated line after it is collapsed",
+			nl(cat(pyTrace, []string{"INFO next"})...),
+			strings.Join(cat(pyTrace, []string{"INFO next"}), " "),
 		},
 		{
 			"crlf leaves no stray carriage return",
