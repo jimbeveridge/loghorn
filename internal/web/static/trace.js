@@ -5,7 +5,7 @@
 
 import { copyButton, copyTableBar } from "./copy.js";
 import { makeSplit } from "./split.js";
-import { back, navState, syncNav } from "./nav.js";
+import { back, currentCrumbs, goTo, navState, syncNav } from "./nav.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -16,6 +16,7 @@ const tv = {
   data: null,
   selected: null, // node id
   collapsed: new Set(), // node ids
+  focus: "", // the node id whose subtree alone is shown, else ""
   logs: "tree",
   critical: false,
   sort: { col: -1, key: "", dir: 1 }, // self-time table; key "" is the order served
@@ -25,6 +26,7 @@ const tv = {
 let traceSeq = 0; // the newest openTrace; older answers are dropped
 let loadingSeq = 0; // the openTrace waiting for its answer, else 0
 let byId = new Map(); // node id -> node of tv.data
+let svcColor = new Map(); // service -> colour index, set by renderTrace
 let kidsOf = new Map(); // node id -> child nodes, in order
 let restoreParams = null; // the page URL's {trace, span}, until restored
 
@@ -63,17 +65,21 @@ function selectedNode() {
 export function traceURLParams() {
   let trace = "";
   let span = "";
+  let focus = "";
   if (isOpen()) {
     trace = tv.data.traceId;
     const n = selectedNode();
     if (n && n.kind === "span") span = n.id;
+    focus = tv.focus;
   } else if (restoreParams) {
     trace = restoreParams.trace || "";
     span = restoreParams.span || "";
+    focus = restoreParams.focus || "";
   }
   if (!trace) return "";
   let s = "&trace=" + encodeURIComponent(trace);
   if (span) s += "&span=" + encodeURIComponent(span);
+  if (focus) s += "&focus=" + encodeURIComponent(focus);
   return s;
 }
 
@@ -92,6 +98,11 @@ function writeURL(push) {
   const url = urlWith(traceURLParams());
   const n = selectedNode();
   const crumb = { kind: "trace", trace: tv.data ? tv.data.traceId : "", span: n && n.kind === "span" ? n.id : "" };
+  if (tv.focus) {
+    const f = byId.get(tv.focus);
+    crumb.focus = tv.focus;
+    crumb.focusName = f ? f.name || "" : "";
+  }
   if (push) history.pushState(navState(crumb, true), "", url);
   else history.replaceState(navState(crumb, false), "", url);
   syncNav();
@@ -99,7 +110,7 @@ function writeURL(push) {
 
 function urlParams() {
   const p = new URLSearchParams(location.search);
-  return { trace: p.get("trace") || "", span: p.get("span") || "" };
+  return { trace: p.get("trace") || "", span: p.get("span") || "", focus: p.get("focus") || "" };
 }
 
 export function initTrace(deps) {
@@ -108,6 +119,10 @@ export function initTrace(deps) {
   if (p.trace || p.span) restoreParams = p;
   $("trace-close").addEventListener("click", closeTrace);
   $("trace-reload").addEventListener("click", reloadTrace);
+  $("trace-focus").addEventListener("click", () => {
+    if (tv.focus) unfocus();
+    else focusOn(tv.selected);
+  });
   $("trace-agg").addEventListener("click", () => {
     const root = operationRoot(tv.data);
     if (root && d.openAggregate) d.openAggregate({ name: root.name || "", service: root.service || "" });
@@ -183,7 +198,10 @@ export function initTrace(deps) {
   });
   window.addEventListener("popstate", () => {
     const q = urlParams();
-    if (q.trace || q.span) {
+    if (isOpen() && q.trace && q.trace === tv.data.traceId) {
+      ++traceSeq; // a pending load of another trace must not cover this one
+      showEntry(q); // the same trace, focused or not: no need to fetch it again
+    } else if (q.trace || q.span) {
       openTrace(q, { push: false });
     } else {
       ++traceSeq;
@@ -215,7 +233,7 @@ export function restoreTraceFromURL() {
 // openTrace loads a trace by trace ID, or by span ID (which also selects that
 // span), and shows it in place of the table. push adds a history entry; else
 // the current one is replaced. A newer call supersedes this one.
-export async function openTrace({ trace, span }, { push = true } = {}) {
+export async function openTrace({ trace, span, focus }, { push = true } = {}) {
   const mine = ++traceSeq;
   if (d.cancelAggregate) d.cancelAggregate(); // a pending aggregate must not cover this view
   const q = trace ? "trace=" + encodeURIComponent(trace) : "span=" + encodeURIComponent(span || "");
@@ -245,6 +263,9 @@ export async function openTrace({ trace, span }, { push = true } = {}) {
     sel = byId.get(norm) || byId.get(span) || byId.get("missing:" + norm) || null;
   }
   else if (same && prev && byId.has(prev)) sel = byId.get(prev);
+  tv.focus = focusable(focus) ? focus : "";
+  if (tv.focus) tv.collapsed.delete(tv.focus);
+  if (sel && !inFocus(sel)) sel = null;
   tv.selected = sel ? sel.id : null;
   if (sel) expandAncestors(sel);
   showView();
@@ -257,7 +278,71 @@ export async function openTrace({ trace, span }, { push = true } = {}) {
 function reloadTrace() {
   if (!tv.data) return;
   const n = selectedNode();
-  openTrace({ trace: tv.data.traceId, span: n && n.kind === "span" ? n.id : "" }, { push: false });
+  openTrace({ trace: tv.data.traceId, span: n && n.kind === "span" ? n.id : "", focus: tv.focus }, { push: false });
+}
+
+// focusable reports whether id names a node the view can focus on: a span,
+// or a placeholder for one, that has children.
+function focusable(id) {
+  const n = id ? byId.get(id) : null;
+  return !!n && (n.kind === "span" || n.kind === "missing") && (n.children || 0) > 0;
+}
+
+// inFocus reports whether n is the focused node or under it (always true
+// with no focus).
+function inFocus(n) {
+  if (!tv.focus) return true;
+  for (let p = n; p; p = byId.get(p.parent)) if (p.id === tv.focus) return true;
+  return false;
+}
+
+// focusOn shows only the subtree of node id, its time axis spanning that
+// node, as a new history entry (Back returns to the whole trace).
+function focusOn(id) {
+  if (!focusable(id) || tv.focus === id) return;
+  tv.focus = id;
+  tv.selected = id;
+  tv.collapsed.delete(id);
+  renderTrace();
+  selectNode(id, { push: true });
+  $("trace-pane").scrollTop = 0;
+}
+
+// unfocus shows the whole trace: Back to the nearest entry below that shows
+// this trace unfocused, else (a deep link or reload of a focused view, which
+// has nothing below it) the current entry is rewritten without the focus.
+function unfocus() {
+  const cs = currentCrumbs();
+  for (let k = cs.length - 2; k >= 0; k--) {
+    const c = cs[k];
+    if (c.kind !== "trace") break;
+    if (c.trace === tv.data.traceId && !c.focus) {
+      goTo(k);
+      return;
+    }
+  }
+  tv.focus = "";
+  renderTrace();
+  writeURL(false);
+}
+
+// showEntry shows the loaded trace as history entry q names it (Back and
+// Forward between the whole trace and a focus on one of its spans).
+function showEntry(q) {
+  tv.focus = focusable(q.focus) ? q.focus : "";
+  if (tv.focus) tv.collapsed.delete(tv.focus);
+  const norm = String(q.span || "").trim().toLowerCase();
+  let sel = norm ? byId.get(norm) || byId.get("missing:" + norm) || null : null;
+  if (sel && !inFocus(sel)) sel = null;
+  if (!sel && tv.selected && byId.has(tv.selected) && inFocus(byId.get(tv.selected))) sel = byId.get(tv.selected);
+  tv.selected = sel ? sel.id : null;
+  if (sel) expandAncestors(sel);
+  renderTrace();
+  if (sel) selectNode(sel.id, { scroll: true });
+  else {
+    $("trace-detail").replaceChildren();
+    syncNav();
+  }
 }
 
 // closeTrace returns to the view under this one, or the results (see
@@ -287,6 +372,7 @@ function hideView() {
   }
   tv.data = null;
   tv.selected = null;
+  tv.focus = "";
   byId = new Map();
   kidsOf = new Map();
   $("trace-rows").replaceChildren();
@@ -335,14 +421,27 @@ function expandAncestors(n) {
 
 // visibleNodes are the nodes, in tree order, that get a row: shown kinds
 // whose ancestors are all expanded.
+// With a focus, only the focused node and its subtree, as copies whose depth
+// counts from the focused node.
 function visibleNodes() {
   const out = [];
   let skipBelow = Infinity; // depth of a collapsed node whose subtree is skipped
-  for (const n of tv.data.nodes || []) {
+  let nodes = tv.data.nodes || [];
+  let base = 0;
+  if (tv.focus) {
+    const i = nodes.findIndex((n) => n.id === tv.focus);
+    if (i >= 0) {
+      base = nodes[i].depth;
+      let j = i + 1;
+      while (j < nodes.length && nodes[j].depth > base) j++;
+      nodes = nodes.slice(i, j);
+    }
+  }
+  for (const n of nodes) {
     if (n.depth > skipBelow) continue;
     skipBelow = Infinity;
     if (!shown(n)) continue;
-    out.push(n);
+    out.push(base ? { ...n, depth: n.depth - base } : n);
     if (tv.collapsed.has(n.id)) skipBelow = n.depth;
   }
   return out;
@@ -371,6 +470,7 @@ function findMatches() {
   if (!q || !tv.data) return [];
   const out = [];
   for (const n of tv.data.nodes || []) {
+    if (tv.focus && !inFocus(n)) continue;
     let text = "";
     if (n.kind === "span") text = n.name;
     else if (n.kind === "log" && tv.logs === "tree") text = n.message;
@@ -438,9 +538,26 @@ function renderTrace() {
     runFirst.set(r.first, r);
     for (const id of r.spans || []) runOf.set(id, r);
   }
-  const D = Math.max(data.durationMs || 0, 0.001);
+  // The time window: the whole trace, or the focused node.
+  const fnode = tv.focus ? byId.get(tv.focus) : null;
+  let t0 = 0;
+  let span = data.durationMs || 0;
+  if (fnode) {
+    // The subtree's extent: a child may start before or end after the span.
+    t0 = fnode.startMs || 0;
+    let t1 = t0 + (fnode.durationMs || 0);
+    for (const n of data.nodes || []) {
+      if (!inFocus(n)) continue;
+      t0 = Math.min(t0, n.startMs || 0);
+      t1 = Math.max(t1, (n.startMs || 0) + (n.durationMs || 0));
+    }
+    span = t1 - t0;
+  }
+  const D = Math.max(span, 0.001);
   const services = data.services || [];
   const multi = services.length > 1;
+  // svcColor gives each service of a multi-service trace a colour index.
+  svcColor = new Map(services.map((s, i) => [s, i]));
 
   // header
   const head = $("trace-head");
@@ -459,6 +576,17 @@ function renderTrace() {
     plural(data.spanCount || 0, "span") + " · " + plural(data.logCount || 0, "log") +
     (data.eventCount ? " · " + plural(data.eventCount, "event") : "") + " · " + plural(services.length, "service")));
   if (data.truncated) head.append(d.el("span", "trace-note", "showing the first 10000 spans, logs and events"));
+  if (fnode) {
+    const f = d.el("span", "trace-focus-note", "focused on " + (fnode.name || fnode.id) + " · " +
+      fmtMs(fnode.durationMs || 0) + " from +" + fmtMs(fnode.startMs || 0));
+    f.title = "only this span's subtree; the axis spans it. Whole trace (or Back) shows every span.";
+    head.append(f);
+  }
+  const sel = selectedNode();
+  const fb = $("trace-focus");
+  fb.textContent = tv.focus ? "Whole trace" : "Focus on span";
+  fb.disabled = !tv.focus && !(sel && focusable(sel.id));
+  fb.title = tv.focus ? "show every span of the trace again" : "show only the selected span and its subtree, the axis spanning it";
 
   // legend: only the groups present
   const present = new Set();
@@ -470,6 +598,16 @@ function renderTrace() {
     const item = d.el("span", "legend-item");
     item.append(d.el("span", "legend-swatch bar-" + g), d.el("span", "", g));
     legend.append(item);
+  }
+  if (multi) {
+    legend.append(d.el("span", "legend-sep"));
+    for (const s of services) {
+      const item = d.el("span", "legend-item");
+      const sw = d.el("span", "legend-swatch svc-swatch");
+      paintService(sw, s);
+      item.append(sw, d.el("span", "", s));
+      legend.append(item);
+    }
   }
 
   // grid columns and gridlines
@@ -484,7 +622,7 @@ function renderTrace() {
   if (multi) axis.append(d.el("div"));
   const track = d.el("div", "ax-track");
   // A zero-length trace (one log line) gets only the 0 label.
-  const end = data.durationMs > 0 ? D * (1 + 1e-9) : 0;
+  const end = span > 0 ? D * (1 + 1e-9) : 0;
   for (let i = 0; i * step <= end; i++) {
     const pct = ((i * step) / D) * 100;
     const lab = d.el("span", "ax-label", fmtMs(i * step));
@@ -499,7 +637,7 @@ function renderTrace() {
   const vis = visibleNodes();
   const guides = treeGuides(vis);
   const rows = vis.map((n, i) => {
-    const row = traceRow(n, guides[i], { D, multi, run: runFirst.get(n.id), inRun: runOf.has(n.id) });
+    const row = traceRow(n, guides[i], { D, t0, multi, run: runFirst.get(n.id), inRun: runOf.has(n.id) });
     if (matched.has(n.id)) row.classList.add("match");
     return row;
   });
@@ -620,10 +758,45 @@ function renderSelfTable() {
   box.append(head2, table);
 }
 
+// SVC_COLORS is how many service colours there are before they repeat: two
+// bands of 8 hues, the second band offset half a step and darker (see .svc in
+// app.css).
+const SVC_COLORS = 16;
+
+// svcHue is the hue of colour index i. Within a band, consecutive indexes are
+// 135° apart, so the first services of a trace never get neighbouring hues.
+export function svcHue(i) {
+  i %= SVC_COLORS;
+  return (((i * 3) % 8) * 45 + (i >= 8 ? 22.5 : 0) + 25) % 360;
+}
+
+// paintService sets el's --svc colour (.svc in app.css) to service's colour.
+function paintService(el, service) {
+  const i = (svcColor.get(service) || 0) % SVC_COLORS;
+  el.classList.add("svc");
+  if (i >= 8) el.classList.add("svc-b");
+  el.style.setProperty("--svc-h", svcHue(i) + "deg");
+}
+
+// svcOfParent is the service of n's nearest ancestor that has one, else "".
+function svcOfParent(n) {
+  for (let p = byId.get(n.parent); p; p = byId.get(p.parent)) if (p.service) return p.service;
+  return "";
+}
+
+// svcHop reports whether span n is where the trace enters another service:
+// its nearest ancestor with a service belongs to a different one (typically a
+// client span calling this server span).
+function svcHop(n) {
+  if (n.kind !== "span" || !n.service) return false;
+  const p = svcOfParent(n);
+  return p !== "" && p !== n.service;
+}
+
 // traceRow is one grid row of node n. guides are the connector cells, one per
 // depth level below the root: "v" (a line), "" (blank), and last "tee" or
 // "end" for the node's own elbow.
-function traceRow(n, guides, { D, multi, run, inRun }) {
+function traceRow(n, guides, { D, t0, multi, run, inRun }) {
   const row = d.el("div", "trace-row");
   row.dataset.id = n.id;
   if (n.kind === "missing") row.classList.add("missing");
@@ -672,6 +845,12 @@ function traceRow(n, guides, { D, multi, run, inRun }) {
   const label = d.el("span", "tr-label", text);
   label.title = isLog ? msg : isEvent ? (n.name || "") + (msg ? "\n" + msg : "") : text;
   name.append(label);
+  if (n.skewMs) {
+    const chip = d.el("span", "skew-chip", "clock " + (n.skewMs > 0 ? "+" : "−") + fmtMs(Math.abs(n.skewMs)));
+    chip.title = "this service's clock disagrees with its caller's: this span and everything under it moved " +
+      fmtMs(Math.abs(n.skewMs)) + (n.skewMs > 0 ? " later" : " earlier") + " to sit inside the calling span. The detail shows the times as recorded.";
+    name.append(chip);
+  }
   if (run) {
     const chip = d.el("span", "serial-chip", run.count + " serial queries, " + fmtMs(run.wallMs));
     chip.title = "these " + run.count + " queries ran one after another, not at the same time";
@@ -679,12 +858,22 @@ function traceRow(n, guides, { D, multi, run, inRun }) {
   }
   row.append(name);
 
-  if (multi) row.append(d.el("div", "tr-svc", n.service || ""));
+  if (multi) {
+    const svc = d.el("div", "tr-svc", n.service || "");
+    if (n.service) {
+      paintService(row, n.service);
+      if (svcHop(n)) {
+        row.classList.add("svc-hop");
+        svc.title = "called from " + svcOfParent(n);
+      }
+    }
+    row.append(svc);
+  }
 
   const cell = d.el("div", "tr-bar");
   if (isLog || isEvent) {
     const mark = d.el("span", isEvent ? "tmark emark" + (n.error ? " err" : "") : "tmark");
-    mark.style.left = (Math.max(n.startMs || 0, 0) / D) * 100 + "%";
+    mark.style.left = (Math.max((n.startMs || 0) - t0, 0) / D) * 100 + "%";
     mark.title = (isEvent ? n.name || "event" : n.severity || "") + " · " + fmtMs(n.startMs || 0);
     cell.append(mark);
     row.append(cell);
@@ -695,10 +884,10 @@ function traceRow(n, guides, { D, multi, run, inRun }) {
   for (const t of n.eventTicks || []) ticks.push([t.ms, "ttick etick" + (t.error ? " err" : "")]);
   for (const [ms, cls] of ticks) {
     const tick = d.el("span", cls);
-    tick.style.left = (Math.max(ms, 0) / D) * 100 + "%";
+    tick.style.left = (Math.max(ms - t0, 0) / D) * 100 + "%";
     cell.append(tick);
   }
-  const start = Math.max(n.startMs || 0, 0);
+  const start = Math.max((n.startMs || 0) - t0, 0);
   const dur = Math.max(n.durationMs || 0, 0);
   const left = (start / D) * 100;
   const bar = d.el("span", "tbar " + (n.kind === "missing" ? "bar-missing" : "bar-" + typeGroup(n.type)));
@@ -724,7 +913,7 @@ function traceRow(n, guides, { D, multi, run, inRun }) {
 
 // selectNode highlights node id's row, shows its record below the grid and
 // puts it in the URL. scroll expands its ancestors and scrolls it into view.
-function selectNode(id, { scroll = false } = {}) {
+function selectNode(id, { scroll = false, push = false } = {}) {
   const n = byId.get(id);
   if (!n) return;
   tv.selected = id;
@@ -742,12 +931,14 @@ function selectNode(id, { scroll = false } = {}) {
     r.classList.toggle("selected", on);
     if (on) rowEl = r;
   }
-  writeURL(false);
+  writeURL(push);
+  const fb = $("trace-focus");
+  if (!tv.focus) fb.disabled = !focusable(id);
 
   // A fresh box per selection: a slow fill for an earlier row writes into a
   // detached box instead of over this one.
   const detailBox = d.el("div");
-  $("trace-detail").replaceChildren(detailBox);
+  $("trace-detail").replaceChildren(...(n.kind === "span" && n.seq ? [spanLinks(n)] : []), detailBox);
   $("trace-lower").scrollTop = 0; // the new detail, not the self-time table below it
   if (n.kind === "missing") {
     detailBox.append(
@@ -762,6 +953,32 @@ function selectNode(id, { scroll = false } = {}) {
     d.fillRecordDetail(detailBox, n.seq, { recordOpen: false });
   }
   if (scroll && rowEl) rowEl.scrollIntoView({ block: "center" });
+}
+
+// spanLinks is the line above a span's detail: Focus on it (when it has
+// children) and a link to the table listing this trace's spans of its service.
+function spanLinks(n) {
+  const p = d.el("p", "span-links");
+  if (focusable(n.id) && tv.focus !== n.id) {
+    const b = d.el("button", "link-btn", "Focus on this span");
+    b.type = "button";
+    b.title = "show only this span and its subtree, the axis spanning it";
+    b.addEventListener("click", () => focusOn(n.id));
+    p.append(b);
+  }
+  const svc = n.service || "";
+  const q = {
+    stream: "*",
+    service: svc || "*",
+    range: { from: "all", to: "now" },
+    filters: [{ field: "trace_id", op: "=", values: [tv.data.traceId] }],
+    view: "samples",
+  };
+  const a = d.el("a", "", svc ? "This trace's " + svc + " spans in the table" : "This trace's spans in the table");
+  a.href = "?q=" + encodeURIComponent(JSON.stringify(q));
+  a.title = "list every span of this trace" + (svc ? " that " + svc + " recorded" : "") + ", with the sidebar set to " + (svc || "all services");
+  p.append(a);
+  return p;
 }
 
 // eventDetail fills box with a span event: its name, time, parent span (a

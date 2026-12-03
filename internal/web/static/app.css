@@ -46,6 +46,11 @@
   --trace-gen_ai: var(--series-5);
   --trace-span: var(--series-6);
   --trace-missing: var(--series-other);
+  /* Services in a multi-service trace: 16 OKLCH colours, 8 hues at two
+     lightnesses (trace.js svcHue sets the hue). */
+  --svc-l1: 0.62;
+  --svc-l2: 0.46;
+  --svc-c: 0.15;
   /* SQL and JSON colours: vivid hues, kept readable on --bg. */
   --sql-kw: #7c3aed;
   --sql-type: #0077e6;
@@ -84,6 +89,8 @@
     --series-9: #2a9fc0;
     --series-10: #a88a10;
     --series-other: #7d7b75;
+    --svc-l1: 0.74;
+    --svc-l2: 0.58;
     /* Heatmap: the same blue ramp, dark (near the surface) to light. */
     --heat-1: #184f95;
     --heat-2: #2a78d6;
@@ -446,7 +453,16 @@ td .muted { color: var(--muted); }
 .trace-row.selected, .trace-row.selected:hover { background: color-mix(in srgb, var(--accent) 24%, var(--bg)); box-shadow: inset 4px 0 var(--accent); }
 .trace-row.selected .tr-label { font-weight: 600; }
 .tr-name { display: flex; align-items: stretch; min-width: 0; overflow: hidden; padding-right: 8px; }
-.tr-svc { align-self: center; padding-right: 12px; color: var(--muted); white-space: nowrap; }
+.tr-svc { align-self: stretch; display: flex; align-items: center; padding: 0 12px 0 6px; color: var(--muted); white-space: nowrap; border-left: 3px solid var(--svc, transparent); }
+/* Service colours: a stripe down the service column groups each service's
+   rows; a rule above a row marks where the trace enters another service. */
+.svc { --svc: oklch(var(--svc-l1) var(--svc-c) var(--svc-h)); }
+.svc.svc-b { --svc: oklch(var(--svc-l2) var(--svc-c) var(--svc-h)); }
+.svc-swatch { background: var(--svc); }
+.trace-row.svc-hop { box-shadow: inset 0 2px var(--svc); }
+.trace-row.svc-hop .tr-svc { color: var(--fg); font-weight: 600; }
+.trace-row.selected.svc-hop { box-shadow: inset 4px 0 var(--accent), inset 0 2px var(--svc); }
+.legend-sep { width: 1px; align-self: stretch; background: var(--line); }
 .tr-label { align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trace-row.missing .tr-label { color: var(--muted); font-style: italic; }
 .tg, .tw-pad { flex: none; width: 14px; position: relative; }
@@ -488,6 +504,11 @@ td .muted { color: var(--muted); }
 .trace-detail .ev-pre { margin: 2px 0 6px 1.5em; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; overflow-x: auto; white-space: pre; font-size: 12px; }
 .trace-row.match .tr-label { background: var(--match-bg, rgba(255, 213, 0, 0.35)); border-radius: 2px; }
 .serial-chip { align-self: center; flex: none; margin-left: 8px; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 16px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.skew-chip { align-self: center; flex: none; margin-left: 8px; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 16px; border: 1px solid var(--svc, var(--line)); color: var(--fg); white-space: nowrap; }
+.span-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 8px; font-size: 12.5px; }
+.link-btn { padding: 0; border: none; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.trace-focus-note { color: var(--accent); }
 #trace-critical[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .critical-on .trace-row:not(.crit) .tbar { opacity: 0.25; }
 .trace-self { margin-top: 12px; }

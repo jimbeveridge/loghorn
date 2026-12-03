@@ -30,7 +30,11 @@ export function initNav(deps) {
 // names none.
 function crumbFromURL() {
   const p = new URLSearchParams(location.search);
-  if (p.get("trace") || p.get("span")) return { kind: "trace", trace: p.get("trace") || "", span: p.get("span") || "" };
+  if (p.get("trace") || p.get("span")) {
+    const c = { kind: "trace", trace: p.get("trace") || "", span: p.get("span") || "" };
+    if (p.get("focus")) c.focus = p.get("focus");
+    return c;
+  }
   if (p.get("agg")) return { kind: "agg", name: p.get("agg"), service: p.get("aggsvc") || "" };
   return null;
 }
@@ -60,7 +64,9 @@ export function navState(crumb, push) {
 function crumbParams(c) {
   const enc = encodeURIComponent;
   if (!c) return "";
-  if (c.kind === "trace") return (c.trace ? "&trace=" + enc(c.trace) : "") + (c.span ? "&span=" + enc(c.span) : "");
+  if (c.kind === "trace") {
+    return (c.trace ? "&trace=" + enc(c.trace) : "") + (c.span ? "&span=" + enc(c.span) : "") + (c.focus ? "&focus=" + enc(c.focus) : "");
+  }
   return "&agg=" + enc(c.name || "") + (c.service ? "&aggsvc=" + enc(c.service) : "");
 }
 
@@ -109,12 +115,14 @@ function clip(s, n) {
 // crumbLabel is the short name of crumb c (-1: the results).
 function crumbLabel(c) {
   if (!c) return d.rootLabel();
+  if (c.kind === "trace" && c.focus) return "Focus " + clip(c.focusName || shortId(c.focus), 40);
   if (c.kind === "trace") return c.trace ? "Trace " + shortId(c.trace) : "Span " + shortId(c.span);
   return "Σ " + clip(c.name || "(unnamed)", 40);
 }
 
 function crumbTitle(c) {
   if (!c) return "the query results; the sidebar's controls apply to them";
+  if (c.kind === "trace" && c.focus) return "span " + (c.focusName ? c.focusName + " (" + c.focus + ")" : c.focus) + " of trace " + c.trace;
   if (c.kind === "trace") return c.trace ? "trace " + c.trace : "span " + c.span;
   return "aggregate of operation " + (c.name || "(unnamed)") + (c.service ? " in " + (c.service === "*" ? "every service" : c.service) : "");
 }
