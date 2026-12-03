@@ -402,3 +402,65 @@ func TestEventsDoNotChangeAnalysis(t *testing.T) {
 		t.Error("child is not on the critical path")
 	}
 }
+
+// hop is a span of service svc with OTel kind kind.
+func hop(seq int, id, parent, kind, svc string, startMs, endMs int) record.Record {
+	r := span(seq, id, parent, id, startMs, endMs)
+	r.Fields["kind"] = kind
+	r.Fields["service.name"] = svc
+	return r
+}
+
+func TestBuildFixesClockSkew(t *testing.T) {
+	recs := []record.Record{
+		hop(1, "root", "", "server", "api", 0, 100),
+		hop(2, "call", "root", "client", "api", 10, 50), // 40 ms
+		// pricing's clock runs 1 s ahead: its server span (20 ms) and child
+		// start at 1015 instead of fitting inside the call.
+		hop(3, "srv", "call", "server", "pricing", 1015, 1035),
+		hop(4, "db", "srv", "CLIENT", "pricing", 1020, 1030),
+		{Seq: 5, Time: ts(1025), Fields: map[string]any{"trace_id": t1, "span_id": "srv", "message": "in srv"}},
+	}
+	tr, _ := Build(recs, t1, Limit)
+	// Centred: (40 - 20) / 2 = 10 ms after the call's start.
+	if n := byID(tr, "srv"); n.StartMs != 20 || n.DurationMs != 20 || n.SkewMs != -995 {
+		t.Errorf("srv start %v duration %v skew %v", n.StartMs, n.DurationMs, n.SkewMs)
+	}
+	if n := byID(tr, "db"); n.StartMs != 25 || n.SkewMs != 0 {
+		t.Errorf("db start %v skew %v", n.StartMs, n.SkewMs)
+	}
+	if n := byID(tr, "log:5"); n.StartMs != 30 {
+		t.Errorf("log start %v", n.StartMs)
+	}
+	if tr.DurationMs != 100 {
+		t.Errorf("duration %v", tr.DurationMs)
+	}
+}
+
+func TestBuildClockSkewLeavesFittingAndSameService(t *testing.T) {
+	recs := []record.Record{
+		hop(1, "call", "", "client", "api", 0, 40),
+		hop(2, "fits", "call", "server", "pricing", 5, 35),
+		hop(3, "call2", "", "client", "api", 50, 60),
+		hop(4, "same", "call2", "server", "api", 70, 75), // same service: one clock
+		hop(5, "call3", "", "internal", "api", 80, 90),
+		hop(6, "notclient", "call3", "server", "pricing", 95, 99),
+	}
+	tr, _ := Build(recs, t1, Limit)
+	for id, want := range map[string]float64{"fits": 5, "same": 70, "notclient": 95} {
+		if n := byID(tr, id); n.StartMs != want || n.SkewMs != 0 {
+			t.Errorf("%s start %v skew %v; want %v unmoved", id, n.StartMs, n.SkewMs, want)
+		}
+	}
+}
+
+func TestBuildClockSkewLongerServerAlignsStart(t *testing.T) {
+	recs := []record.Record{
+		hop(1, "call", "", "client", "api", 100, 110),
+		hop(2, "srv", "call", "server", "pricing", 50, 80), // 30 ms, longer than the call
+	}
+	tr, _ := Build(recs, t1, Limit)
+	if n := byID(tr, "srv"); n.StartMs != 0 || n.SkewMs != 50 || tr.Start != ts(100) {
+		t.Errorf("srv start %v skew %v; trace start %v", n.StartMs, n.SkewMs, tr.Start)
+	}
+}

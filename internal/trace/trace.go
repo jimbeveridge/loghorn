@@ -65,6 +65,7 @@ type Node struct {
 	Severity   string         `json:"severity,omitempty"`   // logs
 	Message    string         `json:"message,omitempty"`    // logs: message, else msg, else raw; exception events: "type: message"
 	Time       string         `json:"time,omitempty"`       // events: the time as stored
+	SkewMs     float64        `json:"skewMs,omitempty"`     // spans: the clock correction applied here (see fixSkew)
 	Attributes map[string]any `json:"attributes,omitempty"` // events
 }
 
@@ -119,6 +120,7 @@ func Find(recs []record.Record, spanID string) string {
 type item struct {
 	Node
 	start, end time.Time // real times; zero for a placeholder until extents
+	spanKind   string    // spans: the OTel kind, lower case ("server", "client", ...)
 	kids       []*item
 	placed     bool
 }
@@ -193,13 +195,6 @@ func Build(recs []record.Record, traceID string, limit int) (Trace, bool) {
 	}
 	out.SpanCount, out.LogCount, out.EventCount = len(spanItems), len(logItems), len(eventItems)
 
-	// Trace start: the earliest real time.
-	for _, it := range append(append(append([]*item{}, spanItems...), logItems...), eventItems...) {
-		if !it.start.IsZero() && (out.Start.IsZero() || it.start.Before(out.Start)) {
-			out.Start = it.start
-		}
-	}
-
 	// Link.
 	missing := map[string]*item{}
 	placeholder := func(id string) *item {
@@ -244,9 +239,17 @@ func Build(recs []record.Record, traceID string, limit int) (Trace, bool) {
 		phs = append(phs, ph)
 	}
 	sort.Slice(phs, func(i, j int) bool { return phs[i].ID < phs[j].ID })
+	fixSkew(append(append([]*item{}, tops...), phs...))
 	for _, ph := range phs {
 		extents(ph)
 		tops = append(tops, ph)
+	}
+
+	// Trace start: the earliest real time.
+	for _, it := range append(append(append([]*item{}, spanItems...), logItems...), eventItems...) {
+		if !it.start.IsZero() && (out.Start.IsZero() || it.start.Before(out.Start)) {
+			out.Start = it.start
+		}
 	}
 
 	// Offsets from Start.
@@ -333,6 +336,59 @@ func Build(recs []record.Record, traceID string, limit int) (Trace, bool) {
 	return out, true
 }
 
+// fixSkew corrects clock skew between services, as Jaeger does. Where a server
+// span is the child of a client span of another service and does not fit
+// inside it, the server span moves, with everything under it, to sit centred
+// in the client span (or, when it is the longer one, to start with it); its
+// SkewMs records the move. Shifts add up down the tree. roots are the nodes
+// to walk from; spans in a parent cycle are not reached and keep their times.
+func fixSkew(roots []*item) {
+	seen := map[*item]bool{}
+	var walk func(it *item, shift time.Duration)
+	walk = func(it *item, shift time.Duration) {
+		if seen[it] {
+			return
+		}
+		seen[it] = true
+		if shift != 0 && !it.start.IsZero() {
+			it.start, it.end = it.start.Add(shift), it.end.Add(shift)
+		}
+		for _, k := range it.kids {
+			d := shift
+			if k.Kind == KindSpan && !seen[k] {
+				if delta := skew(it, k, shift); delta != 0 {
+					k.SkewMs = finite(float64(delta) / float64(time.Millisecond))
+					d += delta
+				}
+			}
+			walk(k, d)
+		}
+	}
+	for _, it := range roots {
+		walk(it, 0)
+	}
+}
+
+// skew is how far child (a span whose times are still off by shift) must move
+// to fit inside parent (already moved), or 0 when it fits or the pair is not a
+// client span calling a server span of another service.
+func skew(parent, child *item, shift time.Duration) time.Duration {
+	if parent.Kind != KindSpan || parent.spanKind != "client" || child.spanKind != "server" ||
+		parent.Service == "" || child.Service == "" || parent.Service == child.Service ||
+		parent.start.IsZero() || child.start.IsZero() {
+		return 0
+	}
+	cs, ce := child.start.Add(shift), child.end.Add(shift)
+	if !cs.Before(parent.start) && !ce.After(parent.end) {
+		return 0
+	}
+	pd, cd := parent.end.Sub(parent.start), ce.Sub(cs)
+	if cd > pd {
+		return parent.start.Sub(cs)
+	}
+	return parent.start.Add((pd - cd) / 2).Sub(cs)
+}
+
 // extents gives a placeholder the span of its descendants' times.
 func extents(ph *item) {
 	seen := map[*item]bool{ph: true}
@@ -362,6 +418,8 @@ func spanItem(r *record.Record, sid string) *item {
 	it := &item{Node: Node{ID: sid, Kind: KindSpan, Seq: r.Seq}}
 	it.Name, _ = f["name"].(string)
 	it.Type, _ = f["span.type"].(string)
+	k, _ := f["kind"].(string)
+	it.spanKind = strings.ToLower(k)
 	it.Service = service(r)
 	s, _ := f["status"].(string)
 	it.Error = s == "error"
