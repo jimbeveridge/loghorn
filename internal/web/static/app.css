@@ -167,6 +167,16 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .detail-sec > summary { font: 600 12px system-ui, sans-serif; color: var(--muted); margin: 6px 0 4px; cursor: pointer; user-select: none; }
 .detail-sec > summary:hover { color: var(--fg); }
 .detail pre { margin: 0 0 8px; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; overflow-x: auto; white-space: pre; font-size: 12px; }
+/* A record's context: its neighbours in the run, the record itself marked. */
+.ctx-row { display: flex; align-items: baseline; gap: 8px; padding: 1px 4px; font-size: 12px; border-radius: 3px; }
+.ctx-row.clickable { cursor: pointer; }
+.ctx-row.clickable:hover { background: var(--line); }
+.ctx-row.anchor { background: var(--line); border-left: 3px solid var(--accent); font-weight: 600; }
+.ctx-time { flex: none; color: var(--muted); font-family: ui-monospace, monospace; }
+.ctx-row .sev { flex: none; }
+.ctx-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ctx-detail { margin: 2px 0 6px 16px; }
+.ctx-more { display: block; margin: 2px 0; font-size: 11px; padding: 0 8px; color: var(--muted); }
 /* The header: the title, then the result's counts and its actions, the
    favorite heart last. */
 .top { align-items: center; }
