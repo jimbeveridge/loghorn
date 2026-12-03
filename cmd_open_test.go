@@ -150,3 +150,16 @@ func TestOpenViewUsesTheInputConfig(t *testing.T) {
 		t.Fatalf("records %v; with severity = numeric the text ERROR is DEFAULT", recs)
 	}
 }
+
+func TestOpenFileFilterJoinsJavaTrace(t *testing.T) {
+	trace := "2024-05-01 10:00:00,123 ERROR [main] c.e.App - failed\njava.lang.IllegalStateException: boom\n\tat com.example.App.run(App.java:10)\n\tat com.example.Main.main(Main.java:5)"
+	p := filepath.Join(t.TempDir(), "in.log")
+	if err := os.WriteFile(p, []byte("starting\n"+trace+"\ndone\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := newServeEnv(t)
+	r := e.run(t, nil, nil, "open", "-filter", p)
+	if r.code != 0 || r.stdout != trace+"\n" {
+		t.Fatalf("code %d stdout %q, want the joined trace; stderr %q", r.code, r.stdout, r.stderr)
+	}
+}

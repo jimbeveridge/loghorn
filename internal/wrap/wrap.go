@@ -35,6 +35,7 @@ type Options struct {
 	Grace          time.Duration    // after Ctrl-C or a forwarded SIGTERM, SIGKILL the child this much later
 	Signals        <-chan os.Signal // from NotifySignals; nil = no forwarding (tests)
 	Terminal       *os.File         // a PTY child's window-size source; nil = none
+	JoinQuiet      time.Duration    // a pending stack trace is recorded after this much quiet; 0 = ingest.DefaultJoinQuiet; negative = only at the next record or the end of the stream (replays of a file)
 	Drain          time.Duration    // how long output readers get after the child is reaped; 0 = DefaultDrain
 	Countdown      io.Writer        // a terminal for the shutdown countdown; nil = none
 	Name           string           // the command's name, for the countdown
@@ -146,6 +147,9 @@ func withDefaults(o Options) Options {
 			return ingest.Records(r, config.FormatAuto, emit)
 		}
 	}
+	if o.JoinQuiet == 0 {
+		o.JoinQuiet = ingest.DefaultJoinQuiet
+	}
 	if o.Drain == 0 {
 		o.Drain = DefaultDrain
 	}
@@ -176,13 +180,22 @@ func (p *output) copy(r io.Reader, dst io.Writer) error {
 	if !p.o.Filter {
 		r = io.TeeReader(r, &passWriter{w: dst})
 	}
-	return p.o.Frame(r, p.emit)
+	// One joiner per stream, so trace lines never interleave across stdout
+	// and stderr. Close runs on every exit: a pending trace is recorded even
+	// when framing fails.
+	j := ingest.NewJoiner(p.emit, p.o.JoinQuiet)
+	defer j.Close()
+	return p.o.Frame(r, func(rec []byte) {
+		if p.o.StripANSI {
+			rec = stripANSI(rec)
+		}
+		j.Add(rec)
+	})
 }
 
+// emit records one joined record and, with Filter, prints it if important.
+// It may run on a joiner's timer goroutine.
 func (p *output) emit(rec []byte) {
-	if p.o.StripANSI {
-		rec = stripANSI(rec)
-	}
 	e := p.o.Recorder.Line(rec)
 	if !p.o.Filter || !e.Important {
 		return

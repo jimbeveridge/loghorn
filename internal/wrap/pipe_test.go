@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
@@ -215,5 +216,67 @@ func TestForcedTextFramingDisablesGrouping(t *testing.T) {
 	_, records := pipeFixture(t, "gcloud-tail.json", in)
 	if len(records) != 40 {
 		t.Errorf("forced text framing emitted %d records, want 40 (one per line)", len(records))
+	}
+}
+
+const pyTrace = "ERROR:root:failed\nTraceback (most recent call last):\n  File \"a.py\", line 1, in <module>\nValueError: boom"
+
+func TestPipeFilterPrintsWholeTraceback(t *testing.T) {
+	var out bytes.Buffer
+	pipeFilter(t, strings.NewReader("starting\n"+pyTrace+"\nok\n"), &out, config.Default().Input)
+	if got, want := out.String(), pyTrace+"\n"; got != want {
+		t.Fatalf("stdout = %q, want %q", got, want)
+	}
+}
+
+func TestPipeRecordsTraceAsOneLine(t *testing.T) {
+	got := pipeFilter(t, strings.NewReader("starting\n"+pyTrace+"\nok\n"), io.Discard, config.Default().Input)
+	if want := []string{"starting", pyTrace, "ok"}; !slices.Equal(got, want) {
+		t.Fatalf("sink got %q, want %q", got, want)
+	}
+}
+
+func TestPipeStripsANSIBeforeJoining(t *testing.T) {
+	var in strings.Builder
+	for _, l := range strings.Split(pyTrace, "\n") {
+		in.WriteString("\x1b[31m" + l + "\x1b[0m\n")
+	}
+	s := &sink{}
+	rec := recorder.New(recorder.Options{Sink: s.add, Input: config.Default().Input})
+	err := Pipe(strings.NewReader(in.String()), Options{Recorder: rec, StripANSI: true, Stdout: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.all(); !slices.Equal(got, []string{pyTrace}) {
+		t.Fatalf("sink got %q, want one joined trace", got)
+	}
+}
+
+// A producer that prints a trace and then goes quiet, with no EOF, still has
+// the trace recorded.
+func TestPipeQuietFlushWithoutEOF(t *testing.T) {
+	pr, pw := io.Pipe()
+	s := &sink{}
+	rec := recorder.New(recorder.Options{Sink: s.add, Input: config.Default().Input})
+	done := make(chan error, 1)
+	go func() { done <- Pipe(pr, Options{Recorder: rec, Stdout: io.Discard}) }()
+	trace := "panic: boom\n\ngoroutine 1 [running]:\nmain.main()\n\t/app/main.go:5 +0x1d\n"
+	if _, err := pw.Write([]byte(trace)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(s.all()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := s.all()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "panic: boom\n") || !strings.Contains(got[0], "main.go:5") {
+		t.Errorf("sink = %q, want the joined panic within 1s", got)
+	}
+	pw.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.all()); n != 1 {
+		t.Errorf("after close sink has %d records, want 1", n)
 	}
 }

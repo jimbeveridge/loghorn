@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
@@ -102,6 +103,10 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	var data io.Reader
 	frame := configuredFrame(cfg)
 	mode := store.ModeHistorical
+	// A file or a downloaded job log is complete, so a pending trace waits
+	// for the next record, not for a timer; stdin is live and keeps the
+	// default quiet flush.
+	var joinQuiet time.Duration
 	switch src.kind {
 	case "file":
 		f, err := os.Open(src.value)
@@ -111,6 +116,7 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 		}
 		defer f.Close()
 		data = f
+		joinQuiet = -1
 		if storedLogName(src.value) {
 			// A stored day can mix producers (JSON lines, then YAML
 			// documents), so it is framed record by record.
@@ -121,6 +127,7 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	case "gh-job", "gh-run":
 		data = bytes.NewReader(fetchGHLog(src))
 		mode = store.ModeGHJob
+		joinQuiet = -1
 	}
 
 	// Listen before reading, so a port in use fails before the work is done.
@@ -134,7 +141,7 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	if filter {
 		out = env.stdout
 	}
-	if err := wrap.Pipe(data, wrap.Options{Recorder: rec, Frame: frame, Filter: filter, Stdout: out}); err != nil {
+	if err := wrap.Pipe(data, wrap.Options{Recorder: rec, Frame: frame, JoinQuiet: joinQuiet, Filter: filter, Stdout: out}); err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}

@@ -364,3 +364,17 @@ func TestOpenNeedsOneSource(t *testing.T) {
 		}
 	}
 }
+
+func TestWrapperFilterJoinsTraceback(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	trace := "ERROR:root:failed\nTraceback (most recent call last):\n  File \"a.py\", line 1, in <module>\nValueError: boom"
+	r := e.run(t, nil, nil, "run", "-filter", "--", "sh", "-c",
+		`printf 'starting\nERROR:root:failed\nTraceback (most recent call last):\n  File "a.py", line 1, in <module>\nValueError: boom\nok\n' >&2`)
+	if r.code != 0 {
+		t.Errorf("code = %d; stderr %q", r.code, r.stderr)
+	}
+	if r.stdout != trace+"\n" {
+		t.Errorf("stdout = %q, want the joined traceback once", r.stdout)
+	}
+}
