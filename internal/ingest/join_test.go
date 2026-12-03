@@ -1,0 +1,381 @@
+package ingest
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func nl(ss ...string) string { return strings.Join(ss, "\n") }
+
+// joinAll runs lines through a replay joiner (quiet 0) and returns what it
+// emitted.
+func joinAll(in []string) []string {
+	var got []string
+	j := NewJoiner(func(rec []byte) { got = append(got, string(rec)) }, 0)
+	for _, l := range in {
+		j.Add([]byte(l))
+	}
+	j.Close()
+	return got
+}
+
+var (
+	pyTrace = []string{
+		"Traceback (most recent call last):",
+		`  File "/srv/app/orders.py", line 42, in save`,
+		"    db.insert(order)",
+		`  File "/srv/app/db.py", line 17, in insert`,
+		"    raise ValueError(\"boom\")",
+		"ValueError: boom",
+	}
+	javaTrace = []string{
+		"2026-12-03 14:02:11.123 ERROR [main] c.e.OrderService - failed to save order",
+		"java.lang.NullPointerException: null",
+		"\tat com.example.OrderService.save(OrderService.java:42)",
+		"\tat com.example.OrderController.post(OrderController.java:19)",
+		"Caused by: java.sql.SQLException: connection closed",
+		"\tat com.example.Db.insert(Db.java:7)",
+		"\t... 3 more",
+	}
+	goPanic = []string{
+		"panic: runtime error: index out of range [3] with length 3",
+		"",
+		"goroutine 1 [running]:",
+		"main.(*Server).handle(0xc000012345, {0x1, 0x2})",
+		"\t/app/server.go:31 +0x1d",
+		"main.main()",
+		"\t/app/main.go:9 +0x1d",
+		"",
+		"goroutine 7 [chan receive]:",
+		"main.worker(0xc000010000)",
+		"\t/app/main.go:20 +0x2a",
+		"created by main.main in goroutine 1",
+		"\t/app/main.go:8 +0x3c",
+		"exit status 2",
+	}
+)
+
+func cat(parts ...[]string) []string {
+	var out []string
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
+}
+
+func prefixed(p string, in []string) []string {
+	out := make([]string, len(in))
+	for i, l := range in {
+		out[i] = p + l
+	}
+	return out
+}
+
+func suffixed(s string, in []string) []string {
+	out := make([]string, len(in))
+	for i, l := range in {
+		out[i] = l + s
+	}
+	return out
+}
+
+func TestJoiner(t *testing.T) {
+	pyChained := cat(
+		[]string{
+			"Traceback (most recent call last):",
+			`  File "/srv/app/parse.py", line 3, in <module>`,
+			`    n = int(raw)`,
+			`ValueError: invalid literal for int() with base 10: 'x'`,
+			"",
+			"During handling of the above exception, another exception occurred:",
+			"",
+			"Traceback (most recent call last):",
+			`  File "/srv/app/parse.py", line 5, in <module>`,
+			`    raise RuntimeError("bad input")`,
+			"RuntimeError: bad input",
+			"",
+			"The above exception was the direct cause of the following exception:",
+			"",
+		},
+		pyTrace,
+	)
+	nodeTrace := []string{
+		"Error: boom",
+		"    at handler (/srv/app/server.js:12:11)",
+		"    at async route (/srv/app/router.js:40:5)",
+		"    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)",
+	}
+	limitIn := []string{"panic: oops", ""}
+	for i := 0; i < 2100; i++ {
+		limitIn = append(limitIn, "\t/app/x.go:1 +0x1")
+	}
+	limitWant := []string{nl(limitIn[:2000]...)}
+	for i := 0; i < 102; i++ {
+		limitWant = append(limitWant, "\t/app/x.go:1 +0x1")
+	}
+
+	const actions = "2026-12-03T14:02:11.1234567Z "
+
+	tests := []struct {
+		name  string
+		lines []string
+		want  []string
+	}{
+		{
+			name: "python traceback with lead line",
+			lines: []string{
+				"ERROR:root:failed to save order",
+				"Traceback (most recent call last):",
+				`  File "a.py", line 3, in <module>`,
+				"    f()",
+				"ValueError: boom",
+				"INFO:root:next",
+			},
+			want: []string{
+				nl("ERROR:root:failed to save order", "Traceback (most recent call last):",
+					`  File "a.py", line 3, in <module>`, "    f()", "ValueError: boom"),
+				"INFO:root:next",
+			},
+		},
+		{
+			name:  "python chained exceptions",
+			lines: cat(pyChained, []string{"INFO:root:next"}),
+			want:  []string{nl(pyChained...), "INFO:root:next"},
+		},
+		{
+			name:  "python traceback then unrelated indented line after a blank",
+			lines: cat(pyTrace, []string{"", "  indented detail", "next"}),
+			want:  []string{nl(pyTrace...), "", "  indented detail", "next"},
+		},
+		{
+			name:  "python traceback then unrelated line after a blank",
+			lines: cat(pyTrace, []string{"", "INFO:root:next"}),
+			want:  []string{nl(pyTrace...), "", "INFO:root:next"},
+		},
+		{
+			name:  "python lead line not taken when older held lines exist",
+			lines: cat([]string{"a", "b"}, pyTrace),
+			want:  []string{"a", nl(cat([]string{"b"}, pyTrace)...)},
+		},
+		{
+			name:  "java logback",
+			lines: cat(javaTrace, []string{"2026-12-03 14:02:12.000 INFO [main] c.e.App - next"}),
+			want:  []string{nl(javaTrace...), "2026-12-03 14:02:12.000 INFO [main] c.e.App - next"},
+		},
+		{
+			name: "java exception in thread",
+			lines: []string{
+				`Exception in thread "main" java.lang.IllegalStateException: boom`,
+				"\tat com.example.App.run(App.java:12)",
+				"\tat com.example.App.main(App.java:5)",
+				"done",
+			},
+			want: []string{
+				nl(`Exception in thread "main" java.lang.IllegalStateException: boom`,
+					"\tat com.example.App.run(App.java:12)",
+					"\tat com.example.App.main(App.java:5)"),
+				"done",
+			},
+		},
+		{
+			name:  "java header with older held lines",
+			lines: cat([]string{"one", "two"}, javaTrace),
+			want:  []string{"one", "two", nl(javaTrace...)},
+		},
+		{
+			name:  "node error",
+			lines: cat(nodeTrace, []string{"server listening on 3000"}),
+			want:  []string{nl(nodeTrace...), "server listening on 3000"},
+		},
+		{
+			name:  "node error with lead line",
+			lines: cat([]string{"request failed"}, nodeTrace, []string{"next"}),
+			want:  []string{nl(cat([]string{"request failed"}, nodeTrace)...), "next"},
+		},
+		{
+			name:  "java header after an indented line takes no lead",
+			lines: cat([]string{"  indented", "Error: boom", "    at f (/a.js:1:1)"}),
+			want:  []string{"  indented", nl("Error: boom", "    at f (/a.js:1:1)")},
+		},
+		{
+			name:  "go panic, two goroutines",
+			lines: cat(goPanic, []string{"next line"}),
+			want:  []string{nl(goPanic...), "next line"},
+		},
+		{
+			name:  "go panic with lead line",
+			lines: cat([]string{"starting worker"}, goPanic, []string{"next line"}),
+			want:  []string{nl(cat([]string{"starting worker"}, goPanic)...), "next line"},
+		},
+		{
+			name:  "go trailing blanks are not part of the trace",
+			lines: cat(goPanic, []string{"", "", "next line"}),
+			want:  []string{nl(goPanic...), "", "", "next line"},
+		},
+		{
+			name: "go fatal error then new panic",
+			lines: []string{
+				"fatal error: all goroutines are asleep - deadlock!",
+				"",
+				"goroutine 1 [chan receive]:",
+				"main.main()",
+				"\t/app/main.go:5 +0x1d",
+				"panic: second",
+				"",
+				"goroutine 1 [running]:",
+				"main.main()",
+				"\t/app/main.go:6 +0x1d",
+			},
+			want: []string{
+				nl("fatal error: all goroutines are asleep - deadlock!", "",
+					"goroutine 1 [chan receive]:", "main.main()", "\t/app/main.go:5 +0x1d"),
+				nl("panic: second", "", "goroutine 1 [running]:", "main.main()", "\t/app/main.go:6 +0x1d"),
+			},
+		},
+		{
+			name:  "headless frames after a json line",
+			lines: []string{`{"a":1}`, "\tat x.Y(Z.java:1)", "\tat x.Y(Z.java:2)"},
+			want:  []string{`{"a":1}`, nl("\tat x.Y(Z.java:1)", "\tat x.Y(Z.java:2)")},
+		},
+		{
+			name:  "headless frames at stream start",
+			lines: []string{"\tat x.Y(Z.java:1)", "\tat x.Y(Z.java:2)", "after"},
+			want:  []string{nl("\tat x.Y(Z.java:1)", "\tat x.Y(Z.java:2)"), "after"},
+		},
+		{
+			name:  "frames after a blank line are headless",
+			lines: []string{"x", "", "\tat x.Y(Z.java:1)"},
+			want:  []string{"x", "", "\tat x.Y(Z.java:1)"},
+		},
+		{
+			name: "json and multi-line records pass through",
+			lines: cat(pyTrace, []string{`{"level":"info","msg":"between"}`, "x"},
+				[]string{"multi\nline", "y", `  {"indented":"json"}`}),
+			want: []string{nl(pyTrace...), `{"level":"info","msg":"between"}`, "x",
+				"multi\nline", "y", `  {"indented":"json"}`},
+		},
+		{
+			name:  "json flushes a trace in progress",
+			lines: cat(javaTrace[:3], []string{`{"a":1}`}, javaTrace[2:3]),
+			want:  []string{nl(javaTrace[:3]...), `{"a":1}`, javaTrace[2]},
+		},
+		{
+			name:  "plain lines are not joined",
+			lines: []string{"a", "  indented b", "c"},
+			want:  []string{"a", "  indented b", "c"},
+		},
+		{
+			name:  "blank or json line is no lead line",
+			lines: cat([]string{""}, pyTrace, []string{`{"a":1}`}, pyTrace),
+			want:  []string{"", nl(pyTrace...), `{"a":1}`, nl(pyTrace...)},
+		},
+		{
+			name:  "indented line is no lead line",
+			lines: cat([]string{"  detail"}, goPanic),
+			want:  []string{"  detail", nl(goPanic...)},
+		},
+		{
+			name:  "crlf lines",
+			lines: suffixed("\r", cat([]string{"ERROR:root:failed"}, pyTrace, []string{"INFO:root:next"}, javaTrace, []string{"done"})),
+			want: []string{
+				nl(suffixed("\r", cat([]string{"ERROR:root:failed"}, pyTrace))...),
+				"INFO:root:next\r",
+				nl(suffixed("\r", javaTrace)...),
+				"done\r",
+			},
+		},
+		{
+			name:  "actions prefix",
+			lines: prefixed(actions, cat([]string{"ERROR:root:failed"}, pyTrace, []string{"INFO:root:next"}, goPanic, []string{"done"})),
+			want: []string{
+				nl(prefixed(actions, cat([]string{"ERROR:root:failed"}, pyTrace))...),
+				// A held line before a Go panic is its lead line.
+				nl(prefixed(actions, cat([]string{"INFO:root:next"}, goPanic))...),
+				actions + "done",
+			},
+		},
+		{
+			name:  "actions prefix json passes through",
+			lines: []string{"x", actions + `{"a":1}`, "y"},
+			want:  []string{"x", actions + `{"a":1}`, "y"},
+		},
+		{
+			name:  "limit",
+			lines: limitIn,
+			want:  limitWant,
+		},
+		{
+			name:  "held lines flushed at close",
+			lines: []string{"a", "b"},
+			want:  []string{"a", "b"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := joinAll(tt.lines)
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %d records, want %d:\n%q", len(got), len(tt.want), got)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("record %d:\n got %q\nwant %q", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestJoinerLimitBytes(t *testing.T) {
+	big := "\t" + strings.Repeat("x", 300*1024)
+	got := joinAll([]string{"panic: oops", big, big, big, big, big})
+	// 1 + 4 lines reach 1 MiB; the fifth big line starts fresh.
+	if len(got) != 2 {
+		t.Fatalf("got %d records, want 2", len(got))
+	}
+	if n := strings.Count(got[0], "\n") + 1; n != 5 {
+		t.Errorf("first record has %d lines, want 5", n)
+	}
+	if got[1] != big {
+		t.Errorf("second record is not the last line")
+	}
+}
+
+func TestJoinerQuietFlush(t *testing.T) {
+	ch := make(chan string, 16)
+	j := NewJoiner(func(rec []byte) { ch <- string(rec) }, 20*time.Millisecond)
+	defer j.Close()
+	for _, l := range pyTrace {
+		j.Add([]byte(l))
+	}
+	select {
+	case got := <-ch:
+		if want := nl(pyTrace...); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("quiet timer did not flush the trace")
+	}
+	// A held line is flushed on its own too.
+	j.Add([]byte("x"))
+	select {
+	case got := <-ch:
+		if got != "x" {
+			t.Fatalf("got %q, want x", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("quiet timer did not flush the held line")
+	}
+}
+
+func TestJoinerAddCopies(t *testing.T) {
+	var got []string
+	j := NewJoiner(func(rec []byte) { got = append(got, string(rec)) }, 0)
+	buf := []byte("hello")
+	j.Add(buf)
+	copy(buf, "XXXXX")
+	j.Close()
+	if len(got) != 1 || got[0] != "hello" {
+		t.Fatalf("got %q, want [hello]", got)
+	}
+}
