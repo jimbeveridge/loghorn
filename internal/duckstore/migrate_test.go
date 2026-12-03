@@ -541,6 +541,9 @@ func TestMigrateSkipsFileWithoutTables(t *testing.T) {
 	if err := e.exec("DETACH c"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, &out)); err != nil || out.Len() > 0 {
 		t.Fatalf("migrate: %v, %q", err, out.String())

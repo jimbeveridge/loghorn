@@ -295,9 +295,9 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	// The archives are migrated before this file, so they are current, and
 	// their tallies come from their rows rebuilt as stored (Rebuild), not
 	// from a step's output as the table's do; for a re-normalize step the
-	// two are the same. A
-	// day still in the table as well (a crash between publishing its archive
-	// and deleting its rows) is counted once, as archiveSelects reads it.
+	// two are the same. A day still in the table as well (a crash between
+	// publishing its archive and deleting its rows) is counted once, as
+	// archiveSelects reads it.
 	archives, err := listArchives(filepath.Join(filepath.Dir(f.path), ArchiveDir))
 	if err != nil {
 		return err
