@@ -119,6 +119,12 @@ func (e *Engine) rowsToRecords(ctx context.Context, q string, args ...any) ([]re
 	if err != nil {
 		return nil, err
 	}
+	return e.scanRecords(rows)
+}
+
+// scanRecords rebuilds the records of rows (as for rowsToRecords) and
+// closes them.
+func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 	defer rows.Close()
 	var out []record.Record
 	for rows.Next() {

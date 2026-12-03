@@ -1,0 +1,383 @@
+package duckstore
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/record"
+)
+
+// MigrateOptions says where the stored files are and how to report.
+type MigrateOptions struct {
+	Dir string
+	// Progress receives the progress lines; nil is silent.
+	Progress io.Writer
+	// Live: Progress is a terminal, so the current file's line also counts
+	// records, redrawn in place.
+	Live bool
+	// Now is the clock (nil: time.Now).
+	Now func() time.Time
+}
+
+// step takes stored rows from version from to from+1. oldRows is a SELECT
+// over one file's rows in version from's layout; apply writes every one of
+// them, changed, through put (in batches, see recordBatches). put takes
+// records and stores them with row(), the current layout: a chain of more
+// than one step must give each earlier step its own layout.
+type step struct {
+	from  int
+	apply func(e *Engine, oldRows string, put func([]record.Record) error) error
+}
+
+// steps are the migrations Migrate runs, one per version below
+// SchemaVersion.
+var steps []step
+
+// migrator migrates the stored files to version target.
+type migrator struct {
+	target int
+	steps  []step
+	// failAfterFiles, when set, fails the file after this many files have
+	// been migrated (tests), once it has been written and before it replaces
+	// the old one.
+	failAfterFiles int
+}
+
+// migrateBatch is how many rows recordBatches reads at a time.
+var migrateBatch = 20_000
+
+// Migrate brings the stored files in o.Dir (the DuckDB file and the Parquet
+// archives) to SchemaVersion. It reads every file's version first, and when
+// any is newer returns a *NewerSchemaError having changed nothing. It then
+// migrates each file below SchemaVersion on its own: the archives, oldest
+// first, then the DuckDB file, whose field tallies cover the archived days.
+// A file replaces its old self only once it is complete and validated, so a
+// failure (a *MigrationError) leaves every file at the old version or the
+// new, and the next call migrates only what's left. With nothing to migrate
+// it prints and changes nothing. The caller holds the data folder's lock.
+func Migrate(in config.Input, warn func(string), o MigrateOptions) error {
+	return migrator{target: SchemaVersion, steps: steps}.run(in, warn, o)
+}
+
+func (m migrator) run(in config.Input, warn func(string), o MigrateOptions) error {
+	// Its own engine, never hardened: the configuration isn't locked, and
+	// the engine reads and writes only o.Dir's files.
+	e, err := open(in, warn)
+	if err != nil {
+		return err
+	}
+	defer e.closeDB()
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	files, err := e.storedFiles(o.Dir)
+	if err != nil {
+		return err
+	}
+	if err := newer(files, m.target); err != nil {
+		return err
+	}
+	var todo []storedFile
+	for _, f := range files {
+		if f.version < m.target {
+			todo = append(todo, f)
+		}
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	// Spill beside the files, as the store's engine does, not into the
+	// working directory.
+	if err := e.exec("SET temp_directory = " + lit(filepath.Join(o.Dir, ".duckdb-tmp"))); err != nil {
+		return err
+	}
+	p := &progress{w: o.Progress, live: o.Live, dir: o.Dir, now: o.Now, total: len(todo)}
+	defer p.clear()
+	start := o.Now()
+	p.header(m.target)
+	for i, f := range todo {
+		var err error
+		if f.archive {
+			p.begin(i+1, f.path, -1)
+			err = m.migrateArchive(e, f, p, i)
+		} else {
+			err = m.migrateFile(e, f, p, i)
+		}
+		if err != nil {
+			if p.live {
+				p.printf("\n")
+			}
+			return &MigrationError{File: f.path, Err: err, to: m.target}
+		}
+		p.end()
+	}
+	p.printf("loghorn: upgrade done in %s\n", fmtDuration(o.Now().Sub(start)))
+	return nil
+}
+
+// failHere is the failAfterFiles test hook for file i (0-based).
+func (m migrator) failHere(i int) error {
+	if m.failAfterFiles > 0 && i == m.failAfterFiles {
+		return errors.New("migration refused (test)")
+	}
+	return nil
+}
+
+// chain runs the steps from version from to m.target over oldRows, each
+// step reading the previous one's output (an in-memory table), the last
+// writing through put.
+func (m migrator) chain(e *Engine, from int, oldRows string, put func([]record.Record) error) error {
+	src := oldRows
+	for v := from; v < m.target; v++ {
+		var s *step
+		for i := range m.steps {
+			if m.steps[i].from == v {
+				s = &m.steps[i]
+			}
+		}
+		if s == nil {
+			return fmt.Errorf("no migration from schema %d", v)
+		}
+		out := put
+		var next string
+		if v+1 < m.target {
+			name := "mig_v" + itoa(v+1)
+			next = "memory.main." + name
+			if err := e.exec("DROP TABLE IF EXISTS " + next); err != nil {
+				return err
+			}
+			if err := e.exec(tableDDL(next)); err != nil {
+				return err
+			}
+			defer e.exec("DROP TABLE IF EXISTS " + next)
+			out = func(recs []record.Record) error { return e.appendTo("memory", name, recs) }
+		}
+		if err := s.apply(e, src, out); err != nil {
+			return err
+		}
+		src = "SELECT * FROM " + next
+	}
+	return nil
+}
+
+// migrateArchive rewrites one archive: its rows through the steps into an
+// in-memory table, then to a temporary file beside it with the new stamp;
+// once that holds the same rows (validateRows, without attributes) and is
+// on disk, it replaces the archive.
+func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) error {
+	const name = "mig_out"
+	ref := "memory.main." + name
+	tmp := f.path + ".tmp"
+	os.Remove(tmp)
+	if err := e.exec("DROP TABLE IF EXISTS " + ref); err != nil {
+		return err
+	}
+	if err := e.exec(tableDDL(ref)); err != nil {
+		return err
+	}
+	defer e.exec("DROP TABLE IF EXISTS " + ref)
+	put := func(recs []record.Record) error {
+		if err := e.appendTo("memory", name, recs); err != nil {
+			return err
+		}
+		p.add(len(recs))
+		return nil
+	}
+	old := "SELECT * FROM read_parquet(" + lit(f.path) + ")"
+	err := m.chain(e, f.version, old, put)
+	if err == nil {
+		err = m.failHere(i)
+	}
+	if err == nil {
+		err = e.exec("COPY (SELECT " + columnList() + " FROM " + ref + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(m.target) + ")")
+	}
+	if err == nil {
+		err = e.validateRows(old, tmp, false)
+	}
+	if err == nil {
+		err = syncFile(tmp)
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(tmp, f.path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return syncFile(filepath.Dir(f.path))
+}
+
+// migAlias is the catalog the migration attaches the DuckDB file as.
+const migAlias = "loghorn_migrate"
+
+// migrateFile rewrites the DuckDB file's tables in one transaction: a new
+// records table filled through the steps and validated against the old one
+// replaces it, the field tallies are rebuilt from the new rows and the
+// (already migrated) archives, and the stamp is set. A failure rolls it all
+// back.
+func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err error) {
+	if err := e.exec("ATTACH " + lit(f.path) + " AS " + ident(migAlias)); err != nil {
+		return errors.New(firstLine(err))
+	}
+	defer func() {
+		if derr := e.exec("DETACH " + ident(migAlias)); err == nil && derr != nil {
+			err = derr
+		}
+	}()
+	var n int64
+	if err := e.wc.QueryRowContext(bg, "SELECT coalesce(sum(estimated_size), 0) FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' AND table_name = ?", migAlias, recordsTable).Scan(&n); err != nil {
+		return err
+	}
+	p.begin(i+1, f.path, n)
+	if err := e.exec("BEGIN TRANSACTION"); err != nil {
+		return err
+	}
+	if err := m.fillFile(e, f, p, i); err != nil {
+		e.exec("ROLLBACK") // fails harmlessly when DuckDB already aborted it
+		return err
+	}
+	if err := e.exec("COMMIT"); err != nil {
+		e.exec("ROLLBACK")
+		return err
+	}
+	return e.exec("CHECKPOINT " + ident(migAlias))
+}
+
+// fillFile is migrateFile's transaction.
+func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
+	pt := &part{alias: migAlias, writable: true, file: true}
+	const newName = "records_new"
+	newRef := ident(migAlias) + ".main." + newName
+	if err := e.exec(tableDDL(newRef)); err != nil {
+		return err
+	}
+	tl := tallies{}
+	put := func(recs []record.Record) error {
+		if err := e.appendTo(migAlias, newName, recs); err != nil {
+			return err
+		}
+		tl.add(recs)
+		p.add(len(recs))
+		return nil
+	}
+	old := "SELECT * FROM " + pt.ref()
+	if err := m.chain(e, f.version, old, put); err != nil {
+		return err
+	}
+	if err := m.failHere(i); err != nil {
+		return err
+	}
+	if err := e.compareRows(old, "SELECT * FROM "+newRef, false); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		"DROP TABLE " + pt.ref(),
+		"ALTER TABLE " + newRef + " RENAME TO " + recordsTable,
+		"DROP TABLE IF EXISTS " + pt.fieldsRef(),
+		fieldsDDL(pt.fieldsRef()),
+	} {
+		if err := e.exec(q); err != nil {
+			return err
+		}
+	}
+	// The archives are migrated before this file, so they are current. A
+	// day still in the table as well (a crash between publishing its archive
+	// and deleting its rows) is counted once, as archiveSelects reads it.
+	archives, err := listArchives(filepath.Join(filepath.Dir(f.path), ArchiveDir))
+	if err != nil {
+		return err
+	}
+	if len(archives) > 0 {
+		paths := make([]string, len(archives))
+		for j, a := range archives {
+			paths[j] = a.path
+		}
+		src := archiveSelect(paths) + " WHERE _id NOT IN (SELECT _id FROM " + pt.ref() + ")"
+		if err := e.recordBatches(src, func(recs []record.Record) error { tl.add(recs); return nil }); err != nil {
+			return err
+		}
+	}
+	if err := e.insertTallies(pt, tl); err != nil {
+		return err
+	}
+	return e.stampFile(migAlias, m.target)
+}
+
+// recordBatches reads the rows of oldRows (with today's _id, _time,
+// _time_inherited, _service, _source, _stream and _raw columns) in batches
+// of migrateBatch, by _id, rebuilds their records (Rebuild) and calls f
+// with each batch. It reads on the writer's connection, so it sees the
+// writer's open transaction, and closes each batch's rows before f runs.
+func (e *Engine) recordBatches(oldRows string, f func([]record.Record) error) error {
+	q := "SELECT _id, _time, _time_inherited, _service, _source, _stream, _raw FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
+	last := int64(math.MinInt64)
+	for {
+		rows, err := e.wc.QueryContext(bg, q, last)
+		if err != nil {
+			return err
+		}
+		recs, err := e.scanRecords(rows)
+		if err != nil {
+			return err
+		}
+		if len(recs) == 0 {
+			return nil
+		}
+		last = int64(recs[len(recs)-1].Seq)
+		if err := f(recs); err != nil {
+			return err
+		}
+	}
+}
+
+// ClearStale removes the stored files in dir (the DuckDB file, its
+// write-ahead log, the archives and the imported mark) when any is below
+// SchemaVersion, for a caller about to import them again from text anyway.
+// When any is newer it returns a *NewerSchemaError and removes nothing.
+func ClearStale(dir string) error {
+	return clearStale(dir, SchemaVersion)
+}
+
+func clearStale(dir string, target int) error {
+	e, err := open(config.Input{}, nil)
+	if err != nil {
+		return err
+	}
+	defer e.closeDB()
+	files, err := e.storedFiles(dir)
+	if err != nil {
+		return err
+	}
+	if err := newer(files, target); err != nil {
+		return err
+	}
+	stale := false
+	for _, f := range files {
+		stale = stale || f.version < target
+	}
+	if !stale {
+		return nil
+	}
+	var errs []error
+	rm := func(path string) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	// The mark first: it vouches for the files about to go.
+	rm(filepath.Join(dir, ImportedFile))
+	for _, f := range files {
+		rm(f.path)
+	}
+	rm(filepath.Join(dir, FileName+".wal"))
+	return errors.Join(errs...)
+}

@@ -58,6 +58,8 @@ func (e *Engine) attachFiles() error {
 		return err
 	}
 	path := filepath.Join(o.Dir, FileName)
+	_, statErr := os.Stat(path)
+	created := errors.Is(statErr, os.ErrNotExist)
 	if err := e.exec("ATTACH " + lit(path) + " AS " + ident(fileAlias)); err != nil {
 		return fmt.Errorf("%s: %w", FileName, errors.New(firstLine(err)))
 	}
@@ -65,6 +67,13 @@ func (e *Engine) attachFiles() error {
 	os.Chmod(path, 0o600)
 	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef())} {
 		if err := e.exec(ddl); err != nil {
+			return err
+		}
+	}
+	// A new file is at the current version. An existing file keeps its
+	// stamp: one at another version is Migrate's to change.
+	if created {
+		if err := e.stampFile(fileAlias, SchemaVersion); err != nil {
 			return err
 		}
 	}

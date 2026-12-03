@@ -205,15 +205,21 @@ func row(r record.Record) []driver.Value {
 }
 
 func (e *Engine) appendRows(p *part, recs []record.Record) error {
+	return e.appendTo(p.alias, recordsTable, recs)
+}
+
+// appendTo appends recs to table (with the records columns) in catalog, on
+// the writer's connection, so inside its open transaction.
+func (e *Engine) appendTo(catalog, table string, recs []record.Record) error {
 	return e.wc.Raw(func(dc any) error {
-		a, err := duckdb.NewAppender(dc.(driver.Conn), p.alias, "main", recordsTable)
+		a, err := duckdb.NewAppender(dc.(driver.Conn), catalog, "main", table)
 		if err != nil {
 			return err
 		}
 		for _, r := range recs {
 			if err := a.AppendRow(row(r)...); err != nil {
 				a.Close()
-				return fmt.Errorf("append to %s: %w", p.ref(), err)
+				return fmt.Errorf("append to %s: %w", ident(catalog)+".main."+ident(table), err)
 			}
 		}
 		return a.Close()
@@ -225,9 +231,17 @@ type tallyKey struct {
 	service, source, kind, path string
 }
 
+type tallies map[tallyKey]*schema.Tally
+
 // saveTallies adds recs' field paths to p's catalog's tallies.
 func (e *Engine) saveTallies(p *part, recs []record.Record) error {
-	tl := map[tallyKey]*schema.Tally{}
+	tl := tallies{}
+	tl.add(recs)
+	return e.insertTallies(p, tl)
+}
+
+// add counts recs' field paths.
+func (tl tallies) add(recs []record.Record) {
 	for _, r := range recs {
 		for path, v := range r.Fields {
 			k := tallyKey{dayOf(r.Seq), r.AppKey, r.Key().Source, r.Stream, path}
@@ -240,6 +254,10 @@ func (e *Engine) saveTallies(p *part, recs []record.Record) error {
 			t.Kinds |= schema.Classify(v)
 		}
 	}
+}
+
+// insertTallies adds tl to p's catalog's tallies.
+func (e *Engine) insertTallies(p *part, tl tallies) error {
 	keys := make([]tallyKey, 0, len(tl))
 	for k := range tl {
 		keys = append(keys, k)

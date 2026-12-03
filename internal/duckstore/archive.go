@@ -44,18 +44,29 @@ func (e *Engine) archivePath(day int) string {
 // loadArchives lists the archives in the files' directory. The writer
 // removes exports a crash left unfinished.
 func (e *Engine) loadArchives() error {
-	entries, err := os.ReadDir(e.archiveDir())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	files, err := listArchives(e.archiveDir())
 	if err != nil {
 		return err
 	}
-	e.arch.files = nil
+	e.arch.files = files
+	return nil
+}
+
+// listArchives lists the archives in dir, oldest first, removing exports a
+// crash left unfinished. A missing dir has none.
+func listArchives(dir string) ([]archiveFile, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var files []archiveFile
 	for _, en := range entries {
 		name := en.Name()
 		if strings.HasSuffix(name, ".parquet.tmp") {
-			os.Remove(filepath.Join(e.archiveDir(), name))
+			os.Remove(filepath.Join(dir, name))
 			continue
 		}
 		rest, ok := strings.CutPrefix(name, archivePrefix)
@@ -66,10 +77,10 @@ func (e *Engine) loadArchives() error {
 		if err != nil {
 			continue
 		}
-		e.arch.files = append(e.arch.files, archiveFile{int(d.Unix() / 86400), filepath.Join(e.archiveDir(), name)})
+		files = append(files, archiveFile{int(d.Unix() / 86400), filepath.Join(dir, name)})
 	}
-	sort.Slice(e.arch.files, func(i, j int) bool { return e.arch.files[i].path < e.arch.files[j].path })
-	return nil
+	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
+	return files, nil
 }
 
 // archiveSelect reads Parquet archives with the tables' columns.
@@ -221,9 +232,9 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	if _, err := os.Stat(path); err == nil {
 		src += " UNION ALL " + archiveSelect([]string{path}) + " WHERE _id NOT IN (SELECT _id FROM " + p.ref() + ")"
 	}
-	err := e.exec("COPY (" + src + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd)")
+	err := e.exec("COPY (" + src + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(SchemaVersion) + ")")
 	if err == nil {
-		err = e.validate(src, tmp)
+		err = e.validateRows(src, tmp, true)
 	}
 	if err == nil {
 		err = syncFile(tmp)
@@ -263,22 +274,35 @@ func (e *Engine) hasArchive(path string) bool {
 	return false
 }
 
-// validate compares the rows of query src with the Parquet file: the count,
-// the ids, and hashes of every _raw and attributes.
-func (e *Engine) validate(src, file string) error {
+// validateRows compares the rows of query src with the Parquet file: the
+// count, the ids, and hashes of every _raw, and of every attributes when
+// attrs is set (a migration may change attributes, so it doesn't compare
+// them).
+func (e *Engine) validateRows(src, file string, attrs bool) error {
+	return e.compareRows(src, archiveSelect([]string{file}), attrs)
+}
+
+// compareRows compares the rows of queries src and dst as validateRows does.
+func (e *Engine) compareRows(src, dst string, attrs bool) error {
 	if e.failArchive {
 		return errors.New("validation refused (test)")
 	}
-	agg := "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hash(_raw)), bit_xor(hash(CAST(attributes AS VARCHAR))) FROM "
+	agg := "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hash(_raw))"
+	if attrs {
+		agg += ", bit_xor(hash(CAST(attributes AS VARCHAR)))"
+	} else {
+		agg += ", NULL"
+	}
+	agg += " FROM "
 	var a, b [6]any
 	if err := e.wc.QueryRowContext(bg, agg+"("+src+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
 		return err
 	}
-	if err := e.wc.QueryRowContext(bg, agg+"("+archiveSelect([]string{file})+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
+	if err := e.wc.QueryRowContext(bg, agg+"("+dst+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
 		return err
 	}
 	if fmt.Sprint(a) != fmt.Sprint(b) {
-		return fmt.Errorf("archive doesn't match its rows: %v, want %v", b, a)
+		return fmt.Errorf("rows don't match their source: %v, want %v", b, a)
 	}
 	return nil
 }

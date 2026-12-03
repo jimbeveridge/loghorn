@@ -1,0 +1,174 @@
+package duckstore
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+// SchemaVersion is the layout of the stored records this loghorn writes and
+// reads: the DuckDB file's tables and the Parquet archives. A file at an
+// older version is migrated (Migrate) before the store opens; a file at a
+// newer one stops loghorn (NewerSchemaError).
+const SchemaVersion = 1
+
+// MetaTable, in the DuckDB file, holds the file's schema version under the
+// key schema_version. A file without it, or without that key, is version 1:
+// version 1 is never written as a stamp.
+const MetaTable = "_meta"
+
+// kvVersionKey is the Parquet key-value metadata key holding an archive's
+// schema version. An archive without it is version 1.
+const kvVersionKey = "loghorn.schema_version"
+
+// NewerSchemaError says a stored file was written by a newer loghorn.
+type NewerSchemaError struct {
+	File           string
+	Found, Current int
+}
+
+func (e *NewerSchemaError) Error() string {
+	return fmt.Sprintf("%s was written by a newer loghorn (schema %d; this loghorn reads schema %d); upgrade loghorn to open it", e.File, e.Found, e.Current)
+}
+
+// MigrationError says a stored file could not be migrated. The file is left
+// as it was, so the next start tries again.
+type MigrationError struct {
+	File string
+	Err  error
+	to   int // the version migrated to; 0: SchemaVersion
+}
+
+func (e *MigrationError) Error() string {
+	to := e.to
+	if to == 0 {
+		to = SchemaVersion
+	}
+	return fmt.Sprintf("upgrading %s to schema %d: %v", e.File, to, e.Err)
+}
+
+func (e *MigrationError) Unwrap() error { return e.Err }
+
+func metaDDL(catalog string) string {
+	return "CREATE TABLE IF NOT EXISTS " + ident(catalog) + ".main." + MetaTable + " (key VARCHAR PRIMARY KEY, value VARCHAR)"
+}
+
+// stampFile sets the DuckDB file attached as catalog to version v, creating
+// its _meta table. Version 1 writes no row.
+func (e *Engine) stampFile(catalog string, v int) error {
+	if err := e.exec(metaDDL(catalog)); err != nil {
+		return err
+	}
+	if v <= 1 {
+		return nil
+	}
+	return e.exec("INSERT INTO "+ident(catalog)+".main."+MetaTable+" VALUES ('schema_version', ?) ON CONFLICT DO UPDATE SET value = excluded.value", strconv.Itoa(v))
+}
+
+// fileVersion reads the schema version of the DuckDB file attached as
+// catalog.
+func (e *Engine) fileVersion(catalog string) (int, error) {
+	var n int
+	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' AND table_name = ?", catalog, MetaTable).Scan(&n); err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 1, nil
+	}
+	var v string
+	err := e.wc.QueryRowContext(bg, "SELECT value FROM "+ident(catalog)+".main."+MetaTable+" WHERE key = 'schema_version'").Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 1, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return parseVersion(v)
+}
+
+// archiveVersion reads a Parquet archive's schema version.
+func (e *Engine) archiveVersion(path string) (int, error) {
+	var v string
+	err := e.wc.QueryRowContext(bg, "SELECT decode(value) FROM parquet_kv_metadata("+lit(path)+") WHERE key = CAST("+lit(kvVersionKey)+" AS BLOB)").Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 1, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return parseVersion(v)
+}
+
+func parseVersion(s string) (int, error) {
+	v, err := strconv.Atoi(s)
+	if err != nil || v < 1 {
+		return 0, fmt.Errorf("bad schema version %q", s)
+	}
+	return v, nil
+}
+
+// kvMetadata is the COPY option stamping a Parquet file with version v
+// (none for version 1).
+func kvMetadata(v int) string {
+	if v <= 1 {
+		return ""
+	}
+	return ", KV_METADATA {" + lit(kvVersionKey) + ": " + lit(strconv.Itoa(v)) + "}"
+}
+
+// storedFile is one stored file and its schema version.
+type storedFile struct {
+	path    string
+	version int
+	archive bool
+}
+
+// checkAlias is the catalog the version check attaches the DuckDB file as,
+// read-only, so a check that finds nothing to do changes nothing.
+const checkAlias = "loghorn_check"
+
+// storedFiles lists dir's archives (oldest first) and then its DuckDB file,
+// with their versions. Files that don't exist are left out; nothing is
+// created.
+func (e *Engine) storedFiles(dir string) ([]storedFile, error) {
+	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	if err != nil {
+		return nil, err
+	}
+	var out []storedFile
+	for _, a := range archives {
+		v, err := e.archiveVersion(a.path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", a.path, errors.New(firstLine(err)))
+		}
+		out = append(out, storedFile{a.path, v, true})
+	}
+	path := filepath.Join(dir, FileName)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err := e.exec("ATTACH " + lit(path) + " AS " + ident(checkAlias) + " (READ_ONLY)"); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
+	}
+	v, err := e.fileVersion(checkAlias)
+	if derr := e.exec("DETACH " + ident(checkAlias)); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
+	}
+	return append(out, storedFile{path, v, false}), nil
+}
+
+// newer returns a NewerSchemaError for the first file above target.
+func newer(files []storedFile, target int) error {
+	for _, f := range files {
+		if f.version > target {
+			return &NewerSchemaError{File: f.path, Found: f.version, Current: target}
+		}
+	}
+	return nil
+}
