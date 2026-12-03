@@ -19,7 +19,7 @@ func TestStoreFallbackService(t *testing.T) {
 	want := []string{record.DefaultApp, "shop-api", "x"}
 	for i, w := range want {
 		if recs[i].AppKey != w {
-			t.Errorf("recs[%d].Service = %q, want %q", i, recs[i].AppKey, w)
+			t.Errorf("recs[%d].AppKey = %q, want %q", i, recs[i].AppKey, w)
 		}
 	}
 	(*Store)(nil).SetFallbackApp("a")

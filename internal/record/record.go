@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
 	"gopkg.in/yaml.v3"
@@ -140,21 +141,27 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 // message (the line without its line ending), severity when the adapter
 // detected one, timestamp when it has the line's own time.
 func plainText(e entry.Entry, raw []byte) (Record, bool) {
+	// A GitHub Actions prefix is not part of the line: its time is the
+	// record's when the adapter found none.
+	ts := e.Timestamp
+	if rest, pt, ok := adapter.StripActionsPrefix(raw); ok {
+		raw = bytes.TrimSpace(rest)
+		if ts.IsZero() {
+			ts = pt
+		}
+	}
 	if len(raw) == 0 {
 		return Record{}, false
 	}
-	fields := map[string]any{"message": strings.TrimRight(e.Message, "\r\n")}
-	if fields["message"] == "" {
-		fields["message"] = string(raw)
-	}
+	fields := map[string]any{"message": string(raw)}
 	if e.Severity != entry.SevDefault {
 		fields["severity"] = e.Severity.String()
 	}
-	if !e.Timestamp.IsZero() {
-		fields["timestamp"] = e.Timestamp.UTC().Format(time.RFC3339Nano)
+	if !ts.IsZero() {
+		fields["timestamp"] = ts.UTC().Format(time.RFC3339Nano)
 	}
 	return Record{Stream: StreamText, Source: SourceLog, AppKey: AppKey(fields), Fields: fields,
-		Raw: append([]byte(nil), raw...), Time: e.Timestamp}, true
+		Raw: append([]byte(nil), raw...), Time: ts}, true
 }
 
 type normalizer struct {
@@ -254,9 +261,6 @@ func (n *normalizer) payload() {
 		if n.top[strings.SplitN(path, ".", 2)[0]] {
 			path = "jsonPayload." + path
 		}
-		if n.w.protected[path] {
-			return
-		}
 		n.w.flatten(path, v, lit)
 	}
 	if k, v, ok := n.lookup("jsonPayload"); ok {
@@ -270,9 +274,7 @@ func (n *normalizer) payload() {
 	for _, key := range sortedKeys(n.obj) {
 		if !n.used[key] {
 			// Root keys cannot collide with promotion: promoted keys are consumed.
-			if !n.w.protected[key] {
-				n.w.flatten(key, n.obj[key], strings.Contains(key, "."))
-			}
+			n.w.flatten(key, n.obj[key], strings.Contains(key, "."))
 		}
 	}
 }

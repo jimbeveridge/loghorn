@@ -96,11 +96,11 @@ func SpanStream(kind string, attrs map[string]any) string {
 	return StreamSpan
 }
 
-// DefaultApp is the service of a record that names none, until the store
+// DefaultApp is the app key of a record that names none, until the store
 // is given another fallback.
 const DefaultApp = "default"
 
-// AppKey returns the service a record belongs to: the first non-empty
+// AppKey returns the app a record belongs to: the first non-empty
 // string among the service namespace, service name and GCP service_name
 // fields, else "".
 func AppKey(fields map[string]any) string {

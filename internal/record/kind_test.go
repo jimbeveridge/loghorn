@@ -54,7 +54,7 @@ func TestAppKey(t *testing.T) {
 	for _, c := range cases {
 		r, ok := norm(t, c.line, auto)
 		if !ok || r.AppKey != c.want {
-			t.Errorf("%s: ok=%v service=%q, want %q", c.name, ok, r.AppKey, c.want)
+			t.Errorf("%s: ok=%v app=%q, want %q", c.name, ok, r.AppKey, c.want)
 		}
 	}
 }

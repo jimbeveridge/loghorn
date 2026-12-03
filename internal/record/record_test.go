@@ -375,3 +375,40 @@ func TestSpanAttributeDottedKeyWins(t *testing.T) {
 		t.Errorf("%v", r.Fields)
 	}
 }
+
+func TestNormalizePlainTextActionsPrefix(t *testing.T) {
+	r, ok := norm(t, "2026-11-17T16:59:03.3117850Z Current runner version: '2.338.2'", auto)
+	if !ok || r.Fields["message"] != "Current runner version: '2.338.2'" || string(r.Raw) != "Current runner version: '2.338.2'" ||
+		!r.Time.Equal(time.Date(2026, 11, 17, 16, 59, 3, 311785000, time.UTC)) {
+		t.Fatalf("got %+v ok=%v", r, ok)
+	}
+}
+
+func TestNormalizeCollisionsDropNothing(t *testing.T) {
+	r, _ := norm(t, `{"a":{"b":{"c":1}},"a.b":{"c":2},"a.b.c":3,"labels":{"schema":"x"}}`, auto)
+	seen := map[any]bool{}
+	for k, v := range r.Fields {
+		if strings.HasSuffix(k, "a.b.c") {
+			seen[v] = true
+		}
+	}
+	for _, want := range []any{json.Number("1"), json.Number("2"), json.Number("3")} {
+		if !seen[want] {
+			t.Errorf("value %v lost: %v", want, r.Fields)
+		}
+	}
+	r, _ = norm(t, `{"_nested.http.route":"c","http":{"route":"a"},"http.route":"b","labels":{"schema":"x"}}`, auto)
+	if r.Fields["http.route"] != "b" || r.Fields["_nested.http.route"] != "c" || r.Fields["_nested._nested.http.route"] != "a" {
+		t.Errorf("swap overwrote: %v", r.Fields)
+	}
+	// A literal key equal to a promoted path is kept under _nested.
+	r, _ = norm(t, `{"labels":{"schema":"x"},"labels.schema":"y"}`, auto)
+	if r.Fields["labels.schema"] != "x" || r.Fields["_nested.labels.schema"] != "y" {
+		t.Errorf("protected: %v", r.Fields)
+	}
+	// Literal in jsonPayload, nested at the root.
+	r, _ = norm(t, `{"http":{"route":"a"},"jsonPayload":{"http.route":"b"},"labels":{"schema":"x"}}`, auto)
+	if r.Fields["http.route"] != "b" || r.Fields["_nested.http.route"] != "a" {
+		t.Errorf("literal first: %v", r.Fields)
+	}
+}

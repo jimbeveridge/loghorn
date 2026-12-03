@@ -110,13 +110,22 @@ func (w *pathWriter) put(path string, v any, lit bool) {
 		w.literal[path] = w.literal[path] || lit
 		return
 	}
-	np := NestedPrefix + path
 	if lit && !w.literal[path] && !w.protected[path] {
-		w.fields[np] = old
+		w.fields[w.freeNested(path)] = old
 		w.fields[path], w.literal[path] = v, true
 		return
 	}
-	if _, taken := w.fields[np]; !taken {
-		w.fields[np] = v
+	w.fields[w.freeNested(path)] = v
+}
+
+// freeNested returns NestedPrefix+path, or that with the prefix repeated until
+// the name is free, so no value is ever dropped.
+func (w *pathWriter) freeNested(path string) string {
+	np := NestedPrefix + path
+	for {
+		if _, taken := w.fields[np]; !taken {
+			return np
+		}
+		np = NestedPrefix + np
 	}
 }
