@@ -192,7 +192,7 @@ func Start(o Options) (*Server, error) {
 
 	s.sink, s.spanFn = s.logSink(), s.spanSink()
 	s.router = newRouter(s.sink, s.st, o.Config.Input, o.Now)
-	s.rcv = otlp.NewReceiver(s.router.otlpLog, s.spanFn, o.Now)
+	s.rcv = otlp.NewReceiver(s.router.otlpLog, func(l []byte) { s.router.otlpSpan(l); s.spanFn(l) }, o.Now)
 	host := o.Host
 	if host == "" {
 		host, _ = os.Hostname()

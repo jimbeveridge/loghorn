@@ -202,3 +202,21 @@ func TestRecorderAttrsPlainText(t *testing.T) {
 	}
 	eq(t, g.sink[:1], []string{"boom"})
 }
+
+// TestRecorderSetIdentity: records stored after SetIdentity take the new app
+// and attrs; ones already stored keep theirs.
+func TestRecorderSetIdentity(t *testing.T) {
+	g := newRig(Options{Live: true, App: "old"})
+	g.r.Line([]byte("before"))
+	g.r.SetIdentity("new", map[string]string{"host.name": "laptop"})
+	g.r.Line([]byte("after"))
+	g.st.Flush()
+	res, err := g.st.SQL(context.Background(),
+		`SELECT message, app_key, "host.name" FROM logs ORDER BY seq`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(res.Rows), "[[before old <nil>] [after new laptop]]"; got != want {
+		t.Errorf("rows = %s, want %s", got, want)
+	}
+}

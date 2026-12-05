@@ -66,6 +66,14 @@ func (r *Recorder) Line(rec []byte) entry.Entry {
 	return r.store(rec)
 }
 
+// SetIdentity changes the app and identity attributes of records stored from
+// now on; records already stored keep theirs.
+func (r *Recorder) SetIdentity(app string, attrs map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.o.App, r.o.Attrs = app, attrs
+}
+
 // OTLP records one mapped OTLP line and marks OTLP as seen.
 func (r *Recorder) OTLP(rec []byte) {
 	r.mu.Lock()

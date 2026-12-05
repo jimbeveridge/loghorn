@@ -19,9 +19,11 @@ import (
 	"time"
 
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
@@ -686,5 +688,124 @@ func TestAdoptKeepsAttrs(t *testing.T) {
 	}
 	if log := logFile(t, o.DataDir); !strings.Contains(log, `"host.name":"laptop"`) {
 		t.Fatalf("loghorn.log lacks the attrs: %s", log)
+	}
+}
+
+// otlpFor is one OTLP record of the child of run runID: service.name svc, and
+// service.namespace ns when it isn't empty, as a resource attribute.
+func otlpResource(runID, svc, ns string) []*commonpb.KeyValue {
+	str := func(k, v string) *commonpb.KeyValue {
+		return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
+	}
+	kv := []*commonpb.KeyValue{str("service.name", svc), str("loghorn.run.id", runID)}
+	if ns != "" {
+		kv = append(kv, str("service.namespace", ns))
+	}
+	return kv
+}
+
+func postOTLPLogFrom(t *testing.T, s *Server, runID, svc, ns, body string) {
+	t.Helper()
+	req := otlpLogReq(runID, body)
+	req.ResourceLogs[0].Resource.Attributes = otlpResource(runID, svc, ns)
+	b, _ := proto.Marshal(req)
+	resp, err := http.Post(s.Session().OTLPEndpoint()+"/v1/logs", "application/x-protobuf", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+}
+
+func postOTLPSpanFrom(t *testing.T, s *Server, runID, svc, ns string) {
+	t.Helper()
+	now := uint64(time.Now().UnixNano())
+	req := &coltracepb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{
+		Resource: &resourcepb.Resource{Attributes: otlpResource(runID, svc, ns)},
+		ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{{
+			TraceId: bytes.Repeat([]byte{1}, 16), SpanId: bytes.Repeat([]byte{2}, 8),
+			Name: "GET /", StartTimeUnixNano: now, EndTimeUnixNano: now + 1e6,
+		}}}},
+	}}}
+	b, _ := proto.Marshal(req)
+	resp, err := http.Post(s.Session().OTLPEndpoint()+"/v1/traces", "application/x-protobuf", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+}
+
+// runLineApps is message -> app of the n stored lines; with svc it is
+// "app|service.name", for a store that has the column.
+func runLineApps(t *testing.T, s *Server, n int, svc ...bool) map[string]string {
+	t.Helper()
+	cols := "app_key"
+	if len(svc) > 0 {
+		cols = `app_key || '|' || coalesce("service.name", '-')`
+	}
+	var got map[string]string
+	waitFor(t, fmt.Sprintf("%d stored lines", n), func() bool {
+		s.st.Flush()
+		res, err := s.st.SQL(context.Background(), `SELECT message, `+cols+` FROM logs WHERE message LIKE 'line %'`, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = map[string]string{}
+		for _, r := range res.Rows {
+			got[fmt.Sprint(r[0])] = fmt.Sprint(r[1])
+		}
+		return len(got) == n
+	})
+	return got
+}
+
+func TestRunLinesJoinChildApp(t *testing.T) {
+	s := start(t, testOpts(t))
+	ship(s, "shop-npm", "R", "line 1")
+	runLineApps(t, s, 1)
+	postOTLPLogFrom(t, s, "R", "shop-api", "shop", "child log")
+	// Once OTLP logs have arrived a run's JSON lines are deduped, so only the
+	// plain line is stored; the span test covers a JSON line.
+	ship(s, "shop-npm", "R", "line 2")
+	got := runLineApps(t, s, 2, true)
+	want := map[string]string{"line 1": "shop-npm|-", "line 2": "shop|shop-api"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("lines = %v, want %v", got, want)
+	}
+}
+
+func TestRunLinesJoinChildAppFromSpan(t *testing.T) {
+	s := start(t, testOpts(t))
+	ship(s, "shop-npm", "R", "line 1")
+	runLineApps(t, s, 1)
+	postOTLPSpanFrom(t, s, "R", "shop-api", "shop")
+	ship(s, "shop-npm", "R", "line 2", `{"labels":{"schema":"app"},"message":"line 3"}`)
+	got := runLineApps(t, s, 3, true)
+	want := map[string]string{"line 1": "shop-npm|-", "line 2": "shop|shop-api", "line 3": "shop|shop-api"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("lines = %v, want %v", got, want)
+	}
+}
+
+func TestRunLinesJoinBeforeFirstLine(t *testing.T) {
+	s := start(t, testOpts(t))
+	postOTLPLogFrom(t, s, "R", "shop-api", "shop", "child log")
+	ship(s, "shop-npm", "R", "line 1")
+	got := runLineApps(t, s, 1, true)
+	if want := "shop|shop-api"; got["line 1"] != want {
+		t.Fatalf("line 1 = %q, want %q", got["line 1"], want)
+	}
+}
+
+func TestRunLinesKeepOwnName(t *testing.T) {
+	s := start(t, testOpts(t))
+	ship(s, "shop-npm", "R", "line 1")
+	ship(s, "shop-npm", "R", "line 2")
+	got := runLineApps(t, s, 2)
+	for k, v := range got {
+		if v != "shop-npm" {
+			t.Fatalf("%s = %q", k, v)
+		}
 	}
 }
