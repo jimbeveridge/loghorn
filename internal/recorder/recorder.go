@@ -33,7 +33,11 @@ type Options struct {
 	// stored plain-text record that lacks them, as RunID is. A JSON line
 	// gets them from serve's tagging instead; nil = none.
 	Attrs map[string]string
-	Now   func() time.Time // nil = time.Now
+	// Wait makes a stored record wait for room in the store's writer queue
+	// rather than be skipped when it is full (Store.AddWait): for input that
+	// is deleted once recorded, such as an adopted spool.
+	Wait bool
+	Now  func() time.Time // nil = time.Now
 }
 
 // Recorder serialises records from concurrent sources.
@@ -132,7 +136,11 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 			if rc.AppKey == "" {
 				rc.AppKey = r.o.App
 			}
-			r.o.Store.Add(rc, received)
+			if r.o.Wait {
+				r.o.Store.AddWait(rc, received)
+			} else {
+				r.o.Store.Add(rc, received)
+			}
 		}
 	}
 	if e.Important && r.o.Alert != nil {

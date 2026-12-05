@@ -267,11 +267,19 @@ func (e *Engine) commit(out []newFile, replaces []archiveFile, hotLo, hotHi int6
 		}
 	}
 	if len(replaces) > 0 {
-		errs = append(errs, syncFile(dir))
+		err := syncFile(dir)
+		if e.failReplaceSync {
+			err = errors.New("sync failed (test)")
+		}
+		if err != nil {
+			errs, removed = append(errs, err), false
+		}
 	}
 	if len(out) > 0 && removed {
-		// A replaced file that couldn't be removed keeps the journal, so
-		// the next open removes it.
+		// A replaced file that couldn't be removed, or whose removal may not
+		// have reached the disk, keeps the journal, so the next open removes
+		// it: without the journal a replaced file that came back would be
+		// read next to its replacement.
 		os.Remove(filepath.Join(dir, journalName(meta.Gen)))
 	}
 	return errors.Join(errs...)

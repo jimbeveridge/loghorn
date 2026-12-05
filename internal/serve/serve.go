@@ -84,6 +84,7 @@ type Server struct {
 	o       Options
 	release func() error // releases the data folder's lock (logfile.LockDir)
 	st      *store.Store
+	memory  bool // st keeps records in memory only (DuckDB failed to open)
 	rcv     *otlp.Receiver
 	router  *router
 	handler http.Handler
@@ -312,7 +313,8 @@ func (s *Server) openStore() error {
 	if store.SchemaFailure(err) {
 		return err
 	}
-	s.logf("DuckDB: %v; records are kept in memory for this session only", err)
+	s.logf("DuckDB: %v; records are kept in memory for this session only, and runs recorded while serve was down stay in the incoming folder", err)
+	s.memory = true
 	s.st = store.NewWithInput(store.ModeLive, s.o.Config.Input)
 	s.st.SetRunAttrs(runAttrs)
 	return nil
@@ -335,6 +337,14 @@ func (s *Server) runAttrs() map[string]string {
 func (s *Server) addSpan(line []byte) {
 	if r, ok := record.NormalizeSpan(line); ok {
 		s.st.Add(r, s.o.Now())
+	}
+}
+
+// adoptSpan is addSpan for a spooled span: it waits for room in the
+// writer's queue rather than skip, as the spool is deleted once adopted.
+func (s *Server) adoptSpan(line []byte) {
+	if r, ok := record.NormalizeSpan(line); ok {
+		s.st.AddWait(r, s.o.Now())
 	}
 }
 

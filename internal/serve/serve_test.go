@@ -906,3 +906,33 @@ func TestServeReadsRunsToml(t *testing.T) {
 		t.Errorf("kind %q run_value %q", kind, run)
 	}
 }
+
+// TestMemoryStoreLeavesIncoming: when DuckDB can't open and records are
+// kept in memory, serve adopts no spooled run: its folder stays for the
+// next serve, as the memory store is lost at exit.
+func TestMemoryStoreLeavesIncoming(t *testing.T) {
+	o := testOpts(t)
+	// A folder where the database file goes: DuckDB can't open it.
+	if err := os.Mkdir(filepath.Join(o.DataDir, duckstore.FileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, sp, err := incoming.Create(o.DataDir, incoming.Meta{RunID: "ra", App: "a", Input: config.Default().Input, Started: time.Now().Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write([]byte(`{"labels":{"schema":"app"},"message":"spooled"}`))
+	sp.Close()
+	l.Close()
+
+	s := start(t, o)
+	if !s.memory {
+		t.Fatalf("store not in memory; serve log = %s", o.Log.(*syncBuf).String())
+	}
+	time.Sleep(3 * o.AdoptEvery)
+	if strings.Contains(stored(s), "spooled") {
+		t.Error("a spooled run was adopted into the memory store")
+	}
+	if list, _ := incoming.List(o.DataDir); len(list) != 1 {
+		t.Errorf("incoming = %+v, want the run left in place", list)
+	}
+}

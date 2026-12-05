@@ -129,6 +129,17 @@ func (s *Store) Add(r record.Record, received time.Time) {
 	s.add(r, received, 0, true)
 }
 
+// AddWait is Add, but it waits for room in the writer's queue rather than
+// skip the record: for input that must not be lost, such as a spooled run
+// whose folder is deleted once adopted.
+func (s *Store) AddWait(r record.Record, received time.Time) {
+	day := 0
+	if s.mode == ModeLive {
+		day = liveDay
+	}
+	s.add(r, received, day, true)
+}
+
 // liveDay asks add for the arrival day, read under s.mu so days reach the
 // writer in order: a day it has already closed would send the record to
 // memory only.

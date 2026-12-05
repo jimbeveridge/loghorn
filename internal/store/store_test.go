@@ -460,3 +460,17 @@ func TestCountsFavoriteSpecs(t *testing.T) {
 		t.Errorf("bad regex counted: %+v", got[3])
 	}
 }
+
+// TestAddWaitNeverSkips: a live store's AddWait (adopting a spooled run)
+// waits for the writer instead of skipping records when the queue is full.
+func TestAddWaitNeverSkips(t *testing.T) {
+	s := New(ModeLive)
+	defer s.Close()
+	s.e.SetMaxQueue(1)
+	for i := 0; i < 2000; i++ {
+		s.AddWait(rec(t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
+	}
+	if n := mustInfo(t, s).Count; n != 2000 {
+		t.Fatalf("stored %d of 2000", n)
+	}
+}

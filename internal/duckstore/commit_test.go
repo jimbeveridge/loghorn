@@ -236,7 +236,7 @@ func TestCommitRefusesDuplicateIds(t *testing.T) {
 	}
 	var n, distinct int
 	path := filepath.Join(dir, ArchiveDir, name)
-	if err := e.DB().QueryRow("SELECT count(*), count(DISTINCT _id) FROM read_parquet(" + lit(path) + ")").Scan(&n, &distinct); err != nil {
+	if err := e.DB().QueryRow("SELECT count(*), count(DISTINCT _id) FROM read_parquet("+lit(path)+")").Scan(&n, &distinct); err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 || distinct != 2 {
@@ -337,5 +337,26 @@ func TestExpiryHidesDaysBeforeCutoff(t *testing.T) {
 	}
 	if n := count(t, e); n != 1 || len(e.arch.files) != 1 {
 		t.Errorf("after expiry: %d records in %d files, want 1 in 1", n, len(e.arch.files))
+	}
+}
+
+// TestCommitKeepsJournalWhenRemovalSyncFails: when the folder sync after
+// removing the replaced files fails, their removal may not reach the disk;
+// the journal stays, so a replaced file that comes back is removed at the
+// next open rather than read next to its replacement.
+func TestCommitKeepsJournalWhenRemovalSyncFails(t *testing.T) {
+	dir := t.TempDir()
+	e := lateDay(t, dir)
+	defer e.Close()
+	e.wmu.Lock()
+	e.failReplaceSync = true
+	err := e.archiveDay(e.dest, archDay-1)
+	e.failReplaceSync = false
+	e.wmu.Unlock()
+	if err == nil {
+		t.Fatal("commit succeeded with a failed sync")
+	}
+	if j, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, "commit-*")); len(j) != 1 {
+		t.Errorf("journals %v, want the commit's kept", j)
 	}
 }

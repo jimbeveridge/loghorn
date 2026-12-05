@@ -81,6 +81,7 @@ type Engine struct {
 	tmpDir                  string                   // an in-memory engine's spill folder, removed at Close
 	failHotDays             bool                     // tests: the hot days can't be read
 	stopCommitAfter         int                      // tests: stop a commit after step 1 (first rename), 2 (renames) or 3 (view swap); see commit
+	failReplaceSync         bool                     // tests: the folder sync after commit removes the replaced files fails
 	warned                  map[string]bool          // warnings already given
 	ix                      *indexer                 // assigns records to _instances rows
 
