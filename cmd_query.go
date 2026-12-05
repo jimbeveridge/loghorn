@@ -56,7 +56,7 @@ worktree's runs, and the spans of its latest run:
   loghorn query -sql 'SELECT run_key, service, "commit", min(first_time) AS started, sum(n) AS n FROM loghorn.instances WHERE branch = '\''fix-bids'\'' GROUP BY ALL ORDER BY started DESC'
   loghorn query -sql @- <<'SQL'
   SELECT s.seq, s."time", s.raw FROM spans s
-  WHERE s."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' ORDER BY last_time DESC LIMIT 1)
+  WHERE s."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' AND run_key = (SELECT run_key FROM loghorn.instances WHERE branch = 'fix-bids' ORDER BY last_time DESC LIMIT 1))
   SQL
 The join covers instance rows only; 'loghorn query -focus … -to-sql URL' prints
 the exact filter for a focus.

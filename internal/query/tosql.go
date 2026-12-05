@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,8 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   duration filter compares against its value in ms rounded the same way,
 --   so a value within rounding of a filter edge can fall on the other side.
 --   A field named seq, time, app_key or raw (in any case) has no column.
+--   Nor has a field named like a non-promoted identity column (host.name,
+--   vcs.*, loghorn.run.id): such a query is refused.
 --   Identity columns, always present, read from the resource first:
 --   service.instance.id, process.pid (BIGINT), service.name,
 --   deployment.environment.name, host.name, vcs.repository.url.full,
@@ -910,6 +913,15 @@ func fieldIdent(path string) (string, error) {
 	for _, m := range modelColumns {
 		if strings.EqualFold(path, m) {
 			return "", fmt.Errorf("sql: field %q has no column: the table model's %s column takes its name", path, m)
+		}
+	}
+	// A non-promoted identity column is read resource first, where the
+	// field reads the record's own top-level attribute: not the same value.
+	if !slices.Contains(record.PromotedColumns, path) {
+		for _, c := range record.IdentityColumns {
+			if strings.EqualFold(path, c) {
+				return "", fmt.Errorf("sql: field %q has no column: the identity column %q (read from the resource first) takes its name", path, c)
+			}
 		}
 	}
 	return quoteIdent(path)

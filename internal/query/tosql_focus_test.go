@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
 func focusInstanceRows() []InstanceRow {
@@ -78,3 +79,19 @@ func TestToSQLFocusQuoting(t *testing.T) {
 		t.Fatal("a NUL byte in a focus value was accepted")
 	}
 }
+
+// TestToSQLRefusesIdentityPathFields: a field named like a non-promoted
+// identity column would read the resource-first column, not its own value.
+func TestToSQLRefusesIdentityPathFields(t *testing.T) {
+	s := duckLogSchema
+	s.Fields = append(s.Fields, schemaField("host.name"), schemaField("service.name"))
+	_, err := ToSQL(Query{Range: Range{From: "all"}, Filters: []Filter{{Field: "host.name", Op: "=", Values: []string{"a"}}}}, s, &Result{})
+	if err == nil || !strings.Contains(err.Error(), "identity column") {
+		t.Fatalf("host.name filter: %v", err)
+	}
+	if _, err := ToSQL(Query{Range: Range{From: "all"}, Filters: []Filter{{Field: "service.name", Op: "=", Values: []string{"a"}}}}, s, &Result{}); err != nil {
+		t.Fatalf("promoted service.name refused: %v", err)
+	}
+}
+
+func schemaField(p string) schema.Field { return schema.Field{Path: p, Type: schema.TString} }
