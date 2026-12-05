@@ -250,6 +250,7 @@ func (e *Engine) archive(today int) error {
 		}
 	}
 	if err := e.expireArchives(cutoff); err != nil {
+		e.warnOnce("loghorn: DuckDB archive expiry failed: " + firstLine(err))
 		errs = append(errs, err)
 	}
 	e.schemaMu.Lock()

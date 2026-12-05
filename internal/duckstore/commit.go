@@ -117,6 +117,10 @@ type commitMeta struct {
 	Gen      int      `json:"gen"`
 	Files    []string `json:"files"`
 	Replaces []string `json:"replaces"`
+	// Published is set in the journal once every file is renamed and the
+	// folder synced: from then on the files may be replaced by later
+	// commits, so recovery finishes the commit without looking for them.
+	Published bool `json:"published,omitempty"`
 }
 
 // producerID is the producer whose rows a producer file holds.
@@ -185,6 +189,9 @@ func dedup(src string) string {
 // finished by recoverCommits at the next open. A commit with no files only
 // deletes (expiry, eviction): it needs no journal.
 func (e *Engine) commit(out []newFile, replaces []archiveFile, hotLo, hotHi int64) error {
+	if len(out) == 0 && hotLo < hotHi {
+		return errors.New("archive commit: hot rows deleted with no file to hold them")
+	}
 	dir := e.archiveDir()
 	meta := commitMeta{Files: []string{}, Replaces: []string{}}
 	for _, f := range replaces {
@@ -216,6 +223,17 @@ func (e *Engine) commit(out []newFile, replaces []archiveFile, hotLo, hotHi int6
 		}
 		if e.stopCommitAfter == 2 {
 			return errStopped
+		}
+		// Mark the journal published before anything can replace a file
+		// of the commit (step 3 on).
+		meta.Published = true
+		data, err := json.Marshal(meta)
+		if err == nil {
+			err = writeJournal(dir, meta.Gen, data)
+		}
+		if err != nil {
+			e.unpublish(out, meta.Gen)
+			return err
 		}
 	}
 	e.schemaMu.Lock()
@@ -384,7 +402,8 @@ func (e *Engine) unpublish(out []newFile, gen int) {
 // recoverCommits finishes or undoes the commits a crash interrupted, given
 // the archives listed in dir, and returns the archives left. Each journal
 // in dir is a commit under way: if all its files are published it is
-// finished (the files it replaces are deleted); otherwise it is undone
+// finished (the files it replaces are deleted), as is one marked
+// published (whose files later commits may have replaced); otherwise it is undone
 // (its published files are deleted; what it replaces is still whole,
 // since a replaced file is deleted only after every file of the commit is
 // published). A file without a journal is complete, legacy ones included.
@@ -426,6 +445,9 @@ func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
 		}
 		del := m.Replaces // complete: finish it
 		for _, f := range m.Files {
+			if m.Published {
+				break // its files may since have been replaced
+			}
 			if !present[f] {
 				del = m.Files // incomplete: undo it
 				break

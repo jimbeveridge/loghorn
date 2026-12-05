@@ -158,6 +158,64 @@ func TestCommitCrashAfterSwap(t *testing.T) {
 	crashCommit(t, 3, func(e *Engine) error { return e.archiveDay(e.dest, archDay-1) })
 }
 
+// TestCommitJournalSurvivesReplace: a commit whose replaced file outlives
+// it (here: stopped after the swap) keeps its journal; a later commit in
+// the same session replaces its file; the next open still finishes it, so
+// the old file isn't read beside the new one.
+func TestCommitJournalSurvivesReplace(t *testing.T) {
+	dir := t.TempDir()
+	e := lateDay(t, dir)
+	e.wmu.Lock()
+	e.stopCommitAfter = 3
+	err := e.archiveDay(e.dest, archDay-1)
+	e.stopCommitAfter = 0
+	e.wmu.Unlock()
+	if !errors.Is(err, errStopped) {
+		t.Fatalf("commit: %v, want errStopped", err)
+	}
+	addSync(t, e, withSeq(logRec(t, "s", "api", `,"n":6`), (archDay-1)<<32+5))
+	want := rowSums(t, e)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e = openFiles(t, dir, nil)
+	defer e.Close()
+	if got := rowSums(t, e); got != want {
+		t.Errorf("after reopen: %s, want %s (files %v)", got, want, dayFiles(t, dir, archDay-1))
+	}
+	if f := dayFiles(t, dir, archDay-1); len(f) != 1 {
+		t.Errorf("day files %v, want one", f)
+	}
+}
+
+// TestCommitOverlappingOutputsRefused: two files of one commit holding the
+// same _id publish nothing.
+func TestCommitOverlappingOutputsRefused(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	twoDays(t, e)
+	want := rowSums(t, e)
+	day := archDay - 1
+	lo, hi := int64(day)<<32, int64(day+1)<<32
+	e.wmu.Lock()
+	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), e.dest.ref(), lo, hi)
+	g := e.nextGen()
+	err := e.commit([]newFile{{name: archiveName(day, day, "", g), src: src},
+		{name: archiveName(day, day, producerKey("s", "api"), g), src: src, producer: &producerID{App: "s", Service: "api"}}}, nil, lo, hi)
+	e.wmu.Unlock()
+	if err == nil {
+		t.Fatal("overlapping outputs published")
+	}
+	if f, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, "*")); len(f) != 0 {
+		t.Errorf("files left: %v", f)
+	}
+	if got := rowSums(t, e); got != want || hotCount(t, e) != 3 {
+		t.Errorf("view %s (hot %d), want %s (3)", got, hotCount(t, e), want)
+	}
+}
+
 // TestCommitRefusesDuplicateIds: a source holding one _id twice publishes
 // one row for it.
 func TestCommitRefusesDuplicateIds(t *testing.T) {
@@ -235,6 +293,7 @@ func TestExpiryKeepsDays(t *testing.T) {
 	defer e.Close()
 	addSync(t, e,
 		withSeq(logRec(t, "s", "api", ``), (archDay-61)<<32+1),
+		withSeq(logRec(t, "s", "api", ``), (archDay-60)<<32+1),
 		withSeq(logRec(t, "s", "api", ``), (archDay-59)<<32+1))
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)
@@ -242,11 +301,14 @@ func TestExpiryKeepsDays(t *testing.T) {
 	if f := dayFiles(t, dir, archDay-59); len(f) != 1 {
 		t.Errorf("59 days old: %v, want kept", f)
 	}
+	if f := dayFiles(t, dir, archDay-60); len(f) != 1 {
+		t.Errorf("60 days old (the cutoff): %v, want kept", f)
+	}
 	if f := dayFiles(t, dir, archDay-61); len(f) != 0 {
 		t.Errorf("61 days old: %v, want gone", f)
 	}
-	if n := count(t, e); n != 1 {
-		t.Errorf("records = %d, want 1", n)
+	if n := count(t, e); n != 2 {
+		t.Errorf("records = %d, want 2", n)
 	}
 }
 
