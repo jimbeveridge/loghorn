@@ -178,6 +178,7 @@ func (r *router) learn(line []byte, isLog bool) {
 	k := &learnedID{service: x.Service, namespace: x.Resource.Namespace, at: r.now()}
 	named := k.service != "" || k.namespace != ""
 	if rr, ok := r.runs[x.RunID]; ok {
+		rr.last = k.at
 		if isLog {
 			rr.rec.MarkOTLP()
 		}

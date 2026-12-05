@@ -33,6 +33,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/logfile"
+	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/shipper"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -691,8 +692,8 @@ func TestAdoptKeepsAttrs(t *testing.T) {
 	}
 }
 
-// otlpFor is one OTLP record of the child of run runID: service.name svc, and
-// service.namespace ns when it isn't empty, as a resource attribute.
+// otlpResource is the resource of the child of run runID: service.name svc,
+// and service.namespace ns when it isn't empty.
 func otlpResource(runID, svc, ns string) []*commonpb.KeyValue {
 	str := func(k, v string) *commonpb.KeyValue {
 		return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
@@ -807,5 +808,33 @@ func TestRunLinesKeepOwnName(t *testing.T) {
 		if v != "shop-npm" {
 			t.Fatalf("%s = %q", k, v)
 		}
+	}
+}
+
+// TestRunLinesJoinKeepsIdentityAndFirstWins: joining the child's service merges
+// into the run's identity (host.name stays), and a later OTLP naming another
+// namespace changes nothing.
+func TestRunLinesJoinKeepsIdentityAndFirstWins(t *testing.T) {
+	s := start(t, testOpts(t))
+	sh := shipper.New(s.Session().OTLPEndpoint(), shipper.Resource{
+		Service: "shop-npm", RunID: "R", Input: config.Default().Input,
+		Attrs: []otlp.ResourceAttr{{Key: "host.name", Value: "laptop"}},
+	}, nil)
+	line := func(l string) { sh.Line([]byte(l)); sh.Close(3 * time.Second) }
+	postOTLPSpanFrom(t, s, "R", "shop-api", "shop")
+	line("line 1")
+	postOTLPSpanFrom(t, s, "R", "other-api", "other")
+	sh = shipper.New(s.Session().OTLPEndpoint(), shipper.Resource{
+		Service: "shop-npm", RunID: "R", Input: config.Default().Input,
+		Attrs: []otlp.ResourceAttr{{Key: "host.name", Value: "laptop"}},
+	}, nil)
+	line("line 2")
+	runLineApps(t, s, 2)
+	res, err := s.st.SQL(context.Background(), `SELECT message, app_key, "service.name", "host.name" FROM logs WHERE message LIKE 'line %' ORDER BY message`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(res.Rows), "[[line 1 shop shop-api laptop] [line 2 shop shop-api laptop]]"; got != want {
+		t.Fatalf("rows = %s, want %s", got, want)
 	}
 }
