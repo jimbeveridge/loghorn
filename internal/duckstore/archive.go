@@ -200,7 +200,8 @@ func (e *Engine) hotDays() (days map[int]bool, ok bool) {
 }
 
 // Archive moves every closed day (before today) from the database file to
-// Parquet, then deletes archives older than today − KeepDays (writer only).
+// Parquet, deletes archives older than today − KeepDays and merges small
+// shared archives (mergeArchives) (writer only).
 // A day whose export fails or doesn't validate stays in the files, with a
 // warning, and is tried again next time.
 func (e *Engine) Archive(today int) error {
@@ -251,6 +252,10 @@ func (e *Engine) archive(today int) error {
 	}
 	if err := e.expireArchives(cutoff); err != nil {
 		e.warnOnce("loghorn: DuckDB archive expiry failed: " + firstLine(err))
+		errs = append(errs, err)
+	}
+	if err := e.mergeArchives(today); err != nil {
+		e.warnOnce("loghorn: DuckDB archive merge failed (the files stay as they are, and the merge is tried again later): " + firstLine(err))
 		errs = append(errs, err)
 	}
 	e.schemaMu.Lock()

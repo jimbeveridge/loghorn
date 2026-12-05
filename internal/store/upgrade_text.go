@@ -97,7 +97,11 @@ func importText(o Options, today int) error {
 		Dir: o.Dir, Progress: o.Progress, Live: o.ProgressLive, Now: o.Now}); err != nil {
 		return err
 	}
-	if e, err := duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o)); err == nil {
+	// No merge: a text day folded into a merged file would outlive
+	// clearFiles, and its rows would be read twice after the import.
+	fo := fileOptions(o)
+	fo.NoMerge = true
+	if e, err := duckstore.OpenFiles(o.Input, o.Warn, fo); err == nil {
 		e.Archive(today) // the database file then holds only today
 		e.Close()
 	}

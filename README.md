@@ -104,6 +104,7 @@ Capture
 
 Read
   ui               open the web explorer in your browser
+  here             show the focus ui and query use in this directory
   query <url>      print a web view's data as TSV, CSV, Markdown, JSON, ...
   status           show serve's state, its data folder and the OTEL env
   config           show the config file in effect
@@ -380,6 +381,36 @@ LOGHORN_SOCKET=/tmp/loghorn-b.sock loghorn run -- make test
 Earlier versions wrote `.loghorn/` in each project; those files are left where they
 are, and `loghorn open` reads them.
 
+### Workspaces and runs
+
+The page, `ui` and `query` show one workspace at a time. A **workspace** is one
+checkout of an app: a host, a repo and a branch (the sidebar's Workspace row). Inside
+it, the **Run** row picks which runs of the app to read: This run (the default: the
+latest run of each service, and any run overlapping it), All, or one run or commit.
+Together they make the **focus**. The first time the page opens it picks the most
+recently active workspace; after that it remembers each app's focus.
+
+`loghorn run` stamps the command's records with this machine, the checkout's repo URL,
+branch and commit. An app that exports OpenTelemetry on its own, without `run`, can
+send the same identity:
+
+```
+OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vcs.ref.head.name=$(git branch --show-current)
+```
+
+`loghorn ui` and `loghorn query`, run inside a git checkout, open on that checkout's
+workspace. `loghorn here` shows what they will use: the git checkout, which of
+`serve`'s workspaces it matches, the runs This run picks, the repo's other active
+workspaces and the page's URL. `loghorn here -json` prints the same as JSON.
+
+An app that names its own runs (a deploy id, a test run id) can say which attribute does, in
+`~/.config/loghorn/services/<app>/runs.toml` (under `$XDG_CONFIG_HOME` when that
+is set), read when `serve` starts:
+
+```toml
+run_attribute = "acme.run.id"
+```
+
 ### Web query view
 
 `serve` serves a browser view of the stored records at `http://127.0.0.1:4380/`
@@ -515,6 +546,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
 | `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run` |
 | `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows, 10 s) |
 | `ui` | `-print` |
+| `here` | `-json` |
 | `status` | `-env` |
 
 Earlier versions took everything as top-level flags. Each now names its new home when

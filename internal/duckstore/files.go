@@ -24,6 +24,9 @@ type FileOptions struct {
 	// default). Tests set them small.
 	HeavyRows  int
 	MergeBytes int64
+	// NoMerge turns merging off (mergeArchives): the text upgrade's archive
+	// pass, whose days' single-day files it then removes, sets it.
+	NoMerge bool
 	// RunAttrs maps an app to the attribute that names its runs (see
 	// Engine.SetRunAttrs).
 	RunAttrs map[string]string

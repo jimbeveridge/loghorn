@@ -138,6 +138,11 @@ type fakeServe struct {
 	body string
 	// locateStatus, when not zero, is what locate answers instead.
 	locateStatus int
+	// step, when set, replaces locate's "branch"; cands are its candidates;
+	// lanes is the body of /api/focus/runs (a default with two This-run runs).
+	step  string
+	cands []any
+	runsQ []url.Values
 }
 
 func newFakeServe(t *testing.T) *fakeServe {
@@ -166,9 +171,30 @@ func newFakeServe(t *testing.T) *fakeServe {
 			}
 		}
 		u += "&run=this"
+		step := "branch"
+		f.mu.Lock()
+		if f.step != "" {
+			step = f.step
+		}
+		cands := f.cands
+		f.mu.Unlock()
+		if cands == nil {
+			cands = []any{}
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"step": "branch", "app": q.Get("app"), "focus": focus, "candidates": []any{}, "url": u,
+			"step": step, "app": q.Get("app"), "focus": focus, "candidates": cands, "url": u,
 		})
+	})
+	mux.HandleFunc("GET /api/focus/runs", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.runsQ = append(f.runsQ, r.URL.Query())
+		f.mu.Unlock()
+		first := "2026-12-05T14:03:00Z"
+		_, _ = io.WriteString(w, `{"lanes":[{"facets":{"service":"web","env":"dev"},"runs":[`+
+			`{"key":"r2","commit":"abcdef1234567","first":"`+first+`","last":"`+first+`","n":12,"instances":1,"this":true},`+
+			`{"key":"r1","commit":"1111111222222","first":"`+first+`","last":"`+first+`","n":5,"instances":1,"this":false}]},`+
+			`{"facets":{"service":"worker","env":null},"runs":[`+
+			`{"key":"r3","commit":null,"first":"`+first+`","last":"`+first+`","n":3,"instances":1,"this":true}]}]}`)
 	})
 	mux.HandleFunc("POST /api/query", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)

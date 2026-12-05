@@ -29,7 +29,11 @@ const (
 // It returns the archives' paths, oldest first.
 func writeV1Folder(t *testing.T, dir string) []string {
 	t.Helper()
-	e := openFiles(t, dir, nil)
+	// No merge: one file per archived day.
+	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3, NoMerge: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var recs []record.Record
 	for d := archDay - 3; d <= archDay; d++ {
 		for k := 1; k <= 3; k++ {
