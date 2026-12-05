@@ -37,7 +37,7 @@ func TestCondShapes(t *testing.T) {
 	day := 20409
 	r.Rows = append(r.Rows,
 		InstanceRow{Kind: record.IndexPid, Key: "pid:laptop:shop-api:42:7", App: "shop", Host: sp("laptop"), PID: &pid, FirstID: 7, LastID: 9},
-		InstanceRow{Kind: record.IndexLaunch, Key: "launch:L1", App: "shop", FirstID: 1, LastID: 3},
+		InstanceRow{Kind: record.IndexLaunch, Key: record.LaunchKey("L1", "shop", ""), App: "shop", FirstID: 1, LastID: 3},
 		InstanceRow{Kind: record.IndexGroup, Key: "group:x", App: "shop", Env: sp("dev"), Day: &day, FirstID: 4, LastID: 5},
 		InstanceRow{Kind: record.IndexGroup, Key: "group:untimed", App: "shop"}, // no day: no disjunct
 	)
@@ -209,7 +209,7 @@ func TestCondSelects(t *testing.T) {
 		{"instance", Focus{Run: "I1"}, []int64{1}},
 		{"pid", Focus{Run: keyOf(record.IndexPid, "laptop")}, []int64{3, 4}},
 		{"pid other host", Focus{Run: keyOf(record.IndexPid, "other")}, []int64{5}},
-		{"launch", Focus{Run: "launch:L1"}, []int64{6}},
+		{"launch", Focus{Run: record.LaunchKey("L1", "shop", "shop-api")}, []int64{6}},
 		{"group staging", Focus{Constraints: map[Facet]*string{FacetEnv: sp("staging")}, Run: RunAll}, []int64{7, 9, 10}},
 		{"group dev", Focus{Constraints: map[Facet]*string{FacetEnv: sp("dev")}, Run: RunAll}, []int64{8}},
 		{"workspace all", Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}, Run: RunAll},

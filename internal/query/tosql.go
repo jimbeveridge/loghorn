@@ -992,10 +992,10 @@ func whereClause(conds []string) string {
 func focusNote(r *Resolved) string {
 	instances, groups := 0, 0
 	for _, row := range r.Rows {
-		switch row.Kind {
-		case record.IndexInstance:
+		switch {
+		case row.isInstance(): // a process or launch, with or without an instance id
 			instances++
-		case record.IndexGroup:
+		case row.Kind == record.IndexGroup:
 			groups++
 		}
 	}

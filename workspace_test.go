@@ -107,4 +107,16 @@ func TestRunIdentity(t *testing.T) {
 	if got := runIdentity(nil, "laptop", g, true); len(got) != 3 || got[2].Key != "vcs.ref.head.revision" {
 		t.Fatalf("detached: %+v", got)
 	}
+	// The user's own identity values win, decoded, outside git too; an empty
+	// one drops the key.
+	env := []string{"OTEL_RESOURCE_ATTRIBUTES=host.name=box,vcs.ref.head.name=a%2Cb,vcs.ref.head.revision=,vcs.repository.url.full=https://u:t@h/r"}
+	got = runIdentity(env, "laptop", g, false)
+	want = []otlp.ResourceAttr{
+		{Key: "host.name", Value: "box"},
+		{Key: "vcs.repository.url.full", Value: "https://u:t@h/r"},
+		{Key: "vcs.ref.head.name", Value: "a,b"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("user identity: runIdentity = %+v\nwant %+v", got, want)
+	}
 }

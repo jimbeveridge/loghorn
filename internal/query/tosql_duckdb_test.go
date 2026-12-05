@@ -520,7 +520,7 @@ func TestToSQLFocusDuckDB(t *testing.T) {
 	}{
 		{"instance", Focus{Run: "I1"}},
 		{"pid", Focus{Run: keyOf(record.IndexPid, "laptop")}},
-		{"launch", Focus{Run: "launch:L1"}},
+		{"launch", Focus{Run: record.LaunchKey("L1", "shop", "shop-api")}},
 		{"group", Focus{Constraints: map[Facet]*string{FacetEnv: sp("staging")}, Run: RunAll}},
 		{"workspace all", Focus{Constraints: ws, Run: RunAll}},
 		{"workspace this run", Focus{Constraints: ws}},

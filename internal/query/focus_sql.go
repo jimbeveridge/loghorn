@@ -48,7 +48,7 @@ func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "
 // window first, then by each row's kind:
 //   - instance: "service.instance.id" IN (…);
 //   - pid: the app, the _id bounds, the pid, service and host;
-//   - launch: the app, the _id bounds and the launch id;
+//   - launch: the app, the _id bounds, the service and the launch id;
 //   - group: the app, the _id bounds, the UTC day and every facet, on
 //     records with no instance id, pid or launch id.
 //
@@ -195,7 +195,10 @@ func (r *Resolved) cond(c focusCols) (string, error) {
 				return "", err
 			}
 			parts = append(parts, c.inst+" IS NULL", c.pid+" IS NULL")
-			id, err := c.str(strings.TrimPrefix(row.Key, "launch:"))
+			if err := add(eq(c.service, row.Service)); err != nil {
+				return "", err
+			}
+			id, err := c.str(record.LaunchID(row.Key))
 			if err != nil {
 				return "", err
 			}

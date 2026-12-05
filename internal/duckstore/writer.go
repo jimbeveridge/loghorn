@@ -299,7 +299,9 @@ func (e *Engine) insertTallies(p *part, tl tallies) error {
 	return nil
 }
 
-// applyFill sets the time of records written without one.
+// applyFill sets the time of records written without one. It leaves
+// _instances alone: the rows of those records keep NULL times and day (an
+// untimed group stays outside every focus) until a rebuild.
 func (e *Engine) applyFill(f *fill) {
 	if len(f.recs) == 0 {
 		return

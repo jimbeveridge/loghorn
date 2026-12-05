@@ -33,6 +33,20 @@ const (
 	IndexGroup    = "group"
 )
 
+// LaunchKey is the index key of a launch's records in one app and service:
+// "launch:<id>", then the app and the service, each after a \x1f. One launch
+// has a row per app and service because its captured lines join the child's
+// app and service once the child's first OTLP arrives.
+func LaunchKey(id, app, service string) string {
+	return "launch:" + id + "\x1f" + app + "\x1f" + service
+}
+
+// LaunchID is the launch id in a LaunchKey.
+func LaunchID(key string) string {
+	id, _, _ := strings.Cut(strings.TrimPrefix(key, "launch:"), "\x1f")
+	return id
+}
+
 // Identity returns the string value of attr in fields, read resource first as
 // PromotedOf does: otel.resource.<attr>, else <attr>, else "". A value that is
 // not a string, or is empty, counts as absent.
@@ -57,15 +71,16 @@ func RepoURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		// Unparseable: keep only scheme://host/path, cutting anything up to
-		// the last '@' before the path and anything after '?' or '#'.
+		// the last '@' (a password may hold '/', '?' or '#'; a path's '@' is
+		// lost) and anything after '?' or '#'.
 		scheme, rest, _ := strings.Cut(raw, "://")
+		if i := strings.LastIndex(rest, "@"); i >= 0 {
+			rest = rest[i+1:]
+		}
 		if i := strings.IndexAny(rest, "?#"); i >= 0 {
 			rest = rest[:i]
 		}
 		host, path, _ := strings.Cut(rest, "/")
-		if i := strings.LastIndex(host, "@"); i >= 0 {
-			host = host[i+1:]
-		}
 		if path != "" {
 			return scheme + "://" + host + "/" + path
 		}

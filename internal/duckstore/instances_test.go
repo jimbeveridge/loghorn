@@ -152,7 +152,7 @@ func TestLaunchAndGroupRows(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("%d rows: %+v", len(rows), rows)
 	}
-	if rows[3].kind != record.IndexLaunch || rows[3].key != "launch:R" || rows[3].n != 1 {
+	if rows[3].kind != record.IndexLaunch || rows[3].key != record.LaunchKey("R", "shop", "") || rows[3].n != 1 {
 		t.Errorf("launch row %+v", rows[3])
 	}
 	host, env := "laptop", "staging"
@@ -399,6 +399,9 @@ func TestRebuildMatchesLive(t *testing.T) {
 		"host.name", "other", "vcs.ref.head.revision", "c2")
 	at(d1, t1(44), "other", "acme.run.id", "x", "vcs.repository.url.full", "git@github.com:me/shop.git")
 	at(d1, t1(45), "other", "service.instance.id", "B", "acme.run.id", "x")
+	// The same launch after its lines joined the child's app and service: a
+	// second launch row.
+	at(d1, t1(46), "other", record.RunIDField, "R1", "otel.resource.service.name", "shop-api")
 	at(d1, time.Time{}, "shop", "host.name", "laptop")
 	at(d2, t2(0), "shop", "host.name", "laptop")
 	at(d2, t2(1), "shop", "otel.resource.service.instance.id", "A")
@@ -413,7 +416,7 @@ func TestRebuildMatchesLive(t *testing.T) {
 	}
 	const table = "loghorn_db.main._instances"
 	live := ixRows(t, e, table, "true")
-	if len(live) != 12 {
+	if len(live) != 13 {
 		t.Errorf("%d live rows: %+v", len(live), live)
 	}
 	if _, err := e.DB().Exec("DELETE FROM loghorn_db.main._meta WHERE key = 'instances_config'"); err != nil {
@@ -428,7 +431,7 @@ func TestRebuildMatchesLive(t *testing.T) {
 	if err := e.EnsureInstances(&progress); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(progress.String(), "indexing runs in 17 records") {
+	if !strings.Contains(progress.String(), "indexing runs in 18 records") {
 		t.Errorf("progress %q", progress.String())
 	}
 	rebuilt := ixRows(t, e, table, "true")

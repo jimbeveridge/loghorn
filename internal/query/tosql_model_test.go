@@ -151,7 +151,7 @@ func TestToSQLFocusOverModel(t *testing.T) {
 	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
 	for name, f := range map[string]Focus{
 		"instance":           {Run: "I1"},
-		"launch":             {Run: "launch:L1"},
+		"launch":             {Run: record.LaunchKey("L1", "shop", "shop-api")},
 		"group":              {Constraints: map[Facet]*string{FacetEnv: sp("staging")}, Run: RunAll},
 		"workspace all":      {Constraints: ws, Run: RunAll},
 		"workspace this run": {Constraints: ws},

@@ -202,7 +202,7 @@ instance, and one per **group** of identity-less records:
 | Column | Meaning |
 |---|---|
 | `kind` | `instance` (real `service.instance.id`), `pid`, `launch` or `group` |
-| `key` | the instance id; `pid:<host>:<service>:<pid>:<first _id>`; `launch:<loghorn.run.id>`; or, for a group, a hash of its facet values and day |
+| `key` | the instance id; `pid:<host>:<service>:<pid>:<first _id>`; `launch:<loghorn.run.id>`, then the app and service each after a \x1f (a launch has a row per app and service its records land in); or, for a group, a hash of its facet values and day |
 | `app_key` | `_app_key` |
 | `host` | `host.name` (resource first) |
 | `repo` | `vcs.repository.url.full` |

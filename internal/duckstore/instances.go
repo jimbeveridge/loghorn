@@ -200,7 +200,7 @@ func (x *indexer) row(r record.Record, open map[pidKey]pidSession) instRow {
 		row.key = x.session(pidKey{r.AppKey, row.host, row.service, *pr.ProcessPID}, row.lastTime, r.Seq, open)
 	default:
 		if id := record.Identity(r.Fields, record.RunIDField); id != "" {
-			row.kind, row.key = record.IndexLaunch, "launch:"+id
+			row.kind, row.key = record.IndexLaunch, record.LaunchKey(id, r.AppKey, pr.ServiceName)
 			break
 		}
 		row.kind, row.runValue = record.IndexGroup, ""

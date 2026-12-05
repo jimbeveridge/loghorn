@@ -1,6 +1,7 @@
 package otlp
 
 import (
+	"maps"
 	"reflect"
 	"regexp"
 	"sort"
@@ -184,5 +185,13 @@ func TestEncodeResourceValue(t *testing.T) {
 		if got := encodeResourceValue(in); got != want {
 			t.Errorf("encodeResourceValue(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestParseResourceAttrs(t *testing.T) {
+	got := ParseResourceAttrs(" host.name = box ,service.namespace=old,service.namespace=a%2Cb,bad,empty=,raw=100%")
+	want := map[string]string{"host.name": "box", "service.namespace": "a,b", "empty": "", "raw": "100%"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("ParseResourceAttrs = %v, want %v", got, want)
 	}
 }

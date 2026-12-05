@@ -55,11 +55,11 @@
   are still read for one release.
 - The page's default mode is Spans: a `/?q=` with no `source` opens Spans,
   so a hand-written log query needs `"source":"log"`.
-- A request's focus resolves in `Store.ResolveFocus` (index rows) and
-  `query.Resolve` (lanes, This run). Only the resolved condition reaches
-  SQL, inside the relation's innermost `WHERE`. A new record query must
-  take a `*query.Resolved` and pass its `Cond` to `Relation`, or the focus
-  doesn't narrow it.
+- A request's focus resolves in `resolveFocus` (`internal/store`, index
+  rows) and `query.Resolve` (lanes, This run). Only the resolved condition
+  reaches SQL, inside the record query's innermost `WHERE`. A new record
+  query must take a `*query.Resolved` and put its `Cond` there (`Relation`
+  does it), or the focus doesn't narrow it.
 
 ## Web view (`internal/web`)
 

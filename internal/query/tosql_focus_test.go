@@ -95,3 +95,17 @@ func TestToSQLRefusesIdentityPathFields(t *testing.T) {
 }
 
 func schemaField(p string) schema.Field { return schema.Field{Path: p, Type: schema.TString} }
+
+// TestFocusNoteCountsPidAndLaunch: pid and launch rows are instances in the
+// focus comment, not only rows with a service.instance.id.
+func TestFocusNoteCountsPidAndLaunch(t *testing.T) {
+	pid := int64(7)
+	r := &Resolved{Focus: Focus{App: "shop", Run: RunAll}, Now: hm(11, 0), Rows: []InstanceRow{
+		{Kind: record.IndexPid, Key: "pid:laptop:shop-api:7:1", App: "shop", PID: &pid},
+		{Kind: record.IndexLaunch, Key: record.LaunchKey("L1", "shop", "shop-api"), App: "shop"},
+		{Kind: record.IndexGroup, Key: "group:x", App: "shop"},
+	}}
+	if got := focusNote(r); !strings.HasSuffix(got, ": 2 instances, 1 groups\n") {
+		t.Fatalf("focusNote = %q", got)
+	}
+}

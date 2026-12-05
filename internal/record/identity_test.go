@@ -30,10 +30,25 @@ func TestRepoURL(t *testing.T) {
 		"git@github.com:me/shop.git":                      "git@github.com:me/shop.git",
 		"/srv/git/shop.git":                               "/srv/git/shop.git",
 		"https://u:p%zz@host/me/shop.git":                 "https://host/me/shop.git",
+		"https://u:pa/ss@host/p":                          "https://host/p",
+		"https://u:p#x@host/p":                            "https://host/p",
 		"":                                                "",
 	} {
 		if got := RepoURL(in); got != want {
 			t.Errorf("RepoURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestLaunchKey(t *testing.T) {
+	k := LaunchKey("20261205T100000Z-ab12", "shop", "shop-api")
+	if k != "launch:20261205T100000Z-ab12\x1fshop\x1fshop-api" {
+		t.Fatalf("LaunchKey = %q", k)
+	}
+	if id := LaunchID(k); id != "20261205T100000Z-ab12" {
+		t.Fatalf("LaunchID = %q", id)
+	}
+	if k == LaunchKey("20261205T100000Z-ab12", "shop-npm", "") {
+		t.Fatal("two apps share a key")
 	}
 }

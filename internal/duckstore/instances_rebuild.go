@@ -17,8 +17,8 @@ import (
 // file's _instances was built with.
 const instancesConfigKey = "instances_config"
 
-// instancesConfig names what the index's rows mean: "instances 1", then a
-// line "<app>=<attr>" per app with a run attribute, sorted. The 1 is bumped
+// instancesConfig names what the index's rows mean: "instances 2", then a
+// line "<app>=<attr>" per app with a run attribute, sorted. The 2 is bumped
 // whenever the index's meaning changes, so every file is rebuilt once.
 func instancesConfig(runAttrs map[string]string) string {
 	var lines []string
@@ -28,7 +28,7 @@ func instancesConfig(runAttrs map[string]string) string {
 		}
 	}
 	sort.Strings(lines)
-	s := "instances 1"
+	s := "instances 2"
 	for _, l := range lines {
 		s += "\n" + l
 	}
@@ -137,7 +137,10 @@ func groupKeySQL(app, host, repo, branch, env, service, commit, day string) stri
 // same rows the indexer gives when it writes them in _id order (see
 // indexer.assign): the promoted columns are record.PromotedOf's values, and
 // the other facets are read resource first, strings only, as
-// record.Identity reads them.
+// record.Identity reads them. One limit: a pid's records are ordered by
+// _time (untimed last), where the live indexer takes them in arrival order,
+// so untimed or out-of-order pid records can split into sessions
+// differently.
 func (e *Engine) rebuildSQL(src string) string {
 	var paths []string
 	idx := map[string]int{} // attr -> 1-based index of its resource path in j
@@ -205,7 +208,7 @@ func (e *Engine) rebuildSQL(src string) string {
 	SELECT *, sum(start) OVER (` + pidWin + ` ORDER BY _time ASC NULLS LAST, _id ROWS UNBOUNDED PRECEDING) AS sess
 	FROM starts
 ), keyed AS (
-	SELECT kind, CASE kind WHEN '` + record.IndexInstance + `' THEN inst WHEN '` + record.IndexLaunch + `' THEN 'launch:' || run_id
+	SELECT kind, CASE kind WHEN '` + record.IndexInstance + `' THEN inst WHEN '` + record.IndexLaunch + `' THEN 'launch:' || run_id || chr(31) || app || chr(31) || coalesce(service, '')
 		ELSE ` + groupKey + ` END AS key,
 		` + facets + `, CAST(NULL AS BIGINT) AS pid,
 		CASE WHEN kind <> '` + record.IndexGroup + `' THEN run_value END AS run_value, day

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -70,7 +71,10 @@ func ChildEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, gr
 	if user != "" {
 		res = user + "," + res
 	}
-	has := resourceKeys(user)
+	has := map[string]bool{}
+	for k := range ParseResourceAttrs(user) {
+		has[k] = true
+	}
 	for _, a := range attrs {
 		if has[a.Key] {
 			continue
@@ -104,15 +108,24 @@ func ChildEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, gr
 	return out
 }
 
-// resourceKeys returns the keys an OTEL_RESOURCE_ATTRIBUTES value sets.
-func resourceKeys(v string) map[string]bool {
-	keys := map[string]bool{}
+// ParseResourceAttrs returns the attributes an OTEL_RESOURCE_ATTRIBUTES value
+// sets, keys and values trimmed and values percent-decoded (a value that
+// doesn't decode is kept as written). The last entry for a key wins, as in
+// the SDKs; a key set to "" is present with an empty value.
+func ParseResourceAttrs(v string) map[string]string {
+	attrs := map[string]string{}
 	for _, kv := range strings.Split(v, ",") {
-		if k, _, ok := strings.Cut(kv, "="); ok {
-			keys[strings.TrimSpace(k)] = true
+		k, val, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
 		}
+		val = strings.TrimSpace(val)
+		if d, err := url.PathUnescape(val); err == nil {
+			val = d
+		}
+		attrs[strings.TrimSpace(k)] = val
 	}
-	return keys
+	return attrs
 }
 
 // encodeResourceValue percent-encodes v for OTEL_RESOURCE_ATTRIBUTES: '%', ','

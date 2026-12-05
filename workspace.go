@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -34,6 +33,9 @@ func readGit(dir string) (gitInfo, bool) {
 		cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 			return strings.HasPrefix(kv, "GIT_DIR=") || strings.HasPrefix(kv, "GIT_WORK_TREE=")
 		})
+		// A child that keeps stdout open (an fsmonitor helper) must not
+		// hold Output past the timeout.
+		cmd.WaitDelay = time.Second
 		b, err := cmd.Output()
 		s := strings.TrimSpace(string(b))
 		return s, err == nil && s != ""
@@ -53,48 +55,36 @@ func readGit(dir string) (gitInfo, bool) {
 
 // runIdentity is the identity run stamps on its child, its captured lines and
 // its run resource: host.name, then the checkout's repo URL, branch and
-// commit when known, then service.namespace when the child's
-// OTEL_RESOURCE_ATTRIBUTES sets it (so captured lines land in the same app
-// as the child's OTLP).
+// commit when known, then service.namespace. A key the child's
+// OTEL_RESOURCE_ATTRIBUTES sets takes the user's value instead (an empty one
+// drops it), as ChildEnv leaves it in the child's environment, so the
+// captured lines land in the same app and workspace as the child's OTLP.
 func runIdentity(environ []string, host string, g gitInfo, inGit bool) []otlp.ResourceAttr {
+	var res string
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "OTEL_RESOURCE_ATTRIBUTES="); ok {
+			res = v // the last one wins, as in a process's environment
+		}
+	}
+	user := otlp.ParseResourceAttrs(res)
+	if !inGit {
+		g = gitInfo{}
+	}
 	var out []otlp.ResourceAttr
 	add := func(k, v string) {
+		if u, ok := user[k]; ok {
+			v = u
+		}
 		if v != "" {
 			out = append(out, otlp.ResourceAttr{Key: k, Value: v})
 		}
 	}
 	add(record.AttrHost, host)
-	if inGit {
-		add(record.AttrRepo, g.Repo)
-		add(record.AttrBranch, g.Branch)
-		add(record.AttrCommit, g.Commit)
-	}
-	add("service.namespace", resourceAttr(environ, "service.namespace"))
+	add(record.AttrRepo, g.Repo)
+	add(record.AttrBranch, g.Branch)
+	add(record.AttrCommit, g.Commit)
+	add("service.namespace", "")
 	return out
-}
-
-// resourceAttr is the value of key in environ's OTEL_RESOURCE_ATTRIBUTES,
-// percent-decoded; the last entry wins, as in the SDKs. "" when unset.
-func resourceAttr(environ []string, key string) string {
-	var res string
-	for _, kv := range environ {
-		if v, ok := strings.CutPrefix(kv, "OTEL_RESOURCE_ATTRIBUTES="); ok {
-			res = v
-		}
-	}
-	val := ""
-	for _, kv := range strings.Split(res, ",") {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok || strings.TrimSpace(k) != key {
-			continue
-		}
-		v = strings.TrimSpace(v)
-		if d, err := url.PathUnescape(v); err == nil {
-			v = d
-		}
-		val = v
-	}
-	return val
 }
 
 // attrMap is attrs as a map, for incoming.Meta and the recorder.
