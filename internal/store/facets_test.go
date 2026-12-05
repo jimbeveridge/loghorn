@@ -1,0 +1,287 @@
+package store
+
+import (
+	"context"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
+)
+
+const shopRepo = "git@github.com:me/shop.git"
+
+// wsRec is a record of app on host in a checkout of repo and branch ("" is
+// absent), from instance inst, at at.
+func wsRec(app, host, repo, branch, inst string, at time.Time, kv ...string) record.Record {
+	attrs := []string{record.AttrHost, host, "service.name", "shop-api", "service.instance.id", inst}
+	if repo != "" {
+		attrs = append(attrs, record.AttrRepo, repo)
+	}
+	if branch != "" {
+		attrs = append(attrs, record.AttrBranch, branch)
+	}
+	r := identRec(at, "m", append(attrs, kv...)...)
+	r.AppKey = app
+	return r
+}
+
+func strOf(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
+}
+
+// threeWorkspaces is main@laptop (active), fix-bids@laptop (last record 10
+// minutes ago) and main@ci (no repo), all of app shop.
+func threeWorkspaces(now time.Time) []record.Record {
+	return []record.Record{
+		wsRec("shop", "ci", "", "main", "C1", now.Add(-2*time.Hour)),
+		wsRec("shop", "ci", "", "main", "C1", now.Add(-time.Hour)),
+		wsRec("shop", "laptop", shopRepo, "fix-bids", "F1", now.Add(-30*time.Minute)),
+		wsRec("shop", "laptop", shopRepo, "fix-bids", "F1", now.Add(-10*time.Minute)),
+		wsRec("shop", "laptop", shopRepo, "main", "M1", now.Add(-20*time.Minute)),
+		wsRec("shop", "laptop", shopRepo, "main", "M1", now.Add(-time.Minute)),
+		wsRec("other", "laptop", shopRepo, "main", "O1", now.Add(-time.Second)),
+	}
+}
+
+func TestFacetPairs(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, threeWorkspaces(now))
+	pairs, err := s.FacetPairs(context.Background(), query.Focus{App: "shop"}, query.WorkspaceFacets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		host, repo, branch string
+		n                  int64
+		active             bool
+	}
+	var got []row
+	for _, p := range pairs {
+		got = append(got, row{strOf(p.Values[query.FacetHost]), strOf(p.Values[query.FacetRepo]), strOf(p.Values[query.FacetBranch]), p.N, p.Active})
+		if _, ok := p.Values[query.FacetRepo]; !ok {
+			t.Errorf("pair %+v has no repo key", p.Values)
+		}
+	}
+	want := []row{
+		{"laptop", shopRepo, "main", 2, true},
+		{"laptop", shopRepo, "fix-bids", 2, false},
+		{"ci", "<nil>", "main", 2, false},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("pairs = %+v; want %+v", got, want)
+	}
+	if !pairs[0].Last.Equal(now.Add(-time.Minute)) || !pairs[2].First.Equal(now.Add(-2*time.Hour)) {
+		t.Errorf("bounds: %v %v", pairs[0].Last, pairs[2].First)
+	}
+	// A constraint narrows the pairs.
+	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetRepo: nil}}
+	pairs, err = s.FacetPairs(context.Background(), f, query.WorkspaceFacets)
+	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetHost]) != "ci" {
+		t.Errorf("repo NULL: %+v %v", pairs, err)
+	}
+}
+
+func TestFacetValuesUnconstrained(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, threeWorkspaces(now))
+	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetHost: sp("laptop")}}
+	vals, err := s.FacetValues(context.Background(), f, []query.Facet{query.FacetBranch, query.FacetRepo, query.FacetEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var branches []string
+	for _, v := range vals[query.FacetBranch] {
+		branches = append(branches, strOf(v.Value))
+	}
+	if !reflect.DeepEqual(branches, []string{"main", "fix-bids"}) || !vals[query.FacetBranch][0].Active || vals[query.FacetBranch][1].Active {
+		t.Errorf("branch = %+v", vals[query.FacetBranch])
+	}
+	if r := vals[query.FacetRepo]; len(r) != 1 || strOf(r[0].Value) != shopRepo || r[0].N != 4 {
+		t.Errorf("repo = %+v", r)
+	}
+	if e := vals[query.FacetEnv]; len(e) != 1 || e[0].Value != nil || e[0].N != 4 {
+		t.Errorf("env = %+v", e)
+	}
+	if len(vals) != 3 {
+		t.Errorf("facets = %v", vals)
+	}
+}
+
+func TestStoreRuns(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, threeWorkspaces(now))
+	lanes, err := s.Runs(context.Background(), query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetHost: sp("laptop")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lanes) != 2 {
+		t.Fatalf("lanes = %+v", lanes)
+	}
+}
+
+func TestDefaultFocusStore(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	if f, err := s.DefaultFocus(context.Background(), "shop"); f != nil || err != nil {
+		t.Errorf("empty store: %+v %v", f, err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, threeWorkspaces(now))
+	f, err := s.DefaultFocus(context.Background(), "shop")
+	if err != nil || f == nil {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if got := f.Key(); got != query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main")).Key() {
+		t.Errorf("default = %s", got)
+	}
+	f, err = s.DefaultFocus(context.Background(), "nope")
+	if f != nil || err != nil {
+		t.Errorf("unknown app: %+v %v", f, err)
+	}
+}
+
+func locate(t *testing.T, s *Store, r LocateRequest) LocateResult {
+	t.Helper()
+	res, err := s.Locate(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestLocateRepoBranch(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, threeWorkspaces(now))
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "x"})
+	want := query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("fix-bids"))
+	if res.Step != "repo+branch" || res.App != "shop" || res.Focus.Key() != want.Key() {
+		t.Errorf("located %+v (%s)", res, res.Focus.Key())
+	}
+	// The other workspaces of shop, latest first; not other's.
+	var cands []string
+	for _, c := range res.Candidates {
+		cands = append(cands, c.App+":"+strOf(c.Branch)+"@"+strOf(c.Host))
+	}
+	if !reflect.DeepEqual(cands, []string{"shop:main@laptop", "shop:main@ci"}) || !res.Candidates[0].Active || res.Candidates[1].Active {
+		t.Errorf("candidates = %v %+v", cands, res.Candidates)
+	}
+}
+
+func TestLocateBranchOnly(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, []record.Record{wsRec("shop", "laptop", "", "fix-bids", "A", now.Add(-time.Minute))})
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop"})
+	want := query.WorkspaceFocus("shop", sp("laptop"), nil, sp("fix-bids"))
+	if res.Step != "branch" || res.Focus.Key() != want.Key() {
+		t.Errorf("located %+v (%s)", res, res.Focus.Key())
+	}
+	if v, ok := res.Focus.Constraints[query.FacetRepo]; !ok || v != nil {
+		t.Errorf("repo constraint = %v, %v; want null", v, ok)
+	}
+	// A repo-less row of another repo's branch is not taken when the data
+	// has the repo: only NULL-repo rows match the branch step.
+	s2 := New(ModeHistorical, time.Time{})
+	defer s2.Close()
+	addAll(s2, []record.Record{wsRec("shop", "laptop", "git@github.com:me/other.git", "fix-bids", "A", now)})
+	if res := locate(t, s2, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop"}); res.Step != "none" {
+		t.Errorf("other repo matched: %+v", res)
+	}
+	// With no origin, the branch matches any repo.
+	if res := locate(t, s2, LocateRequest{Branch: "fix-bids", Host: "laptop"}); res.Step != "branch" ||
+		strOf(res.Focus.Constraints[query.FacetRepo]) != "git@github.com:me/other.git" {
+		t.Errorf("no origin: %+v", res)
+	}
+}
+
+func TestLocateNoBranch(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, []record.Record{
+		wsRec("shop", "ci", "", "", "B", now),
+		wsRec("shop", "laptop", "", "", "A", now.Add(-time.Minute)),
+	})
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop"})
+	want := query.WorkspaceFocus("shop", sp("laptop"), nil, nil)
+	if res.Step != "no-branch" || res.Focus.Key() != want.Key() {
+		t.Errorf("located %+v (%s)", res, res.Focus.Key())
+	}
+	// Only on the preferred host.
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "elsewhere"}); res.Step != "none" {
+		t.Errorf("other host: %+v", res)
+	}
+}
+
+func TestLocateDetached(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	const sha = "9c01e2f0000000000000000000000000000000aa"
+	addAll(s, []record.Record{
+		wsRec("shop", "laptop", shopRepo, "", "A", now, record.AttrCommit, sha),
+		wsRec("shop", "laptop", shopRepo, "main", "B", now.Add(-time.Minute), record.AttrCommit, "1111111"),
+	})
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: sha, Host: "laptop"})
+	if res.Step != "repo+commit" || res.App != "shop" || res.Focus.Run != query.RunAll ||
+		strOf(res.Focus.Constraints[query.FacetCommit]) != sha || strOf(res.Focus.Constraints[query.FacetHost]) != "laptop" ||
+		strOf(res.Focus.Constraints[query.FacetRepo]) != shopRepo {
+		t.Errorf("located %+v (%s)", res, res.Focus.Key())
+	}
+	if _, ok := res.Focus.Constraints[query.FacetBranch]; ok {
+		t.Errorf("branch constrained: %s", res.Focus.Key())
+	}
+	// Another commit falls to the NULL-branch workspace on the host.
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "laptop"}); res.Step != "no-branch" {
+		t.Errorf("no-branch: %+v", res)
+	}
+	// Nothing at that commit, nor on the host: none, with the commit and run all.
+	res = locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "elsewhere", App: "shop"})
+	if res.Step != "none" || res.Focus.Run != query.RunAll || strOf(res.Focus.Constraints[query.FacetCommit]) != "abc" {
+		t.Errorf("none: %+v (%s)", res, res.Focus.Key())
+	}
+}
+
+func TestLocatePrefersHost(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, []record.Record{
+		wsRec("shop", "laptop", shopRepo, "main", "A", now.Add(-time.Hour)),
+		wsRec("shop", "ci", shopRepo, "main", "B", now),
+	})
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop"}); strOf(res.Focus.Constraints[query.FacetHost]) != "laptop" {
+		t.Errorf("laptop: %s", res.Focus.Key())
+	}
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "main", Host: "other"}); strOf(res.Focus.Constraints[query.FacetHost]) != "ci" {
+		t.Errorf("latest: %s", res.Focus.Key())
+	}
+}
+
+func TestLocateNothingStore(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	addAll(s, threeWorkspaces(time.Now().UTC()))
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop"})
+	want := query.WorkspaceFocus(record.DefaultApp, sp("laptop"), sp(shopRepo), sp("new"))
+	if res.Step != "none" || res.App != record.DefaultApp || res.Focus.Key() != want.Key() {
+		t.Errorf("located %+v (%s)", res, res.Focus.Key())
+	}
+	if len(res.Candidates) != 4 { // every app's workspaces
+		t.Errorf("candidates = %+v", res.Candidates)
+	}
+}

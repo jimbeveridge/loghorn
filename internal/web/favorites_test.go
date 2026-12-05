@@ -380,8 +380,11 @@ func TestFavoritesFocusParam(t *testing.T) {
 		}
 		return *l.Count
 	}
-	if n := server(""); n != 3 {
-		t.Errorf("no focus: %d; want 3", n)
+	if n := server(""); n != 2 { // the default focus: main's This run (I1)
+		t.Errorf("no focus: %d; want 2", n)
+	}
+	if n := server("&focus=" + url.QueryEscape(`{"run":"all"}`)); n != 3 {
+		t.Errorf("run all: %d; want 3", n)
 	}
 	if n := server("&focus=" + url.QueryEscape(`{"branch":"fix-bids","run":"all"}`)); n != 1 {
 		t.Errorf("fix-bids: %d; want 1", n)
@@ -390,5 +393,30 @@ func TestFavoritesFocusParam(t *testing.T) {
 	wantError(t, code, 400, b)
 	if !strings.Contains(string(b), "bad focus") {
 		t.Errorf("bad focus: %s", b)
+	}
+}
+
+// TestFavoritesCountedInFocus: with no focus= the counts use the app's
+// default focus (the latest workspace's This run); with one, that focus.
+func TestFavoritesCountedInFocus(t *testing.T) {
+	f := newRunsFixture(t)
+	count := func(q string) int {
+		t.Helper()
+		var got struct{ Favorites []listedResp }
+		f.getJSON(t, "/api/favorites?app=shop-api&source=otel&from=all"+q, &got)
+		l, ok := find(got.Favorites, "global", "", "kind_server")
+		if !ok || l.Count == nil {
+			t.Fatalf("kind_server = %+v", l)
+		}
+		return *l.Count
+	}
+	if n := count(""); n != 2 { // main's I1: spans 11 and 31
+		t.Errorf("default focus: %d; want 2", n)
+	}
+	if n := count("&focus=" + url.QueryEscape(`{"branch":"main","run":"all"}`)); n != 3 {
+		t.Errorf("main, all runs: %d; want 3", n)
+	}
+	if n := count("&focus=" + url.QueryEscape(`{"branch":"fix-bids"}`)); n != 1 {
+		t.Errorf("fix-bids: %d; want 1", n)
 	}
 }

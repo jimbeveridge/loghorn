@@ -533,7 +533,7 @@ func TestSpanAndLogSourcesApart(t *testing.T) {
 		Matched, StreamTotal int
 		Columns              []struct{ Path string }
 	}
-	q := `{"source":"otel","app":"demo-svc","range":{"from":"all"},"columns":["db.query.text","duration_ms"],"filters":[{"field":"db.query.text","op":"not-empty"}]}`
+	q := `{"source":"otel","app":"demo-svc","range":{"from":"all"},"focus":{"run":"all"},"columns":["db.query.text","duration_ms"],"filters":[{"field":"db.query.text","op":"not-empty"}]}`
 	code, b := f.do(t, http.MethodPost, "/api/query", q, "")
 	if code != 200 {
 		t.Fatalf("otel query = %d %s", code, b)
@@ -1124,8 +1124,12 @@ func TestQueryEndpointFocus(t *testing.T) {
 		}
 		return res
 	}
-	if r := run(""); r.Matched != 4 || r.Focus != nil {
+	// No focus: the default, main's This run (I1).
+	if r := run(""); r.Matched != 2 || r.Focus == nil {
 		t.Errorf("no focus: %+v", r)
+	}
+	if r := run(`,"focus":{"run":"all"}`); r.Matched != 4 || r.Focus == nil {
+		t.Errorf("run all: %+v", r)
 	}
 	if r := run(`,"focus":` + mainFocus); r.Matched != 2 || r.Focus == nil || r.Focus.Empty {
 		t.Errorf("main: %+v", r)
@@ -1150,8 +1154,11 @@ func TestAggregateFocusParam(t *testing.T) {
 		f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all"+q, &got)
 		return got.Traces
 	}
-	if n := traces(""); n != 3 {
-		t.Errorf("no focus: %d traces; want 3", n)
+	if n := traces(""); n != 2 { // the default focus: main's This run
+		t.Errorf("no focus: %d traces; want 2", n)
+	}
+	if n := traces("&focus=" + url.QueryEscape(`{"run":"all"}`)); n != 3 {
+		t.Errorf("run all: %d traces; want 3", n)
 	}
 	if n := traces("&focus=" + url.QueryEscape(mainFocus)); n != 2 {
 		t.Errorf("main: %d traces; want 2", n)

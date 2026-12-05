@@ -38,10 +38,17 @@ func (s *Store) ResolveFocus(ctx context.Context, f query.Focus) (*query.Resolve
 // and started at or before f's as-of time (or have no time), and resolves f
 // over them.
 func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Time) (*query.Resolved, error) {
-	at := f.At
-	if at.IsZero() {
-		at = now
+	rows, err := focusRows(ctx, db, f, now)
+	if err != nil {
+		return nil, err
 	}
+	return query.Resolve(f, rows, now), nil
+}
+
+// focusWhere is the WHERE clause (and its arguments) on all_instances that
+// keeps f's app, its constraints (NULL as IS NULL) and the rows that started
+// at or before at (or have no time). Values are always bound.
+func focusWhere(f query.Focus, at time.Time) (string, []any) {
 	where := []string{"app_key = ?"}
 	args := []any{f.App}
 	for _, fc := range query.Facets {
@@ -58,18 +65,26 @@ func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Ti
 	}
 	where = append(where, "(first_time IS NULL OR first_time <= make_timestamp_ns(CAST(? AS BIGINT)))")
 	args = append(args, at.UnixNano())
+	return strings.Join(where, " AND "), args
+}
+
+// asOf is f's as-of time: f.At, else now.
+func asOf(f query.Focus, now time.Time) time.Time {
+	if f.At.IsZero() {
+		return now
+	}
+	return f.At
+}
+
+// focusRows is the index rows focusWhere keeps for f.
+func focusRows(ctx context.Context, db rowQuerier, f query.Focus, now time.Time) ([]query.InstanceRow, error) {
+	where, args := focusWhere(f, asOf(f, now))
 	rows, err := db.QueryContext(ctx, `SELECT kind, key, app_key, host, repo, branch, env, service, "commit", pid, run_value, day,
-		first_time, last_time, first_id, last_id, n FROM `+sessionInstances+` WHERE `+strings.Join(where, " AND "), args...)
+		first_time, last_time, first_id, last_id, n FROM `+sessionInstances+` WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	str := func(s sql.NullString) *string {
-		if !s.Valid {
-			return nil
-		}
-		return &s.String
-	}
 	var out []query.InstanceRow
 	for rows.Next() {
 		var r query.InstanceRow
@@ -82,7 +97,7 @@ func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Ti
 			return nil, err
 		}
 		r.App = app.String
-		r.Host, r.Repo, r.Branch, r.Env, r.Service, r.Commit, r.RunValue = str(host), str(repo), str(branch), str(env), str(service), str(commit), str(run)
+		r.Host, r.Repo, r.Branch, r.Env, r.Service, r.Commit, r.RunValue = nullStr(host), nullStr(repo), nullStr(branch), nullStr(env), nullStr(service), nullStr(commit), nullStr(run)
 		if pid.Valid {
 			r.PID = &pid.Int64
 		}
@@ -90,18 +105,26 @@ func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Ti
 			d := int(day.Int32)
 			r.Day = &d
 		}
-		if first.Valid {
-			r.First = first.Time.UTC()
-		}
-		if last.Valid {
-			r.Last = last.Time.UTC()
-		}
+		r.First, r.Last = nullTime(first), nullTime(last)
 		out = append(out, r)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	return out, rows.Err()
+}
+
+// nullStr is s as a pointer, nil for NULL.
+func nullStr(s sql.NullString) *string {
+	if !s.Valid {
+		return nil
 	}
-	return query.Resolve(f, out, now), nil
+	return &s.String
+}
+
+// nullTime is t in UTC, zero for NULL.
+func nullTime(t sql.NullTime) time.Time {
+	if !t.Valid {
+		return time.Time{}
+	}
+	return t.Time.UTC()
 }
 
 // sessionInstances is the index view over every part.

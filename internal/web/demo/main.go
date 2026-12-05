@@ -61,7 +61,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "demo:", err)
 		os.Exit(1)
 	}
-	srv := &http.Server{Handler: web.New(web.Options{Store: st, ConfigBase: base,
+	srv := &http.Server{Handler: web.New(web.Options{Store: st, ConfigBase: base, Host: "demo",
 		Logf: func(format string, a ...any) { fmt.Fprintf(os.Stderr, "demo: "+format+"\n", a...) }}), ReadHeaderTimeout: 10 * time.Second}
 	fmt.Printf("loghorn demo: http://%s/ (%d records)\n", l.Addr(), info(st).Count)
 	go func() {

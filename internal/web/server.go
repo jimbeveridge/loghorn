@@ -63,6 +63,9 @@ type Options struct {
 	OTLPPort     int
 	OTLPGRPCPort int
 	OneShot      bool // started inside 'loghorn run -serve'
+	// Host is serve's own host.name (what it gives OTLP that names none):
+	// /api/session reports it, and /api/focus/locate prefers it by default.
+	Host string
 
 	// Logf logs one line per notable event (a favorites folder converted
 	// from v1); nil is silent.
@@ -104,6 +107,9 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/record", s.record)
 	mux.HandleFunc("GET /api/trace", s.trace)
 	mux.HandleFunc("GET /api/aggregate", s.aggregate)
+	mux.HandleFunc("GET /api/focus/facets", s.focusFacets)
+	mux.HandleFunc("GET /api/focus/runs", s.focusRuns)
+	mux.HandleFunc("GET /api/focus/locate", s.focusLocate)
 	mux.HandleFunc("GET /api/favorites", s.listFavorites)
 	mux.HandleFunc("POST /api/favorites", s.createFavorite)
 	mux.HandleFunc("PUT /api/favorites/{scope}/{id}", s.updateFavorite)
@@ -259,6 +265,7 @@ type sessionJSON struct {
 	OTLPPort   int        `json:"otlpPort"`
 	OTLPGRPC   int        `json:"otlpGrpcPort,omitempty"`
 	OneShot    bool       `json:"oneShot,omitempty"`
+	Host       string     `json:"host"`
 	// Error is why the counts are missing (zero): the store couldn't be
 	// read.
 	Error string `json:"error,omitempty"`
@@ -278,7 +285,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		Latest: timePtr(in.Latest), Count: in.Count, ConfigBase: s.o.ConfigBase,
 		PID: s.o.PID, Cwd: s.o.Cwd, Port: s.o.Port, Started: s.o.Started,
 		Version: s.o.Version, DataDir: s.o.DataDir, Socket: s.o.Socket, OTLPPort: s.o.OTLPPort,
-		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot,
+		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host,
 	})
 }
 
@@ -484,6 +491,10 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	res, err := s.o.Store.Query(r.Context(), sch, q, s.o.Now())
 	if err != nil {
 		// Validate has refused what the request got wrong; what fails
@@ -578,7 +589,8 @@ func (s *server) trace(w http.ResponseWriter, r *http.Request) {
 // aggregate answers GET /api/aggregate?name=&app=&from=&to=: the merge of
 // the traces whose operation root span is named name. app ("" or "*": all;
 // the old ?service= is read too) restricts the roots only; from/to are query
-// range values. ?focus=<focus JSON> narrows the roots too, for a single app.
+// range values. ?focus=<focus JSON> narrows the roots too, for a single app
+// (with none, the app's default focus: see focusFor).
 func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	name := q.Get("name")
@@ -599,6 +611,14 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 	app := rawAppParam(r)
 	focus, ok := focusParam(w, r, app)
 	if !ok {
+		return
+	}
+	focusApp := app // "" is every app here, not the default app
+	if focusApp == "" {
+		focusApp = allApps
+	}
+	if focus, err = s.focusFor(r.Context(), focusApp, focus); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	recs, err := s.o.Store.AggregateRecords(name, app, from, to, focus)
@@ -689,8 +709,11 @@ type listedJSON struct {
 
 // listFavorites lists the favorites of ?source= for ?app= (every app's for
 // allApps), each counted within ?from=&to= by one Store.Counts call over the
-// app's effective schema, narrowed by ?focus=<focus JSON> for a single app.
-// Hidden built-ins are listed and not counted.
+// app's effective schema, narrowed by ?focus=<focus JSON> for a single app
+// (with none, the app's default focus: see focusFor). Each favorite is
+// counted in its effective focus, the page's changed by its rule: one
+// Store.Counts call per distinct effective focus. Hidden built-ins are
+// listed and not counted.
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
 	if !ok {
@@ -705,6 +728,11 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	page, err := s.focusFor(r.Context(), app, focus)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	ls, err := s.book.List(app)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -716,8 +744,14 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]listedJSON, 0, len(ls))
-	var specs []query.CountSpec
-	var at []int // out index of each spec
+	// One group of specs per distinct effective focus (nil: no focus).
+	type countGroup struct {
+		focus *query.Focus
+		specs []query.CountSpec
+		at    []int // out index of each spec
+	}
+	var groups []*countGroup
+	byKey := map[string]*countGroup{}
 	for _, l := range ls {
 		if fs, ok := record.ParseSource(l.Query.Source); !ok || fs != src {
 			continue
@@ -730,22 +764,37 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		if app == allApps {
 			sp.App = l.App // "" (every app) for a global favorite
 		}
-		specs = append(specs, sp)
-		at = append(at, len(out)-1)
-	}
-	counts, err := s.o.Store.Counts(r.Context(), sch, src, specs, from, to, focus)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	for i, c := range counts {
-		l := &out[at[i]]
-		if c.Err != "" {
-			l.CountError = c.Err
-			continue
+		var eff *query.Focus
+		key := ""
+		if page != nil {
+			// Favorites have no rule yet: the zero rule follows the page.
+			f := query.FocusRule{}.Apply(*page)
+			eff, key = &f, f.Key()
 		}
-		n := c.N
-		l.Count = &n
+		g := byKey[key]
+		if g == nil {
+			g = &countGroup{focus: eff}
+			byKey[key] = g
+			groups = append(groups, g)
+		}
+		g.specs = append(g.specs, sp)
+		g.at = append(g.at, len(out)-1)
+	}
+	for _, g := range groups {
+		counts, err := s.o.Store.Counts(r.Context(), sch, src, g.specs, from, to, g.focus)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for i, c := range counts {
+			l := &out[g.at[i]]
+			if c.Err != "" {
+				l.CountError = c.Err
+				continue
+			}
+			n := c.N
+			l.Count = &n
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string][]listedJSON{"favorites": out})
 }

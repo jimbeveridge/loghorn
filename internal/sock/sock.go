@@ -123,6 +123,8 @@ type Session struct {
 	// OneShot is a serve started inside 'loghorn run -serve': it stops when
 	// that run ends.
 	OneShot bool `json:"oneShot,omitempty"`
+	// Host is serve's own host.name; "" from a serve older than the focus.
+	Host string `json:"host,omitempty"`
 }
 
 // WebURL is the web page's address.

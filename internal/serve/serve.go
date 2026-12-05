@@ -213,13 +213,13 @@ func Start(o Options) (*Server, error) {
 	s.session = sock.Session{
 		PID: os.Getpid(), Started: started, Version: o.Version,
 		DataDir: o.DataDir, Socket: o.Socket, Port: webPort, OTLPPort: otlpPort,
-		OTLPGRPCPort: grpcPort, OneShot: o.OneShot,
+		OTLPGRPCPort: grpcPort, OneShot: o.OneShot, Host: host,
 	}
 	s.handler = web.New(web.Options{
 		Store: s.st, ConfigBase: o.ConfigBase,
 		PID: os.Getpid(), Port: webPort, Started: started,
 		DataDir: o.DataDir, Socket: o.Socket, Version: o.Version, OTLPPort: otlpPort,
-		OTLPGRPCPort: grpcPort, OneShot: o.OneShot,
+		OTLPGRPCPort: grpcPort, OneShot: o.OneShot, Host: host,
 		Logf: s.logf,
 	})
 	s.webSrv = &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
