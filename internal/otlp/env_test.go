@@ -45,7 +45,6 @@ func TestChildEnvFresh(t *testing.T) {
 		"OTEL_TRACES_EXPORTER=otlp",
 		"OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4000",
 		"OTEL_RESOURCE_ATTRIBUTES=loghorn.run.id=R",
-		"LOGHORN_RUN_ID=R",
 	}
 	sort.Strings(got)
 	sort.Strings(want)
@@ -120,14 +119,13 @@ func TestChildEnvGRPC(t *testing.T) {
 		"OTEL_LOGS_EXPORTER":                 "otlp",
 		"OTEL_TRACES_EXPORTER":               "otlp",
 		"OTEL_RESOURCE_ATTRIBUTES":           "loghorn.run.id=R",
-		"LOGHORN_RUN_ID":                     "R",
 	} {
 		if m[k] != want {
 			t.Errorf("%s = %q, want %q", k, m[k], want)
 		}
 	}
-	if len(got) != 13 {
-		t.Errorf("got %d entries, want 13: %q", len(got), got)
+	if len(got) != 12 {
+		t.Errorf("got %d entries, want 12: %q", len(got), got)
 	}
 }
 

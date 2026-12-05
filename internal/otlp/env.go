@@ -44,7 +44,6 @@ func ChildEnv(environ []string, endpoint, runID string, grpc bool) []string {
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": endpoint + "/v1/traces",
 		"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/protobuf",
 		"OTEL_TRACES_EXPORTER":               "otlp",
-		"LOGHORN_RUN_ID":                     runID,
 	}
 	if grpc {
 		set["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = endpoint
@@ -80,7 +79,7 @@ func ChildEnv(environ []string, endpoint, runID string, grpc bool) []string {
 	for _, k := range []string{
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "OTEL_LOGS_EXPORTER",
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_TRACES_EXPORTER",
-		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_RESOURCE_ATTRIBUTES", "LOGHORN_RUN_ID",
+		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_RESOURCE_ATTRIBUTES",
 		"OTEL_EXPORTER_OTLP_LOGS_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE", "OTEL_EXPORTER_OTLP_INSECURE",
 	} {
 		if v, ok := set[k]; ok && !seen[k] {

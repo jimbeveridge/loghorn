@@ -73,6 +73,17 @@ func otelChild() int {
 	return 3
 }
 
+// childRunID is the run id loghorn run gave this child, read from the
+// loghorn.run.id entry it adds to OTEL_RESOURCE_ATTRIBUTES.
+func childRunID() string {
+	for _, kv := range strings.Split(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), ",") {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == "loghorn.run.id" {
+			return v
+		}
+	}
+	return ""
+}
+
 // waitStdoutStored waits until the child's stdout lines are stored (by serve,
 // or in this run's incoming folder when serve is down), so its OTLP record
 // cannot overtake them.
@@ -80,7 +91,7 @@ func waitStdoutStored() {
 	data := os.Getenv("LOGHORN_DATA_DIR")
 	logs := []string{
 		filepath.Join(data, "loghorn.log"),
-		filepath.Join(data, "incoming", os.Getenv("LOGHORN_RUN_ID"), "loghorn.log"),
+		filepath.Join(data, "incoming", childRunID(), "loghorn.log"),
 	}
 	deadline := time.Now().Add(5 * time.Second)
 wait:
@@ -144,7 +155,7 @@ func postSpan() error {
 	start := time.Now()
 	req := &coltracepb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{
 		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
-			str("service.name", "e2e"), str("loghorn.run.id", os.Getenv("LOGHORN_RUN_ID")),
+			str("service.name", "e2e"), str("loghorn.run.id", childRunID()),
 		}},
 		ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{{
 			TraceId:           []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
