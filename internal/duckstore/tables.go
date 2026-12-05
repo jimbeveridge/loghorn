@@ -55,24 +55,27 @@ type part struct {
 	file     bool
 }
 
-func (p *part) ref() string       { return ident(p.alias) + ".main." + recordsTable }
-func (p *part) fieldsRef() string { return ident(p.alias) + ".main._fields" }
+func (p *part) ref() string          { return ident(p.alias) + ".main." + recordsTable }
+func (p *part) fieldsRef() string    { return ident(p.alias) + ".main._fields" }
+func (p *part) instancesRef() string { return ident(p.alias) + ".main._instances" }
 
 // sessionSchema is the session's own catalog, where the views live.
 const sessionSchema = "memory.main."
 
-// rebuildViews replaces all_records and all_fields with views over the
+// rebuildViews replaces all_records, all_fields and all_instances with views over the
 // current parts. Writer side, with schemaMu held or before readers start.
 func (e *Engine) rebuildViews() error {
-	var recs, fields []string
+	var recs, fields, insts []string
 	for _, p := range e.parts {
 		recs = append(recs, "SELECT "+columnList()+" FROM "+p.ref())
 		fields = append(fields, "SELECT * FROM "+p.fieldsRef())
+		insts = append(insts, p.instancesRef())
 	}
 	recs = append(recs, e.archiveSelects()...)
 	for _, q := range []string{
 		"CREATE OR REPLACE VIEW " + sessionSchema + "all_records AS " + strings.Join(recs, " UNION ALL "),
 		"CREATE OR REPLACE VIEW " + sessionSchema + "all_fields AS " + strings.Join(fields, " UNION ALL "),
+		allInstancesView(insts),
 	} {
 		if err := e.exec(q); err != nil {
 			return err

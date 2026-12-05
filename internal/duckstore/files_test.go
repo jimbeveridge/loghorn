@@ -61,8 +61,8 @@ func TestFilesPersistAcrossReopen(t *testing.T) {
 		tables = append(tables, n)
 	}
 	rows.Close()
-	if strings.Join(tables, ",") != "_fields,_meta,records" {
-		t.Errorf("tables %v, want _fields, _meta, records", tables)
+	if strings.Join(tables, ",") != "_fields,_instances,_meta,records" {
+		t.Errorf("tables %v, want _fields, _instances, _meta, records", tables)
 	}
 	var sources int
 	if err := e.DB().QueryRow("SELECT count(DISTINCT _source) FROM loghorn_db.main.records").Scan(&sources); err != nil || sources != 2 {

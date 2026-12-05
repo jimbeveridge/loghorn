@@ -189,3 +189,7 @@ float64 math.
   two rows (or its only row) each fail with the batch's own error text. A bad
   row makes its whole batch fail with that row's error, so one failing row
   proves nothing.
+- `_instances` (one row per instance, pid session, launch and per-day group)
+  is upserted in `writeTx`, in the batch's transaction. The pid-session
+  cache in `indexer` is writer state under `wmu`, and changes only after
+  `COMMIT` (`assign` → `commit`).

@@ -317,7 +317,7 @@ func syncFile(path string) error {
 	return f.Sync()
 }
 
-// expireArchives deletes archives and tallies of days before today −
+// expireArchives deletes archives, tallies and _instances rows of days before today −
 // KeepDays. Called with schemaMu held: the view is rebuilt next.
 func (e *Engine) expireArchives(today int) {
 	cutoff := today - e.files.KeepDays
@@ -333,6 +333,10 @@ func (e *Engine) expireArchives(today int) {
 	for _, p := range e.parts {
 		if p.file && p.writable {
 			if err := e.exec("DELETE FROM "+p.fieldsRef()+" WHERE day < ?", cutoff); err != nil {
+				e.warnOnce("loghorn: DuckDB: " + firstLine(err))
+			}
+			// A record id carries its arrival day in its high 32 bits.
+			if err := e.exec("DELETE FROM "+p.instancesRef()+" WHERE last_id < ?", int64(cutoff)<<32); err != nil {
 				e.warnOnce("loghorn: DuckDB: " + firstLine(err))
 			}
 		}

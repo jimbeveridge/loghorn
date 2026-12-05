@@ -82,6 +82,7 @@ type Engine struct {
 	tmpDir                  string                   // an in-memory engine's spill folder, removed at Close
 	failHotDays             bool                     // tests: the hot days can't be read
 	warned                  map[string]bool          // warnings already given
+	ix                      *indexer                 // assigns records to _instances rows
 
 	// modelMu guards the table model's views: WithModel replaces them
 	// holding it, and queries over them hold it for reading. model is the
@@ -171,13 +172,14 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 	e := &Engine{connector: c, db: db, wc: wc, in: in, parser: adapter.New(in), warn: warn,
 		warned: map[string]bool{}}
 	e.cond = sync.NewCond(&e.mu)
+	e.ix = newIndexer(e.loadSession)
 	e.maxQueue = MaxQueue
 	if err := e.exec("SET memory_limit = " + lit(memoryLimit)); err != nil {
 		e.closeDB()
 		return nil, err
 	}
 	p := &part{alias: "memory", writable: true}
-	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef())} {
+	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())} {
 		if err := e.exec(ddl); err != nil {
 			e.closeDB()
 			return nil, err

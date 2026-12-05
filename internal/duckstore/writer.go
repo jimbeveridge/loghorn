@@ -80,8 +80,10 @@ func (e *Engine) writeRows(p *part, batch []record.Record, batchErr error) {
 	}
 }
 
-// writeTx appends recs to p and adds their tallies, all or nothing.
+// writeTx appends recs to p and adds their tallies and _instances rows, all
+// or nothing. The indexer's pid sessions move only once the batch commits.
 func (e *Engine) writeTx(p *part, recs []record.Record) error {
+	rows, commit := e.ix.assign(recs)
 	if p.file && e.failWrites {
 		return errors.New("write refused (test)")
 	}
@@ -100,7 +102,11 @@ func (e *Engine) writeTx(p *part, recs []record.Record) error {
 		err = e.saveTallies(p, recs)
 	}
 	if err == nil {
+		err = e.saveInstances(p, rows)
+	}
+	if err == nil {
 		if err = e.exec("COMMIT"); err == nil {
+			commit()
 			return nil
 		}
 	}

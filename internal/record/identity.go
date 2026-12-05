@@ -14,6 +14,16 @@ const (
 	AttrCommit = "vcs.ref.head.revision"
 )
 
+// Kinds of row in the store's instance index (duckstore._instances): a
+// service.instance.id, a process.pid session, a run launch with neither, and
+// a per-day group of records with no identity at all.
+const (
+	IndexInstance = "instance"
+	IndexPid      = "pid"
+	IndexLaunch   = "launch"
+	IndexGroup    = "group"
+)
+
 // Identity returns the string value of attr in fields, read resource first as
 // PromotedOf does: otel.resource.<attr>, else <attr>, else "". A value that is
 // not a string, or is empty, counts as absent.

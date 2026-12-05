@@ -16,6 +16,9 @@ type FileOptions struct {
 	Dir string
 	// KeepDays is how many days before today archives are kept.
 	KeepDays int
+	// RunAttrs maps an app to the attribute that names its runs (see
+	// Engine.SetRunAttrs).
+	RunAttrs map[string]string
 }
 
 // FileName is the database file: the records table (logs and spans), the
@@ -38,6 +41,7 @@ func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, erro
 		return nil, err
 	}
 	e.files = &o
+	e.ix.runAttrs = o.RunAttrs
 	if err := e.attachFiles(); err != nil {
 		e.closeDB()
 		return nil, err
@@ -107,7 +111,7 @@ func (e *Engine) createTables(p *part) error {
 	if err := e.exec("BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef())} {
+	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())} {
 		if err = e.exec(ddl); err != nil {
 			break
 		}

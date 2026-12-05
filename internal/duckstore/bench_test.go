@@ -218,3 +218,52 @@ func BenchmarkSamplesNoColumns(b *testing.B) { benchSamples(b, "") }
 
 // BenchmarkSearchRaw: the same with a search term ("span_id": the fixture's _raw is only a span id, so every row matches), which reads _raw.
 func BenchmarkSearchRaw(b *testing.B) { benchSamples(b, "span_id") }
+
+// writeBenchRecs is n spans on one day: a third from instances, a third
+// from pids only, and a third with no identity, each with host and git
+// identity, so the write path indexes every kind.
+func writeBenchRecs(b *testing.B, n int) []record.Record {
+	b.Helper()
+	day := int(time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+	recs := make([]record.Record, n)
+	for i := range recs {
+		var id string
+		switch i % 3 {
+		case 0:
+			id = fmt.Sprintf(`,"otel.resource.service.instance.id":"i-%d"`, i%7)
+		case 1:
+			id = fmt.Sprintf(`,"otel.resource.process.pid":%d`, 100+i%5)
+		}
+		line := fmt.Sprintf(`{"trace_id":"%032x","span_id":"%016x","name":"op %d","kind":"server","start":"2026-11-17T17:%02d:%02d.000Z","duration_ms":%d,"otel.resource.service.name":"shop-api","otel.resource.service.namespace":"shop","otel.resource.host.name":"laptop","otel.resource.vcs.ref.head.name":"main","otel.resource.vcs.ref.head.revision":"abc"%s,"attributes":{"http.request.method":"GET","n":%d}}`,
+			i, i+1, i%50, (i/60)%60, i%60, i%997, id, i)
+		r, ok := record.NormalizeSpan([]byte(line))
+		if !ok {
+			b.Fatalf("not a span: %s", line)
+		}
+		r.Seq = day<<32 + i + 1
+		recs[i] = r
+	}
+	return recs
+}
+
+// BenchmarkWrite: 100,000 spans written to a files engine in maxBatch
+// batches, as the writer does.
+func BenchmarkWrite(b *testing.B) {
+	recs := writeBenchRecs(b, 100_000)
+	for b.Loop() {
+		b.StopTimer()
+		e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: b.TempDir(), KeepDays: 7})
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		e.wmu.Lock()
+		for i := 0; i < len(recs); i += maxBatch {
+			e.write(recs[i:min(i+maxBatch, len(recs))])
+		}
+		e.wmu.Unlock()
+		b.StopTimer()
+		e.Close()
+		b.StartTimer()
+	}
+}
