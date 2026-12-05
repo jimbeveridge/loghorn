@@ -33,6 +33,8 @@ type Meta struct {
 	App     string       `json:"service"`
 	Input   config.Input `json:"input"`
 	Started time.Time    `json:"started"`
+	// Attrs are the run's identity (host, git); an older run.json has none.
+	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
 // Create makes the run's folder and opens its log and span writers; the log

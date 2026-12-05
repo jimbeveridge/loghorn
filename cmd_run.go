@@ -24,6 +24,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
 	"github.com/jimbeveridge/loghorn/internal/runner"
 	"github.com/jimbeveridge/loghorn/internal/serve"
@@ -98,6 +99,9 @@ func cmdRun(args []string, env cliEnv) int {
 	}
 	runID := otlp.NewRunID(time.Now())
 	svc := runService(*service, os.Environ(), cwd, pos)
+	host, _ := os.Hostname()
+	g, inGit := readGit(cwd)
+	ident := runIdentity(os.Environ(), host, g, inGit)
 
 	// Decide where records go before anything starts.
 	path := sock.DefaultPath()
@@ -130,12 +134,12 @@ func cmdRun(args []string, env cliEnv) int {
 		fmt.Fprintf(env.stderr, "loghorn: warning: the running serve is the one inside another 'loghorn run -serve' (pid %d); it stops when that run ends, and this run's records after that are lost. Start 'loghorn serve' for one that stays up.\n", sess.PID)
 	}
 	if err == nil {
-		target = connectServe(sess, svc, runID, cfg.Input, *grpc, env.stderr)
+		target = connectServe(sess, svc, runID, ident, cfg.Input, *grpc, env.stderr)
 	} else {
 		var code int
 		if target, code, ok = serveDown(path, err, downMode, incoming.Meta{
-			RunID: runID, App: svc, Input: cfg.Input, Started: time.Now(),
-		}, *grpc, env.stderr); !ok {
+			RunID: runID, App: svc, Input: cfg.Input, Started: time.Now(), Attrs: attrMap(ident),
+		}, ident, *grpc, env.stderr); !ok {
 			return code
 		}
 	}
@@ -357,18 +361,20 @@ func runChild(o opts, cfg config.Config, rec *recorder.Recorder, target runTarge
 // connectServe sends the run's records to serve and points the command's
 // OpenTelemetry SDK at serve's OTLP port: the gRPC one with grpc, unless that
 // serve predates OTLP/gRPC, in which case it warns and uses the HTTP one.
-func connectServe(sess sock.Session, svc, runID string, in config.Input, grpc bool, stderr io.Writer) runTarget {
-	sh := shipper.New(sess.OTLPEndpoint(), shipper.Resource{Service: svc, RunID: runID, Input: in}, func(err error) {
+// ident (runIdentity) goes on the run's resource and into the command's
+// OTEL_RESOURCE_ATTRIBUTES.
+func connectServe(sess sock.Session, svc, runID string, ident []otlp.ResourceAttr, in config.Input, grpc bool, stderr io.Writer) runTarget {
+	sh := shipper.New(sess.OTLPEndpoint(), shipper.Resource{Service: svc, RunID: runID, Input: in, Attrs: ident}, func(err error) {
 		fmt.Fprintf(stderr, "loghorn: serve stopped answering (%v); output still passes through\n", err)
 	})
 	fmt.Fprintf(stderr, "loghorn: recording to serve as %s (run %s); web view at %s\n", svc, runID, sess.WebURL())
-	childEnv := otlp.ChildEnv(os.Environ(), sess.OTLPEndpoint(), runID, false)
+	childEnv := otlp.ChildEnv(os.Environ(), sess.OTLPEndpoint(), runID, ident, false)
 	switch {
 	case !grpc:
 	case sess.OTLPGRPCPort == 0:
 		fmt.Fprintf(stderr, "loghorn: serve %s doesn't accept OTLP/gRPC; restart it to record this command's OTLP\n", sess.Version)
 	default:
-		childEnv = otlp.ChildEnv(os.Environ(), sess.OTLPGRPCEndpoint(), runID, true)
+		childEnv = otlp.ChildEnv(os.Environ(), sess.OTLPGRPCEndpoint(), runID, ident, true)
 	}
 	return runTarget{
 		sink:     sh.Line,
@@ -402,7 +408,7 @@ func serveDownMode(flagValue string, env cliEnv) (mode string, code int, ok bool
 // fail stops before the command starts (ok false, code 1); skip runs it
 // without recording; record writes the run to the data folder's incoming/
 // for serve to adopt, and degrades to skip when that can't be set up.
-func serveDown(path string, err error, mode string, m incoming.Meta, grpc bool, stderr io.Writer) (runTarget, int, bool) {
+func serveDown(path string, err error, mode string, m incoming.Meta, ident []otlp.ResourceAttr, grpc bool, stderr io.Writer) (runTarget, int, bool) {
 	why := notRunningMessage(path)
 	dataDir, derr := datadir.Dir()
 	if derr == nil {
@@ -424,7 +430,7 @@ func serveDown(path string, err error, mode string, m incoming.Meta, grpc bool, 
 	}
 	if derr == nil {
 		var t runTarget
-		if t, derr = connectIncoming(dataDir, m, grpc, stderr); derr == nil {
+		if t, derr = connectIncoming(dataDir, m, ident, grpc, stderr); derr == nil {
 			return t, 0, true
 		}
 	}
@@ -436,8 +442,9 @@ func serveDown(path string, err error, mode string, m incoming.Meta, grpc bool, 
 // incoming/, and receives the command's own OTLP on a private port, storing
 // it there too. With grpc it also receives OTLP/gRPC on a second private port
 // and points the command at that one; the HTTP port stays, for the hint when a
-// command sends gRPC without -grpc.
-func connectIncoming(dataDir string, m incoming.Meta, grpc bool, stderr io.Writer) (runTarget, error) {
+// command sends gRPC without -grpc. ident goes into the command's
+// OTEL_RESOURCE_ATTRIBUTES (m.Attrs holds it for serve's adoption).
+func connectIncoming(dataDir string, m incoming.Meta, ident []otlp.ResourceAttr, grpc bool, stderr io.Writer) (runTarget, error) {
 	logs, spans, err := incoming.Create(dataDir, m)
 	if err != nil {
 		return runTarget{}, err
@@ -471,9 +478,9 @@ func connectIncoming(dataDir string, m incoming.Meta, grpc bool, stderr io.Write
 		}
 	}
 	var hintOnce sync.Once
-	childEnv := otlp.ChildEnv(os.Environ(), "http://"+ln.Addr().String(), m.RunID, false)
+	childEnv := otlp.ChildEnv(os.Environ(), "http://"+ln.Addr().String(), m.RunID, ident, false)
 	if grpc {
-		childEnv = otlp.ChildEnv(os.Environ(), "http://"+gln.Addr().String(), m.RunID, true)
+		childEnv = otlp.ChildEnv(os.Environ(), "http://"+gln.Addr().String(), m.RunID, ident, true)
 	}
 	var rcv *otlp.Receiver
 	return runTarget{
@@ -485,6 +492,7 @@ func connectIncoming(dataDir string, m incoming.Meta, grpc bool, stderr io.Write
 					spanOnce.Do(func() { fmt.Fprintln(stderr, "loghorn: span file stopped:", err) })
 				}
 			}, nil)
+			rcv.SetHost(m.Attrs[record.AttrHost])
 			rcv.SetWrongTransport(func() {
 				hintOnce.Do(func() {
 					fmt.Fprintln(stderr, "loghorn: the command sent OTLP over gRPC; rerun with -grpc to record it")

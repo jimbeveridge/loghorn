@@ -34,7 +34,7 @@ func envMap(t *testing.T, env []string) map[string]string {
 }
 
 func TestChildEnvFresh(t *testing.T) {
-	got := ChildEnv([]string{"PATH=/bin"}, "http://127.0.0.1:4000", "R", false)
+	got := ChildEnv([]string{"PATH=/bin"}, "http://127.0.0.1:4000", "R", nil, false)
 	want := []string{
 		"PATH=/bin",
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4000/v1/logs",
@@ -54,7 +54,7 @@ func TestChildEnvFresh(t *testing.T) {
 }
 
 func TestChildEnvKeepsResourceAttributes(t *testing.T) {
-	m := envMap(t, ChildEnv([]string{"OTEL_RESOURCE_ATTRIBUTES=service.name=api,team=x"}, "http://127.0.0.1:1", "R", false))
+	m := envMap(t, ChildEnv([]string{"OTEL_RESOURCE_ATTRIBUTES=service.name=api,team=x"}, "http://127.0.0.1:1", "R", nil, false))
 	if got, want := m["OTEL_RESOURCE_ATTRIBUTES"], "service.name=api,team=x,loghorn.run.id=R"; got != want {
 		t.Errorf("OTEL_RESOURCE_ATTRIBUTES = %q, want %q", got, want)
 	}
@@ -64,14 +64,14 @@ func TestChildEnvLeavesGenericEndpoint(t *testing.T) {
 	m := envMap(t, ChildEnv([]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318",
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://x/v1/logs",
-	}, "http://127.0.0.1:1", "R", false))
+	}, "http://127.0.0.1:1", "R", nil, false))
 	if got := m["OTEL_EXPORTER_OTLP_ENDPOINT"]; got != "http://collector:4318" {
 		t.Errorf("generic endpoint = %q, want kept", got)
 	}
 	if got := m["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]; got != "http://127.0.0.1:1/v1/logs" {
 		t.Errorf("logs endpoint = %q, want replaced", got)
 	}
-	m = envMap(t, ChildEnv([]string{"OTEL_EXPORTER_OTLP_ENDPOINT="}, "http://127.0.0.1:1", "R", false))
+	m = envMap(t, ChildEnv([]string{"OTEL_EXPORTER_OTLP_ENDPOINT="}, "http://127.0.0.1:1", "R", nil, false))
 	if got := m["OTEL_EXPORTER_OTLP_ENDPOINT"]; got != "http://127.0.0.1:1" {
 		t.Errorf("empty generic endpoint = %q, want replaced", got)
 	}
@@ -84,7 +84,7 @@ func TestChildEnvTraces(t *testing.T) {
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://collector:4318/v1/traces",
 		"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=grpc",
 	}
-	got := ChildEnv(in, "http://127.0.0.1:9", "R", false)
+	got := ChildEnv(in, "http://127.0.0.1:9", "R", nil, false)
 	m := envMap(t, got)
 	for k, want := range map[string]string{
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:9/v1/traces",
@@ -105,7 +105,7 @@ func TestChildEnvTraces(t *testing.T) {
 
 func TestChildEnvGRPC(t *testing.T) {
 	const ep = "http://127.0.0.1:4317"
-	got := ChildEnv([]string{"PATH=/bin"}, ep, "R", true)
+	got := ChildEnv([]string{"PATH=/bin"}, ep, "R", nil, true)
 	m := envMap(t, got)
 	for k, want := range map[string]string{
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":   ep,
@@ -130,7 +130,7 @@ func TestChildEnvGRPC(t *testing.T) {
 }
 
 func TestChildEnvGRPCKeepsUserGenericEndpoint(t *testing.T) {
-	m := envMap(t, ChildEnv([]string{"OTEL_EXPORTER_OTLP_ENDPOINT=https://collector:4317"}, "http://127.0.0.1:4317", "R", true))
+	m := envMap(t, ChildEnv([]string{"OTEL_EXPORTER_OTLP_ENDPOINT=https://collector:4317"}, "http://127.0.0.1:4317", "R", nil, true))
 	if got := m["OTEL_EXPORTER_OTLP_ENDPOINT"]; got != "https://collector:4317" {
 		t.Errorf("generic endpoint = %q, want kept", got)
 	}
@@ -145,12 +145,44 @@ func TestChildEnvGRPCKeepsUserGenericEndpoint(t *testing.T) {
 }
 
 func TestChildEnvGRPCOverridesUserInsecure(t *testing.T) {
-	got := ChildEnv([]string{"A=1", "OTEL_EXPORTER_OTLP_TRACES_INSECURE=false"}, "http://127.0.0.1:4317", "R", true)
+	got := ChildEnv([]string{"A=1", "OTEL_EXPORTER_OTLP_TRACES_INSECURE=false"}, "http://127.0.0.1:4317", "R", nil, true)
 	m := envMap(t, got)
 	if m["OTEL_EXPORTER_OTLP_TRACES_INSECURE"] != "true" {
 		t.Errorf("traces INSECURE = %q, want true", m["OTEL_EXPORTER_OTLP_TRACES_INSECURE"])
 	}
 	if got[1] != "OTEL_EXPORTER_OTLP_TRACES_INSECURE=true" {
 		t.Errorf("not replaced in place: %q", got)
+	}
+}
+
+func TestChildEnvIdentity(t *testing.T) {
+	attrs := []ResourceAttr{
+		{"host.name", "laptop"},
+		{"vcs.repository.url.full", "git@github.com:me/a,b.git"},
+		{"vcs.ref.head.name", "fix=1"},
+	}
+	m := envMap(t, ChildEnv([]string{"PATH=/bin"}, "http://127.0.0.1:1", "R", attrs, false))
+	want := "loghorn.run.id=R,host.name=laptop,vcs.repository.url.full=git@github.com:me/a%2Cb.git,vcs.ref.head.name=fix%3D1"
+	if got := m["OTEL_RESOURCE_ATTRIBUTES"]; got != want {
+		t.Errorf("OTEL_RESOURCE_ATTRIBUTES = %q, want %q", got, want)
+	}
+
+	m = envMap(t, ChildEnv([]string{"OTEL_RESOURCE_ATTRIBUTES=host.name=box,service.namespace=shop"},
+		"http://127.0.0.1:1", "R", append(attrs, ResourceAttr{"service.namespace", "shop"}), false))
+	want = "host.name=box,service.namespace=shop,loghorn.run.id=R,vcs.repository.url.full=git@github.com:me/a%2Cb.git,vcs.ref.head.name=fix%3D1"
+	if got := m["OTEL_RESOURCE_ATTRIBUTES"]; got != want {
+		t.Errorf("with the user's attrs, OTEL_RESOURCE_ATTRIBUTES = %q, want %q", got, want)
+	}
+}
+
+func TestEncodeResourceValue(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain/path-1.0": "plain/path-1.0",
+		"a b%c":          "a%20b%25c",
+		"é":              "%C3%A9",
+	} {
+		if got := encodeResourceValue(in); got != want {
+			t.Errorf("encodeResourceValue(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

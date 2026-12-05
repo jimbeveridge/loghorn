@@ -1,6 +1,7 @@
 package otlp
 
 import (
+	"maps"
 	"net/http/httptest"
 	"sync"
 	"testing"
@@ -80,5 +81,23 @@ func TestReceiverRunScopeUnsetMapsNormally(t *testing.T) {
 	post(t, srv.URL+"/v1/logs", ctProto, mustProto(t, mixedRequest()), nil)
 	if logs.count() != 3 {
 		t.Fatalf("mapped log lines = %d; want 3", logs.count())
+	}
+}
+
+func TestRunLineAttrs(t *testing.T) {
+	r := mixedRequest()
+	res := r.ResourceLogs[0].Resource
+	res.Attributes = append(res.Attributes, strAttr("host.name", "laptop"), strAttr("vcs.ref.head.name", "fix-bids"),
+		&commonpb.KeyValue{Key: "n", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: 1}}})
+	lines := SplitRunLines(r)
+	if len(lines) != 2 {
+		t.Fatalf("run lines = %d; want 2", len(lines))
+	}
+	want := map[string]string{"host.name": "laptop", "vcs.ref.head.name": "fix-bids"}
+	if !maps.Equal(lines[0].Attrs, want) {
+		t.Errorf("Attrs = %v, want %v", lines[0].Attrs, want)
+	}
+	if lines := SplitRunLines(mixedRequest()); lines[0].Attrs != nil {
+		t.Errorf("Attrs without identity = %v, want nil", lines[0].Attrs)
 	}
 }

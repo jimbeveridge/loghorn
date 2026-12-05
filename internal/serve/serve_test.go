@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -625,4 +626,65 @@ func TestStartFailsOnNewerSchema(t *testing.T) {
 	// The lock is free: with the newer file gone, serve starts.
 	os.Remove(arch)
 	start(t, o)
+}
+
+func TestTagRecordAttrs(t *testing.T) {
+	attrs := map[string]string{"host.name": "laptop"}
+	for in, want := range map[string]string{
+		`{"msg":"x"}`:                           `{"host.name":"laptop","msg":"x"}`,
+		`{"otel.resource":{"host.name":"box"}}`: `{"otel.resource":{"host.name":"box"}}`,
+		`{"otel.resource.host.name":"box"}`:     `{"otel.resource.host.name":"box"}`,
+		`{"host.name":"box"}`:                   `{"host.name":"box"}`,
+		`plain text`:                            `plain text`,
+		`{"msg":"x","otel.resource":{"a":"b"}}`: `{"host.name":"laptop","msg":"x","otel.resource":{"a":"b"}}`,
+	} {
+		if got := string(tagRecord([]byte(in), "", "", attrs)); got != want {
+			t.Errorf("tagRecord(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// TestAdoptKeepsAttrs: a run recorded while serve was down keeps its identity
+// attrs on adoption, on JSON and plain-text lines; an old run.json without
+// attrs still adopts.
+func TestAdoptKeepsAttrs(t *testing.T) {
+	o := testOpts(t)
+	t0 := time.Now().Add(-time.Hour)
+	for _, m := range []incoming.Meta{
+		{RunID: "ra", App: "a", Input: config.Default().Input, Started: t0,
+			Attrs: map[string]string{"host.name": "laptop", "vcs.ref.head.name": "fix-bids"}},
+		{RunID: "rb", App: "b", Input: config.Default().Input, Started: t0},
+	} {
+		l, sp, err := incoming.Create(o.DataDir, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.Write([]byte(`{"labels":{"schema":"app"},"message":"json ` + m.RunID + `"}`))
+		l.Write([]byte("plain " + m.RunID))
+		sp.Close()
+		l.Close()
+	}
+	s := start(t, o)
+	// The stored rows, not records(s): a record rebuilt from its raw line
+	// has only what the line says, and a plain-text line's attrs are on
+	// the row.
+	s.st.Flush()
+	res, err := s.st.SQL(context.Background(), `SELECT message, "host.name", "vcs.ref.head.name" FROM logs`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range res.Rows {
+		got[fmt.Sprint(r[0])] = fmt.Sprint(r[1], "|", r[2])
+	}
+	want := map[string]string{
+		"json ra": "laptop|fix-bids", "plain ra": "laptop|fix-bids",
+		"json rb": "<nil>|<nil>", "plain rb": "<nil>|<nil>",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("adopted = %v, want %v", got, want)
+	}
+	if log := logFile(t, o.DataDir); !strings.Contains(log, `"host.name":"laptop"`) {
+		t.Fatalf("loghorn.log lacks the attrs: %s", log)
+	}
 }

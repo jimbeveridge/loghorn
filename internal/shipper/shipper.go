@@ -34,6 +34,7 @@ const (
 type Resource struct {
 	Service, RunID string
 	Input          config.Input
+	Attrs          []otlp.ResourceAttr // identity (host, git), sent as resource attributes
 }
 
 type item struct {
@@ -61,13 +62,17 @@ type Shipper struct {
 // for the first failed batch; nil ignores failures.
 func New(endpoint string, r Resource, onError func(error)) *Shipper {
 	input, _ := json.Marshal(r.Input)
+	attrs := []*commonpb.KeyValue{
+		strKV(otlp.AttrService, r.Service),
+		strKV(otlp.AttrRunID, r.RunID),
+		strKV(otlp.AttrInput, string(input)),
+	}
+	for _, a := range r.Attrs {
+		attrs = append(attrs, strKV(a.Key, a.Value))
+	}
 	s := &Shipper{
-		url: endpoint + "/v1/logs",
-		res: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
-			strKV(otlp.AttrService, r.Service),
-			strKV(otlp.AttrRunID, r.RunID),
-			strKV(otlp.AttrInput, string(input)),
-		}},
+		url:     endpoint + "/v1/logs",
+		res:     &resourcepb.Resource{Attributes: attrs},
 		onError: onError,
 		client:  &http.Client{Timeout: postTimout},
 		q:       make(chan item, queueLen),

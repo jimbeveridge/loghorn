@@ -3,9 +3,13 @@ package otlp
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
 )
+
+// ResourceAttr is one resource attribute loghorn gives a run's child.
+type ResourceAttr struct{ Key, Value string }
 
 // NewRunID names one loghorn run: the UTC start time and four random hex
 // characters, e.g. 20261119T204012Z-3fa2.
@@ -21,14 +25,16 @@ func NewRunID(now time.Time) string {
 // user's. Each variable replaces an
 // existing one in place or is appended, so no key appears twice. A generic
 // OTEL_EXPORTER_OTLP_ENDPOINT already set (and non-empty) is the user's and is
-// kept; OTEL_RESOURCE_ATTRIBUTES gains loghorn.run.id.
+// kept; OTEL_RESOURCE_ATTRIBUTES gains loghorn.run.id, then each of attrs
+// whose key the user's value doesn't already set. Their values are
+// percent-encoded (see encodeResourceValue), so an SDK decodes them intact.
 //
 // With grpc, endpoint is the OTLP/gRPC address: the per-signal endpoints are
 // the endpoint itself (no /v1/ path), the protocols are grpc, and the
 // per-signal INSECURE variables are true. The generic INSECURE is set only
 // when loghorn also sets the generic endpoint, so a user's own (possibly TLS)
 // generic collector is not forced to plaintext.
-func ChildEnv(environ []string, endpoint, runID string, grpc bool) []string {
+func ChildEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, grpc bool) []string {
 	out := make([]string, 0, len(environ)+12)
 	seen := map[string]bool{}
 	value := map[string]string{}
@@ -59,11 +65,20 @@ func ChildEnv(environ []string, endpoint, runID string, grpc bool) []string {
 			set["OTEL_EXPORTER_OTLP_INSECURE"] = "true"
 		}
 	}
-	attrs := "loghorn.run.id=" + runID
-	if v := value["OTEL_RESOURCE_ATTRIBUTES"]; v != "" {
-		attrs = v + "," + attrs
+	user := value["OTEL_RESOURCE_ATTRIBUTES"]
+	res := "loghorn.run.id=" + runID
+	if user != "" {
+		res = user + "," + res
 	}
-	set["OTEL_RESOURCE_ATTRIBUTES"] = attrs
+	has := resourceKeys(user)
+	for _, a := range attrs {
+		if has[a.Key] {
+			continue
+		}
+		has[a.Key] = true
+		res += "," + a.Key + "=" + encodeResourceValue(a.Value)
+	}
+	set["OTEL_RESOURCE_ATTRIBUTES"] = res
 	for _, kv := range environ {
 		k, _, _ := strings.Cut(kv, "=")
 		if seen[k] {
@@ -87,4 +102,30 @@ func ChildEnv(environ []string, endpoint, runID string, grpc bool) []string {
 		}
 	}
 	return out
+}
+
+// resourceKeys returns the keys an OTEL_RESOURCE_ATTRIBUTES value sets.
+func resourceKeys(v string) map[string]bool {
+	keys := map[string]bool{}
+	for _, kv := range strings.Split(v, ",") {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			keys[strings.TrimSpace(k)] = true
+		}
+	}
+	return keys
+}
+
+// encodeResourceValue percent-encodes v for OTEL_RESOURCE_ATTRIBUTES: '%', ','
+// and '=' and every byte outside 0x21-0x7E, the W3C baggage form SDKs decode.
+func encodeResourceValue(v string) string {
+	var b strings.Builder
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c < 0x21 || c > 0x7E || c == '%' || c == ',' || c == '=' {
+			fmt.Fprintf(&b, "%%%02X", c)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }

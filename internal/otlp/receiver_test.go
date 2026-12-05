@@ -18,7 +18,9 @@ import (
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -614,4 +616,84 @@ func TestWrongTransportNotForHTTP(t *testing.T) {
 	if n.Load() != 0 {
 		t.Fatalf("hint ran %d times for HTTP traffic", n.Load())
 	}
+}
+
+// hostOf returns otel.resource.host.name of a mapped line.
+func hostOf(t *testing.T, line []byte) any {
+	t.Helper()
+	res, _ := decode(t, line)["otel.resource"].(map[string]any)
+	return res["host.name"]
+}
+
+func TestReceiverFillsHost(t *testing.T) {
+	logsReq := func() *collogspb.ExportLogsServiceRequest {
+		r := twoRecords()
+		r.ResourceLogs = append(r.ResourceLogs, req([]*commonpb.KeyValue{kv("host.name", sv("other"))}, nil,
+			&logspb.LogRecord{TimeUnixNano: 3, Body: sv("c")}).ResourceLogs...)
+		r.ResourceLogs[0].Resource = nil // no resource at all gets one
+		return r
+	}
+	spansReq := func() *coltracepb.ExportTraceServiceRequest {
+		r := oneSpanReq("a")
+		o := oneSpanReq("b").ResourceSpans[0]
+		o.Resource = &resourcepb.Resource{Attributes: []*commonpb.KeyValue{kv("host.name", sv("other"))}}
+		r.ResourceSpans = append(r.ResourceSpans, o)
+		return r
+	}
+	check := func(t *testing.T, logs, spans *sink) {
+		t.Helper()
+		if logs.count() != 3 || spans.count() != 2 {
+			t.Fatalf("got %d log lines, %d span lines; want 3 and 2", logs.count(), spans.count())
+		}
+		for i, want := range []string{"h1", "h1", "other"} {
+			if got := hostOf(t, logs.lines[i]); got != want {
+				t.Errorf("log %d host = %v, want %s", i, got, want)
+			}
+		}
+		for i, want := range []string{"h1", "other"} {
+			if got := hostOf(t, spans.lines[i]); got != want {
+				t.Errorf("span %d host = %v, want %s", i, got, want)
+			}
+		}
+	}
+	newRcv := func() (*Receiver, *sink, *sink) {
+		logs, spans := &sink{}, &sink{}
+		r := NewReceiver(logs.collect, spans.collect, fixedNow)
+		r.SetHost("h1")
+		return r, logs, spans
+	}
+	for _, ct := range []string{ctJSON, ctProto} {
+		t.Run(ct, func(t *testing.T) {
+			rcv, logs, spans := newRcv()
+			srv := httptest.NewServer(rcv)
+			defer srv.Close()
+			enc := func(m proto.Message) []byte {
+				if ct == ctProto {
+					return mustProto(t, m)
+				}
+				b, err := protojson.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			for path, m := range map[string]proto.Message{"/v1/logs": logsReq(), "/v1/traces": spansReq()} {
+				if resp, body := post(t, srv.URL+path, ct, enc(m), nil); resp.StatusCode != 200 {
+					t.Fatalf("%s: status %d %s", path, resp.StatusCode, body)
+				}
+			}
+			check(t, logs, spans)
+		})
+	}
+	t.Run("grpc", func(t *testing.T) {
+		rcv, logs, spans := newRcv()
+		cc := startGRPC(t, rcv)
+		if _, err := collogspb.NewLogsServiceClient(cc).Export(ctx5(t), logsReq()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := coltracepb.NewTraceServiceClient(cc).Export(ctx5(t), spansReq()); err != nil {
+			t.Fatal(err)
+		}
+		check(t, logs, spans)
+	})
 }

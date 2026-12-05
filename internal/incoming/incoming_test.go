@@ -199,3 +199,35 @@ func TestMetaReadsOldFile(t *testing.T) {
 		t.Fatalf("run.json = %s; want the app under \"service\"", b)
 	}
 }
+
+// TestAdoptKeepsAttrsMeta: run.json keeps the run's identity attrs, and an
+// older run.json without them still lists.
+func TestAdoptKeepsAttrsMeta(t *testing.T) {
+	data := t.TempDir()
+	t0 := time.Now().Add(-time.Hour)
+	m := meta("r1", "api", t0)
+	m.Attrs = map[string]string{"host.name": "laptop", "vcs.ref.head.name": "fix-bids"}
+	for _, mm := range []Meta{m, meta("r2", "api", t0)} {
+		logs, spans, err := Create(data, mm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spans.Close()
+		logs.Close()
+	}
+	list, err := List(data)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	got := map[string]map[string]string{}
+	for _, p := range list {
+		got[p.Meta.RunID] = p.Meta.Attrs
+	}
+	if got["r1"]["host.name"] != "laptop" || got["r1"]["vcs.ref.head.name"] != "fix-bids" || got["r2"] != nil {
+		t.Fatalf("attrs = %v", got)
+	}
+	b, err := os.ReadFile(filepath.Join(data, Dir, "r2", metaName))
+	if err != nil || strings.Contains(string(b), "attrs") {
+		t.Fatalf("run.json without attrs = %s, %v", b, err)
+	}
+}

@@ -24,12 +24,12 @@ func (s *Server) adopt() {
 			in = s.o.Config.Input
 		}
 		rec := recorder.New(recorder.Options{
-			Sink: taggedSink(s.sink, p.Meta.App, p.Meta.RunID), Store: s.st, Input: in, App: p.Meta.App,
-			RunID: p.Meta.RunID,
+			Sink: taggedSink(s.sink, p.Meta.App, p.Meta.RunID, p.Meta.Attrs), Store: s.st, Input: in, App: p.Meta.App,
+			RunID: p.Meta.RunID, Attrs: p.Meta.Attrs,
 		})
 		n := 0
 		err := incoming.Adopt(p, func(line []byte) {
-			rec.Line(tagRecord(line, p.Meta.App, p.Meta.RunID))
+			rec.Line(tagRecord(line, p.Meta.App, p.Meta.RunID, p.Meta.Attrs))
 			n++
 		}, s.spanFn)
 		if err != nil {

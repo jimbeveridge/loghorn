@@ -23,7 +23,10 @@ const (
 type RunLine struct {
 	Service, RunID string
 	Input          []byte // JSON of config.Input; empty when absent
-	Line           []byte
+	// Attrs are the run resource's other string attributes (identity such
+	// as host.name and vcs.ref.head.name); nil when it has none.
+	Attrs map[string]string
+	Line  []byte
 }
 
 // SplitRunLines removes every RunScope ScopeLogs from req and returns their
@@ -35,6 +38,7 @@ func SplitRunLines(req *collogspb.ExportLogsServiceRequest) []RunLine {
 		var keep []*logspb.ScopeLogs
 		var svc, id string
 		var input []byte
+		var attrs map[string]string
 		attrsRead := false
 		for _, sl := range rl.GetScopeLogs() {
 			if sl.GetScope().GetName() != RunScope {
@@ -52,6 +56,13 @@ func SplitRunLines(req *collogspb.ExportLogsServiceRequest) []RunLine {
 						id = v
 					case AttrInput:
 						input = []byte(v)
+					default:
+						if _, ok := kv.GetValue().GetValue().(*commonpb.AnyValue_StringValue); ok {
+							if attrs == nil {
+								attrs = map[string]string{}
+							}
+							attrs[kv.GetKey()] = v
+						}
 					}
 				}
 			}
@@ -60,7 +71,7 @@ func SplitRunLines(req *collogspb.ExportLogsServiceRequest) []RunLine {
 				if !ok {
 					continue
 				}
-				out = append(out, RunLine{Service: svc, RunID: id, Input: input, Line: []byte(s.StringValue)})
+				out = append(out, RunLine{Service: svc, RunID: id, Input: input, Attrs: attrs, Line: []byte(s.StringValue)})
 			}
 		}
 		rl.ScopeLogs = keep

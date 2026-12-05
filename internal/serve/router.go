@@ -46,10 +46,10 @@ func newRouter(sink func([]byte), st *store.Store, in config.Input, now func() t
 	}
 }
 
-// runLine records a run's line tagged with its service and run, as
+// runLine records a run's line tagged with its service, run and identity, as
 // loghorn.log keeps it, so the stored record is the one a restart reads back.
 func (r *router) runLine(l otlp.RunLine) {
-	r.recorderFor(l).Line(tagRecord(l.Line, l.Service, l.RunID))
+	r.recorderFor(l).Line(tagRecord(l.Line, l.Service, l.RunID, l.Attrs))
 }
 
 func (r *router) recorderFor(l otlp.RunLine) *recorder.Recorder {
@@ -70,8 +70,8 @@ func (r *router) recorderFor(l otlp.RunLine) *recorder.Recorder {
 		}
 	}
 	rec := recorder.New(recorder.Options{
-		Sink: taggedSink(r.sink, l.Service, l.RunID), Store: r.st, Input: in, Live: true, Now: r.now,
-		DedupeAfterOTLP: true, App: l.Service, RunID: l.RunID,
+		Sink: taggedSink(r.sink, l.Service, l.RunID, l.Attrs), Store: r.st, Input: in, Live: true, Now: r.now,
+		DedupeAfterOTLP: true, App: l.Service, RunID: l.RunID, Attrs: l.Attrs,
 	})
 	if _, ok := r.marked[l.RunID]; ok {
 		rec.MarkOTLP()

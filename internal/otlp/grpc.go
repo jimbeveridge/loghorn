@@ -49,6 +49,7 @@ type grpcLogs struct {
 }
 
 func (s grpcLogs) Export(_ context.Context, req *collogspb.ExportLogsServiceRequest) (*collogspb.ExportLogsServiceResponse, error) {
+	s.r.fillHostLogs(req)
 	var runLines []RunLine
 	if s.r.runLines != nil {
 		runLines = SplitRunLines(req)
@@ -66,6 +67,7 @@ type grpcTraces struct {
 }
 
 func (s grpcTraces) Export(_ context.Context, req *coltracepb.ExportTraceServiceRequest) (*coltracepb.ExportTraceServiceResponse, error) {
+	s.r.fillHostSpans(req)
 	var spanLines [][]byte
 	if s.r.spans != nil {
 		spanLines = MapSpans(req)

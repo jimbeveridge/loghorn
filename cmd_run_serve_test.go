@@ -296,3 +296,27 @@ func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
 		t.Errorf("the newer archive: %v", err)
 	}
 }
+
+// TestRunStampsIdentity: run in a git checkout gives its child host and git
+// identity in OTEL_RESOURCE_ATTRIBUTES, and serve stores the captured line
+// with the same fields.
+func TestRunStampsIdentity(t *testing.T) {
+	repo := gitRepo(t, "fix-bids")
+	e := newServeEnv(t)
+	e.startServe(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := e.cmd(t, ctx, "run", "--", "sh", "-c",
+		`echo "attrs=$OTEL_RESOURCE_ATTRIBUTES"; echo '{"labels":{"schema":"app"},"message":"stamped"}'`)
+	cmd.Dir = repo
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run: %v; stderr %q", err, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "vcs.ref.head.name=fix-bids") || !strings.Contains(out, "host.name=") {
+		t.Fatalf("child's OTEL_RESOURCE_ATTRIBUTES: %q", out)
+	}
+	e.waitLog(t, `"message":"stamped"`, `"vcs.ref.head.name":"fix-bids"`, `"host.name":`)
+}

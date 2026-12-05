@@ -183,3 +183,22 @@ func TestPlainTextRecordCarriesRunID(t *testing.T) {
 	}
 	eq(t, g.sink[:1], []string{"boom"})
 }
+
+// TestRecorderAttrsPlainText: a plain-text line gets the recorder's identity
+// attrs as fields of its stored record; a JSON line is left to the sink's
+// tagging (serve's tagRecord), so the recorder adds nothing to it.
+func TestRecorderAttrsPlainText(t *testing.T) {
+	g := newRig(Options{Live: true, Attrs: map[string]string{"host.name": "laptop"}})
+	g.r.Line([]byte("boom"))
+	g.r.Line([]byte(`{"message":"j"}`))
+	g.st.Flush()
+	res, err := g.st.SQL(context.Background(),
+		`SELECT message, "host.name" FROM logs ORDER BY seq`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(res.Rows), "[[boom laptop] [j <nil>]]"; got != want {
+		t.Errorf("rows = %s, want %s", got, want)
+	}
+	eq(t, g.sink[:1], []string{"boom"})
+}

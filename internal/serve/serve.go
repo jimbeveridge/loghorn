@@ -51,7 +51,10 @@ type Options struct {
 	// OneShot marks a serve inside 'loghorn run -serve', which stops with
 	// that run; /api/session reports it so other runs can warn.
 	OneShot bool
-	Now     func() time.Time // nil = time.Now
+	// Host is the host.name given to OTLP whose resource names none; "" =
+	// os.Hostname().
+	Host string
+	Now  func() time.Time // nil = time.Now
 
 	// AdoptEvery is how often runs recorded while serve was down are adopted
 	// and idle runs forgotten; 0 = a minute. SocketCheckEvery is how often the
@@ -190,6 +193,11 @@ func Start(o Options) (*Server, error) {
 	s.sink, s.spanFn = s.logSink(), s.spanSink()
 	s.router = newRouter(s.sink, s.st, o.Config.Input, o.Now)
 	s.rcv = otlp.NewReceiver(s.router.otlpLog, s.spanFn, o.Now)
+	host := o.Host
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	s.rcv.SetHost(host)
 	s.adopt()
 	s.rcv.SetRunLines(s.router.runLine)
 

@@ -15,9 +15,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/record"
+
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -41,6 +45,7 @@ type Receiver struct {
 	spans    func(line []byte) // nil: traces are decoded and discarded
 	runLines func(RunLine)     // nil: loghorn.run records are mapped like any other
 	now      func() time.Time
+	host     string // "": no host.name fill
 
 	// dmu orders delivery against Drain: handlers hold the read side while
 	// they deliver, Drain takes the write side to close, so no delivery can
@@ -73,6 +78,11 @@ func NewReceiver(logs, spans func(line []byte), now func() time.Time) *Receiver 
 // record with a string body, before the remaining records are mapped for the
 // logs callback. Call it before Serve.
 func (r *Receiver) SetRunLines(f func(RunLine)) { r.runLines = f }
+
+// SetHost makes every logs and traces request, over HTTP and gRPC, carry
+// host.name = host on each Resource that has none, before run lines are split
+// off and records mapped. "" turns the fill off. Call it before Serve.
+func (r *Receiver) SetHost(host string) { r.host = host }
 
 // SetWrongTransport sets f to run when an HTTP listener sees a gRPC client
 // (an HTTP/2 prior-knowledge preface), at most once a minute by the receiver's
@@ -284,6 +294,7 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "malformed request", http.StatusBadRequest)
 			return
 		}
+		r.fillHostLogs(&lr)
 		if r.runLines != nil {
 			runLines = SplitRunLines(&lr)
 		}
@@ -295,6 +306,7 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "malformed request", http.StatusBadRequest)
 			return
 		}
+		r.fillHostSpans(&tr)
 		if r.spans != nil {
 			spanLines = MapSpans(&tr)
 		}
@@ -423,5 +435,44 @@ func fixSpanHexIDs(doc map[string]any) {
 				})
 			})
 		})
+	})
+}
+
+// fillHostLogs and fillHostSpans give each Resource of req host.name = r.host
+// when it has none (see SetHost).
+func (r *Receiver) fillHostLogs(req *collogspb.ExportLogsServiceRequest) {
+	if r.host == "" {
+		return
+	}
+	for _, rl := range req.GetResourceLogs() {
+		if rl.Resource == nil {
+			rl.Resource = &resourcepb.Resource{}
+		}
+		fillHost(rl.Resource, r.host)
+	}
+}
+
+func (r *Receiver) fillHostSpans(req *coltracepb.ExportTraceServiceRequest) {
+	if r.host == "" {
+		return
+	}
+	for _, rs := range req.GetResourceSpans() {
+		if rs.Resource == nil {
+			rs.Resource = &resourcepb.Resource{}
+		}
+		fillHost(rs.Resource, r.host)
+	}
+}
+
+// fillHost adds host.name = host to res unless it has a host.name already.
+func fillHost(res *resourcepb.Resource, host string) {
+	for _, kv := range res.GetAttributes() {
+		if kv.GetKey() == record.AttrHost {
+			return
+		}
+	}
+	res.Attributes = append(res.Attributes, &commonpb.KeyValue{
+		Key:   record.AttrHost,
+		Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: host}},
 	})
 }

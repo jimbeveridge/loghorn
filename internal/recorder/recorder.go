@@ -29,6 +29,10 @@ type Options struct {
 	// JSON object), which can't name it themselves; "" = none. Only the
 	// stored record gets it: Sink still gets the line unchanged.
 	RunID string
+	// Attrs are the run's identity fields (host.name, vcs.*), set on a
+	// stored plain-text record that lacks them, as RunID is. A JSON line
+	// gets them from serve's tagging instead; nil = none.
+	Attrs map[string]string
 	Now   func() time.Time // nil = time.Now
 }
 
@@ -101,11 +105,24 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 			received = now
 		}
 		if rc, ok := record.Normalize(e, r.o.Input); ok {
-			if rc.AppKey == "" {
-				rc.AppKey = r.o.App
-			}
 			if _, has := rc.Fields[record.RunIDField]; !has && e.JSON == nil && r.o.RunID != "" {
 				rc.Fields[record.RunIDField] = r.o.RunID
+			}
+			if e.JSON == nil {
+				for k, v := range r.o.Attrs {
+					if _, has := rc.Fields[k]; !has {
+						rc.Fields[k] = v
+					}
+				}
+			}
+			if rc.AppKey == "" {
+				// An attr may name the app (service.namespace from the
+				// child's environment), as it does for a JSON line tagged
+				// with it.
+				rc.AppKey = record.AppKey(rc.Fields)
+			}
+			if rc.AppKey == "" {
+				rc.AppKey = r.o.App
 			}
 			r.o.Store.Add(rc, received)
 		}
