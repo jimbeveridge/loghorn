@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -836,5 +837,43 @@ func TestRunLinesJoinKeepsIdentityAndFirstWins(t *testing.T) {
 	}
 	if got, want := fmt.Sprint(res.Rows), "[[line 1 shop shop-api laptop] [line 2 shop shop-api laptop]]"; got != want {
 		t.Fatalf("rows = %s, want %s", got, want)
+	}
+}
+
+// TestServeReadsRunsToml: an app's runs.toml under the config base names
+// its run attribute, so its launches carry run values in the index.
+func TestServeReadsRunsToml(t *testing.T) {
+	o := testOpts(t)
+	dir := filepath.Join(o.ConfigBase, "services", "shop")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "runs.toml"), []byte(`run_attribute = "acme.run.id"`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := start(t, o)
+	req := otlpLogReq("r1", "hello")
+	req.ResourceLogs[0].Resource.Attributes = append(otlpResource("r1", "shop-api", "shop"),
+		&commonpb.KeyValue{Key: "acme.run.id", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "fix-bids"}}})
+	b, _ := proto.Marshal(req)
+	resp, err := http.Post(s.Session().OTLPEndpoint()+"/v1/logs", "application/x-protobuf", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	waitFor(t, "the record", func() bool { return len(records(s)) == 1 })
+	s.Close()
+	db, err := sql.Open("duckdb", filepath.Join(o.DataDir, "loghorn.duckdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var kind, run string
+	if err := db.QueryRow("SELECT kind, run_value FROM _instances WHERE app_key = 'shop'").Scan(&kind, &run); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "launch" || run != "fix-bids" {
+		t.Errorf("kind %q run_value %q", kind, run)
 	}
 }

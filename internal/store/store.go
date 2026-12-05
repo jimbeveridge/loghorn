@@ -97,6 +97,10 @@ func wrap(e *duckstore.Engine, mode Mode, runStart time.Time) *Store {
 		fallback: record.DefaultApp, cache: map[[2]string]cached{}}
 }
 
+// SetRunAttrs sets, per app, the attribute that names its runs, for the
+// records indexed from now on (duckstore.Engine.SetRunAttrs).
+func (s *Store) SetRunAttrs(m map[string]string) { s.e.SetRunAttrs(m) }
+
 // SetFallbackApp sets the app key given to records added from now on that
 // name none. Safe on a nil store.
 func (s *Store) SetFallbackApp(key string) {

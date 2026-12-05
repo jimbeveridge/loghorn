@@ -102,9 +102,16 @@ func (e *Engine) attachFiles() error {
 // version, in one transaction, so a crash leaves either a file without a
 // records table (new again at the next open, and never migrated; see
 // storedFiles) or a complete, stamped one. A file that has a records table
-// keeps its stamp: one at another version is Migrate's to change.
+// keeps its stamp: one at another version is Migrate's to change. A new
+// file's _instances is stamped as built with the current run attributes;
+// an existing file that had no _instances loses its _instances stamp, so
+// EnsureInstances rebuilds it.
 func (e *Engine) createTables(p *part) error {
 	created, err := e.missingTable(p.alias, recordsTable)
+	if err != nil {
+		return err
+	}
+	noIndex, err := e.missingTable(p.alias, "_instances")
 	if err != nil {
 		return err
 	}
@@ -118,6 +125,11 @@ func (e *Engine) createTables(p *part) error {
 	}
 	if err == nil && created {
 		err = e.stampFile(p.alias, SchemaVersion)
+	}
+	if err == nil && created {
+		err = e.stampInstances(p.alias) // new: indexed as it is written
+	} else if err == nil && noIndex {
+		err = e.unstampInstances(p.alias) // from an older loghorn: EnsureInstances builds it
 	}
 	if err == nil {
 		if err = e.exec("COMMIT"); err == nil {

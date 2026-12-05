@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -387,5 +388,102 @@ func TestOpenRefusesNewer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// fileQuery runs q on the closed store's database file in dir and returns
+// its rows as text, one line per row, columns joined by "|".
+func fileQuery(t *testing.T, dir, q string) []string {
+	t.Helper()
+	db, err := sql.Open("duckdb", filepath.Join(dir, duckstore.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(q)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	defer rows.Close()
+	cols, _ := rows.Columns()
+	var out []string
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		parts := make([]string, len(vals))
+		for i, v := range vals {
+			parts[i] = fmt.Sprint(v)
+		}
+		out = append(out, strings.Join(parts, "|"))
+	}
+	return out
+}
+
+// openWith opens the store over dir with run attributes, returning what it
+// printed as progress.
+func openWith(t *testing.T, dir string, attrs map[string]string) string {
+	t.Helper()
+	var progress strings.Builder
+	s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow },
+		Warn: func(m string) {
+			if strings.Contains(m, "indexing") {
+				t.Errorf("warning: %s", m)
+			}
+		}, Progress: &progress, RunAttrs: attrs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return progress.String()
+}
+
+// TestEnsureInstancesOnUpgrade: a file from an older loghorn, with no
+// _instances, is indexed at the next open, once.
+func TestEnsureInstancesOnUpgrade(t *testing.T) {
+	dir := textDir(t)
+	if p := openWith(t, dir, nil); p != "" {
+		t.Errorf("first open printed %q", p)
+	}
+	fileQuery(t, dir, "DROP TABLE _instances")
+	p := openWith(t, dir, nil)
+	if !strings.Contains(p, "loghorn: indexing runs in 6 records…\n") || !strings.Contains(p, "loghorn: indexed runs in ") {
+		t.Errorf("progress %q, want both lines", p)
+	}
+	if got := fileQuery(t, dir, "SELECT sum(n) FROM _instances"); !reflect.DeepEqual(got, []string{"6"}) {
+		t.Errorf("indexed %v records, want 6", got)
+	}
+	if p := openWith(t, dir, nil); p != "" {
+		t.Errorf("third open printed %q, want no rebuild", p)
+	}
+}
+
+// TestEnsureInstancesOnConfigChange: a new run attribute rebuilds the index
+// with run values; the same one again doesn't.
+func TestEnsureInstancesOnConfigChange(t *testing.T) {
+	dir := t.TempDir()
+	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour),
+		`{"timestamp":"2026-11-23T10:00:00Z","message":"m","service.namespace":"shop","service.instance.id":"A","acme.run.id":"r1"}`)
+	openWith(t, dir, nil)
+	q := "SELECT app_key, key, run_value FROM _instances"
+	if got := fileQuery(t, dir, q); !reflect.DeepEqual(got, []string{"shop|A|<nil>"}) {
+		t.Fatalf("before: %v", got)
+	}
+	attrs := map[string]string{"shop": "acme.run.id"}
+	if p := openWith(t, dir, attrs); !strings.Contains(p, "indexed runs") {
+		t.Errorf("progress %q, want a rebuild", p)
+	}
+	if got := fileQuery(t, dir, q); !reflect.DeepEqual(got, []string{"shop|A|r1"}) {
+		t.Errorf("after: %v", got)
+	}
+	if p := openWith(t, dir, map[string]string{"shop": "acme.run.id"}); p != "" {
+		t.Errorf("same config printed %q, want no rebuild", p)
 	}
 }

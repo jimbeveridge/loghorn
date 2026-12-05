@@ -267,3 +267,57 @@ func BenchmarkWrite(b *testing.B) {
 		b.StartTimer()
 	}
 }
+
+// BenchmarkRebuildInstances: EnsureInstances rebuilding _instances over
+// 2,000,000 records on two days, yesterday's in a Parquet archive: 200
+// instances, 50 pids with one session each and 20 identity-less facet sets
+// (40 day groups), with host and git identity in the attributes.
+func BenchmarkRebuildInstances(b *testing.B) {
+	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: b.TempDir(), KeepDays: 7})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	const per = 1_000_000
+	today := int(time.Now().Unix() / 86400)
+	gen := `SELECT (CAST(? AS BIGINT) << 32) + i + 1, make_timestamp_ns((CAST(? AS BIGINT) * 86400) * 1000000000 + i * 86400000), false, 'otel', 'shop',
+		'shop-api', 'shop', CASE WHEN i % 290 < 200 THEN 'i-' || (i % 290) END, 'dev',
+		CASE WHEN i % 290 BETWEEN 200 AND 249 THEN 1000 + i % 290 END, 'app',
+		printf('%032x', i), printf('%016x', i), NULL, 'server', 'INFO', 'op ' || (i % 50), (i % 997) / 10.0,
+		CAST('{"otel.resource.host.name":"' || CASE WHEN i % 290 >= 250 THEN 'h-' || (i % 290 % 20) ELSE 'laptop' END ||
+			'","otel.resource.vcs.ref.head.name":"main","otel.resource.vcs.ref.head.revision":"abc","http.request.method":"GET","http.route":"/items/{id}","name":"GET /items/{id}","kind":"server"}' AS JSON),
+		encode('{}')
+		FROM range(` + itoa(per) + `) t(i)`
+	e.wmu.Lock()
+	for d := today - 1; d <= today; d++ {
+		if err := e.exec("INSERT INTO "+e.dest.ref()+" ("+columnList()+") "+gen, d, d); err != nil {
+			e.wmu.Unlock()
+			b.Fatal(err)
+		}
+	}
+	e.wmu.Unlock()
+	if err := e.Archive(today); err != nil {
+		b.Fatal(err)
+	}
+	if len(e.arch.files) != 1 {
+		b.Fatalf("%d archives, want 1", len(e.arch.files))
+	}
+	for b.Loop() {
+		b.StopTimer()
+		if _, err := e.DB().Exec("DELETE FROM loghorn_db.main._meta WHERE key = '" + instancesConfigKey + "'"); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		if err := e.EnsureInstances(nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+	var rows, n int64
+	if err := e.DB().QueryRow("SELECT count(*), sum(n) FROM all_instances").Scan(&rows, &n); err != nil {
+		b.Fatal(err)
+	}
+	if rows != 290 || n != 2*per {
+		b.Fatalf("%d rows over %d records, want 290 over %d", rows, n, 2*per)
+	}
+}

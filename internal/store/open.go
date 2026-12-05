@@ -37,6 +37,9 @@ type Options struct {
 	// the current file's line counts records in place.
 	Progress     io.Writer
 	ProgressLive bool
+	// RunAttrs maps an app to the attribute that names its runs
+	// (svcconf.RunAttributes); the run index is rebuilt when it changes.
+	RunAttrs map[string]string
 }
 
 // Open opens the database file in o.Dir for writing, creating it if
@@ -55,7 +58,7 @@ func Open(o Options) (*Store, error) {
 }
 
 func fileOptions(o Options) duckstore.FileOptions {
-	return duckstore.FileOptions{Dir: o.Dir, KeepDays: KeepDays}
+	return duckstore.FileOptions{Dir: o.Dir, KeepDays: KeepDays, RunAttrs: o.RunAttrs}
 }
 
 func newStore(e *duckstore.Engine, o Options) *Store {
@@ -119,11 +122,22 @@ func openWriter(o Options, today int) (*Store, error) {
 			o.Warn(fmt.Sprintf("loghorn: imported %d records from the text logs into DuckDB", n))
 		}
 		e.Archive(today)
+		ensureInstances(e, o)
 		return s.ready(today)
 	}
 	e.MarkComplete()
 	e.Archive(today) // failures are warned about and retried next time
+	ensureInstances(e, o)
 	return newStore(e, o).ready(today)
+}
+
+// ensureInstances brings the run index up to date (duckstore.EnsureInstances).
+// A failure is warned about and leaves the open as it is: the file stays
+// unstamped, so the next open tries again.
+func ensureInstances(e *duckstore.Engine, o Options) {
+	if err := e.EnsureInstances(o.Progress); err != nil {
+		o.Warn("loghorn: indexing runs failed (" + firstLine(err) + "); focus filters may miss records until the next start retries")
+	}
 }
 
 // SchemaFailure reports whether err from Open is a stored file from a newer

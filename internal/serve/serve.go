@@ -28,6 +28,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/svcconf"
 	"github.com/jimbeveridge/loghorn/internal/web"
 )
 
@@ -319,11 +320,13 @@ func (s *Server) checkSocket() {
 // opened for any other reason, the stored days are loaded into a store in
 // memory instead.
 func (s *Server) openStore() error {
+	runAttrs := s.runAttrs()
 	st, err := store.Open(store.Options{
 		Mode: store.ModeLive, RunStart: s.o.Now(), Input: s.o.Config.Input,
 		Dir: s.o.DataDir, Now: s.o.Now,
 		Warn:     func(m string) { fmt.Fprintln(s.o.Log, m) },
 		Progress: s.o.Log, ProgressLive: s.o.LogIsTerminal,
+		RunAttrs: runAttrs,
 	})
 	if err == nil {
 		s.st = st
@@ -334,8 +337,22 @@ func (s *Server) openStore() error {
 	}
 	s.logf("DuckDB: %v; records are kept in memory only", err)
 	s.st = store.NewWithInput(store.ModeLive, s.o.Now(), s.o.Config.Input)
+	s.st.SetRunAttrs(runAttrs)
 	s.preload()
 	return nil
+}
+
+// runAttrs reads each app's run attribute from its runs.toml under the
+// config base, logging the files it can't read.
+func (s *Server) runAttrs() map[string]string {
+	if s.o.ConfigBase == "" {
+		return nil
+	}
+	m, errs := svcconf.RunAttributes(s.o.ConfigBase)
+	for _, err := range errs {
+		s.logf("%v", err)
+	}
+	return m
 }
 
 // preload loads the stored days, then the stored spans, into the store.

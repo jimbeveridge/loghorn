@@ -3,11 +3,13 @@ package duckstore
 import (
 	"database/sql"
 	"encoding/json"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
@@ -318,5 +320,119 @@ func TestExpireDeletesInstances(t *testing.T) {
 	rows := ixRows(t, e, "all_instances", "true")
 	if len(rows) != 2 || rows[0].key != "spans" || rows[0].n != 2 || rows[1].key != "new" {
 		t.Errorf("after expiry: %+v", rows)
+	}
+}
+
+func TestGroupKeySQL(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	s := func(v string) *string { return &v }
+	d := func(v int) *int { return &v }
+	q := "SELECT " + groupKeySQL("?", "?", "?", "?", "?", "?", "?", "CAST(? AS INTEGER)")
+	for _, c := range []struct {
+		app                                      string
+		host, repo, branch, env, service, commit *string
+		day                                      *int
+	}{
+		{"shop", s("laptop"), s("git@github.com:me/shop.git"), s("fix-bids"), s("dev"), s("shop-api"), s("abc"), d(20409)},
+		{"shop", nil, nil, nil, nil, nil, nil, nil},
+		{"", s("laptop"), nil, s(""), nil, s("shop-api"), nil, d(-1)},
+	} {
+		want := GroupKey(c.app, c.host, c.repo, c.branch, c.env, c.service, c.commit, c.day)
+		var dayArg any
+		if c.day != nil {
+			dayArg = *c.day
+		}
+		arg := func(p *string) any {
+			if p == nil {
+				return nil
+			}
+			return *p
+		}
+		var got string
+		if err := e.DB().QueryRow(q, c.app, arg(c.host), arg(c.repo), arg(c.branch), arg(c.env), arg(c.service), arg(c.commit), dayArg).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%+v: SQL %s, Go %s", c, got, want)
+		}
+	}
+}
+
+// TestRebuildMatchesLive: the rows EnsureInstances rebuilds from the stored
+// records (the file's and an archive's) are the rows the writer indexed.
+func TestRebuildMatchesLive(t *testing.T) {
+	dir := t.TempDir()
+	attrs := map[string]string{"shop": "acme.run.id"}
+	open := func() *Engine {
+		e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3, RunAttrs: attrs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := open()
+	d1 := floorDay(ixT0)
+	d2 := d1 + 1
+	var recs []record.Record
+	at := func(day int, ts time.Time, app string, kv ...any) {
+		r := ixRec(app, ts, kv...)
+		r.Seq = day<<32 + len(recs) + 1
+		recs = append(recs, r)
+	}
+	t1 := func(m time.Duration) time.Time { return ixT0.Add(m * time.Minute) }
+	t2 := func(m time.Duration) time.Time { return ixT0.Add(24*time.Hour + m*time.Minute) }
+	pid := func(p int) []any {
+		return []any{"otel.resource.process.pid", p, "otel.resource.service.name", "shop-api", "otel.resource.host.name", "laptop"}
+	}
+	at(d1, t1(0), "shop", "otel.resource.service.instance.id", "A", "otel.resource.service.name", "shop-api",
+		"otel.resource.host.name", "laptop", "acme.run.id", "r1", "deployment.environment.name", "dev")
+	at(d1, t1(1), "shop", append(pid(101), "vcs.ref.head.name", "main")...)
+	at(d1, t1(2), "shop", pid(102)...)
+	at(d1, t1(5), "shop", append(pid(101), "otel.resource.vcs.ref.head.revision", "c1", "acme.run.id", "r3")...)
+	at(d1, t1(6), "shop", pid(102)...)
+	at(d1, t1(36), "shop", pid(101)...) // 31 minutes later: a new session
+	at(d1, t1(40), "shop", record.RunIDField, "R1", "acme.run.id", "r2", "host.name", 42)
+	at(d1, t1(41), "shop", "host.name", "laptop", "acme.run.id", "ignored")
+	at(d1, t1(42), "shop")
+	at(d1, t1(43), "shop", "otel.resource.service.instance.id", "A", "otel.resource.host.name", "laptop",
+		"host.name", "other", "vcs.ref.head.revision", "c2")
+	at(d1, t1(44), "other", "acme.run.id", "x", "vcs.repository.url.full", "git@github.com:me/shop.git")
+	at(d1, t1(45), "other", "service.instance.id", "B", "acme.run.id", "x")
+	at(d1, time.Time{}, "shop", "host.name", "laptop")
+	at(d2, t2(0), "shop", "host.name", "laptop")
+	at(d2, t2(1), "shop", "otel.resource.service.instance.id", "A")
+	at(d2, t2(2), "shop", pid(101)...)
+	at(d2, time.Time{}, "shop", pid(101)...) // untimed, after its session's timed records
+	addSync(t, e, recs...)
+	if err := e.Archive(d2); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.arch.files) != 1 {
+		t.Fatalf("%d archives, want 1", len(e.arch.files))
+	}
+	const table = "loghorn_db.main._instances"
+	live := ixRows(t, e, table, "true")
+	if len(live) != 12 {
+		t.Errorf("%d live rows: %+v", len(live), live)
+	}
+	if _, err := e.DB().Exec("DELETE FROM loghorn_db.main._meta WHERE key = 'instances_config'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e = open()
+	defer e.Close()
+	var progress strings.Builder
+	if err := e.EnsureInstances(&progress); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(progress.String(), "indexing runs in 17 records") {
+		t.Errorf("progress %q", progress.String())
+	}
+	rebuilt := ixRows(t, e, table, "true")
+	if !reflect.DeepEqual(live, rebuilt) {
+		t.Errorf("rebuilt rows differ:\nlive    %+v\nrebuilt %+v", live, rebuilt)
 	}
 }
