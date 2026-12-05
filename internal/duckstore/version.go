@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // SchemaVersion is the layout of the stored records this loghorn writes and
@@ -118,12 +119,37 @@ func parseVersion(s string) (int, error) {
 }
 
 // kvMetadata is the COPY option stamping a Parquet file with version v
-// (none for version 1).
-func kvMetadata(v int) string {
-	if v <= 1 {
+// (none for version 1) and the key/value pairs in extra.
+func kvMetadata(v int, extra ...string) string {
+	var kv []string
+	if v > 1 {
+		kv = append(kv, lit(kvVersionKey)+": "+lit(strconv.Itoa(v)))
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		kv = append(kv, lit(extra[i])+": "+lit(extra[i+1]))
+	}
+	if len(kv) == 0 {
 		return ""
 	}
-	return ", KV_METADATA {" + lit(kvVersionKey) + ": " + lit(strconv.Itoa(v)) + "}"
+	return ", KV_METADATA {" + strings.Join(kv, ", ") + "}"
+}
+
+// archiveKV reads the values of keys in a Parquet archive's key-value
+// metadata, as key/value pairs for kvMetadata; a missing key is left out.
+func (e *Engine) archiveKV(path string, keys ...string) ([]string, error) {
+	var out []string
+	for _, k := range keys {
+		var v string
+		err := e.wc.QueryRowContext(bg, "SELECT decode(value) FROM parquet_kv_metadata("+lit(path)+") WHERE key = CAST("+lit(k)+" AS BLOB)").Scan(&v)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k, v)
+	}
+	return out, nil
 }
 
 // storedFile is one stored file and its schema version.
@@ -137,8 +163,9 @@ type storedFile struct {
 // read-only, so a check that finds nothing to do changes nothing.
 const checkAlias = "loghorn_check"
 
-// storedFiles lists dir's archives (oldest first) and then its DuckDB file,
-// with their versions. Files that don't exist are left out, and so is a
+// storedFiles lists dir's archives (oldest first, after recovering any
+// interrupted commit: see listArchives) and then its DuckDB file, with
+// their versions. Files that don't exist are left out, and so is a
 // DuckDB file without a records table (a crash while it was being created:
 // it holds nothing, and the next open creates and stamps its tables);
 // nothing is created.

@@ -13,21 +13,34 @@ import (
 )
 
 // ArchiveDir is the directory beside the database file holding the
-// Parquet archives of closed days: one file per day, logs and spans alike.
+// Parquet archives of closed days, logs and spans alike (names: see
+// archiveName).
 const ArchiveDir = "duckdb-archive"
 
-// archivePrefix starts every archive's name: records-YYYY-MM-DD.parquet.
+// archivePrefix starts every archive's name.
 const archivePrefix = "records-"
 
+// archiveFile is one published archive: days first..last, the producer
+// key of a producer file ("" for a shared one), the commit's gen (0 for a
+// legacy name) and the file's size.
 type archiveFile struct {
-	day  int
-	path string
+	first, last int
+	producer    string
+	gen         int
+	path        string
+	bytes       int64
 }
 
 type archiveState struct {
 	files   []archiveFile
 	lastDay int // the latest day written (writer); 0 until Archive runs
+	cutoff  int // the first day kept (today − KeepDays); 0 until Archive runs
+	gen     int // the last gen nextGen gave out
 }
+
+// DefaultKeepDays is how many days before today archives are kept when
+// FileOptions.KeepDays is 0.
+const DefaultKeepDays = 60
 
 // dayOf is the day number in an _id.
 func dayOf(id int) int { return id >> 32 }
@@ -37,12 +50,15 @@ func dayName(day int) string { return time.Unix(int64(day)*86400, 0).UTC().Forma
 
 func (e *Engine) archiveDir() string { return filepath.Join(e.files.Dir, ArchiveDir) }
 
-func (e *Engine) archivePath(day int) string {
-	return filepath.Join(e.archiveDir(), archivePrefix+dayName(day)+".parquet")
+func (e *Engine) keepDays() int {
+	if e.files.KeepDays > 0 {
+		return e.files.KeepDays
+	}
+	return DefaultKeepDays
 }
 
-// loadArchives lists the archives in the files' directory. The writer
-// removes exports a crash left unfinished.
+// loadArchives lists the archives in the files' directory, finishing or
+// undoing any commit a crash interrupted.
 func (e *Engine) loadArchives() error {
 	files, err := listArchives(e.archiveDir())
 	if err != nil {
@@ -52,8 +68,9 @@ func (e *Engine) loadArchives() error {
 	return nil
 }
 
-// listArchives lists the archives in dir, oldest first, removing exports a
-// crash left unfinished. A missing dir has none.
+// listArchives lists the archives in dir, oldest first. Writer side: it
+// removes exports a crash left unfinished and finishes or undoes
+// interrupted commits (recoverCommits). A missing dir has none.
 func listArchives(dir string) ([]archiveFile, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -69,18 +86,39 @@ func listArchives(dir string) ([]archiveFile, error) {
 			os.Remove(filepath.Join(dir, name))
 			continue
 		}
-		rest, ok := strings.CutPrefix(name, archivePrefix)
-		if !ok || !strings.HasSuffix(rest, ".parquet") {
+		first, last, producer, gen, ok := parseArchiveName(name)
+		if !ok {
 			continue
 		}
-		d, err := time.Parse("2006-01-02", strings.TrimSuffix(rest, ".parquet"))
-		if err != nil {
-			continue
+		f := archiveFile{first: first, last: last, producer: producer, gen: gen, path: filepath.Join(dir, name)}
+		if fi, err := en.Info(); err == nil {
+			f.bytes = fi.Size()
 		}
-		files = append(files, archiveFile{int(d.Unix() / 86400), filepath.Join(dir, name)})
+		files = append(files, f)
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
-	return files, nil
+	files, err = recoverCommits(dir, files)
+	if err != nil {
+		return nil, err
+	}
+	return sortArchives(files), nil
+}
+
+// sortArchives orders archives oldest first: by first day, last day, gen.
+func sortArchives(files []archiveFile) []archiveFile {
+	sort.Slice(files, func(i, j int) bool {
+		a, b := files[i], files[j]
+		if a.first != b.first {
+			return a.first < b.first
+		}
+		if a.last != b.last {
+			return a.last < b.last
+		}
+		if a.gen != b.gen {
+			return a.gen < b.gen
+		}
+		return a.path < b.path
+	})
+	return files
 }
 
 // archiveSelect reads Parquet archives with the tables' columns.
@@ -93,24 +131,39 @@ func archiveSelect(paths []string) string {
 	return "SELECT " + cols + " FROM read_parquet([" + strings.Join(q, ", ") + "], union_by_name = true)"
 }
 
-// archiveSelects reads the archives for all_records. An archive whose day
-// still has rows in a hot table (a crash between publishing it and deleting
-// them) leaves out the rows it shares with them, so nothing is read twice.
+// archiveSelects reads the archives for all_records. An archive with a day
+// that still has rows in a hot table (a crash between publishing it and
+// deleting them, or late rows) leaves out the rows it shares with them, so
+// nothing is read twice; and one that starts before the expiry cutoff (a
+// merged file straddling it) leaves out the expired days.
 func (e *Engine) archiveSelects() []string {
-	var out, plain, overlap []string
+	type group struct{ overlap, expired bool }
+	paths := map[group][]string{}
 	hot, known := e.hotDays()
 	for _, f := range e.arch.files {
-		if hot[f.day] || !known { // unknown: any archive may overlap
-			overlap = append(overlap, f.path)
-		} else {
-			plain = append(plain, f.path)
+		g := group{overlap: !known, expired: e.arch.cutoff > 0 && f.first < e.arch.cutoff} // unknown: any archive may overlap
+		for d := f.first; d <= f.last && !g.overlap; d++ {
+			g.overlap = hot[d]
 		}
+		paths[g] = append(paths[g], f.path)
 	}
-	if len(plain) > 0 {
-		out = append(out, archiveSelect(plain))
-	}
-	if len(overlap) > 0 {
-		out = append(out, archiveSelect(overlap)+" WHERE _id NOT IN ("+e.hotIDs()+")")
+	var out []string
+	for _, g := range []group{{false, false}, {false, true}, {true, false}, {true, true}} {
+		if len(paths[g]) == 0 {
+			continue
+		}
+		var where []string
+		if g.expired {
+			where = append(where, fmt.Sprintf("_id >= %d", int64(e.arch.cutoff)<<32))
+		}
+		if g.overlap {
+			where = append(where, "_id NOT IN ("+e.hotIDs()+")")
+		}
+		q := archiveSelect(paths[g])
+		if len(where) > 0 {
+			q += " WHERE " + strings.Join(where, " AND ")
+		}
+		out = append(out, q)
 	}
 	return out
 }
@@ -183,6 +236,10 @@ func (e *Engine) archive(today int) error {
 		e.warnOnce("loghorn: DuckDB archive: " + err.Error())
 		return err
 	}
+	cutoff := today - e.keepDays()
+	e.schemaMu.Lock()
+	e.arch.cutoff = max(e.arch.cutoff, cutoff)
+	e.schemaMu.Unlock()
 	var errs []error
 	if p := e.dest; p.file {
 		for _, d := range e.closedDays(p, today) {
@@ -192,9 +249,12 @@ func (e *Engine) archive(today int) error {
 			}
 		}
 	}
+	if err := e.expireArchives(cutoff); err != nil {
+		errs = append(errs, err)
+	}
 	e.schemaMu.Lock()
 	defer e.schemaMu.Unlock()
-	e.expireArchives(today)
+	e.expireTallies(cutoff)
 	if err := e.rebuildViews(); err != nil {
 		errs = append(errs, err)
 	}
@@ -220,58 +280,27 @@ func (e *Engine) closedDays(p *part, today int) []int {
 	return out
 }
 
-// archiveDay exports one day of p, with any rows of an earlier archive of
-// that day it doesn't have, to a temporary file; checks the file holds
-// exactly those rows; publishes it; and deletes the day's rows from p.
+// archiveDay exports one day of p in one commit: the day's hot rows, with
+// the rows of the day's earlier single-day archives that aren't hot, go to
+// a new file that replaces those archives, and the day's rows leave p.
+// Merged archives are never replaced: their days' late rows go to the new
+// single-day file.
 func (e *Engine) archiveDay(p *part, day int) error {
-	path := e.archivePath(day)
-	tmp := path + ".tmp"
-	os.Remove(tmp)
 	lo, hi := int64(day)<<32, int64(day+1)<<32
 	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), p.ref(), lo, hi)
-	if _, err := os.Stat(path); err == nil {
-		src += " UNION ALL " + archiveSelect([]string{path}) + " WHERE _id NOT IN (SELECT _id FROM " + p.ref() + ")"
-	}
-	err := e.exec("COPY (" + src + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(SchemaVersion) + ")")
-	if err == nil {
-		err = e.validateRows(src, tmp, true)
-	}
-	if err == nil {
-		err = syncFile(tmp)
-	}
-	if err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	os.Chmod(tmp, 0o600)
-	// Readers wait while the archive replaces any earlier one, the rows
-	// leave the file and the view starts reading the archive whole.
-	e.schemaMu.Lock()
-	defer e.schemaMu.Unlock()
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	// The rename must be on disk before the rows leave the file.
-	if err := syncFile(e.archiveDir()); err != nil {
-		return err
-	}
-	if !e.hasArchive(path) {
-		e.arch.files = append(e.arch.files, archiveFile{day, path})
-	}
-	if err := e.exec("DELETE FROM "+p.ref()+" WHERE _id >= ? AND _id < ?", lo, hi); err != nil {
-		return err
-	}
-	return e.rebuildViews()
-}
-
-func (e *Engine) hasArchive(path string) bool {
+	var replaces []archiveFile
+	var paths []string
 	for _, f := range e.arch.files {
-		if f.path == path {
-			return true
+		if f.first == day && f.last == day {
+			replaces = append(replaces, f)
+			paths = append(paths, f.path)
 		}
 	}
-	return false
+	if len(paths) > 0 {
+		src += " UNION ALL " + archiveSelect(paths) + " WHERE _id NOT IN (SELECT _id FROM " + p.ref() + ")"
+	}
+	out := []newFile{{name: archiveName(day, day, "", e.nextGen()), src: src}}
+	return e.commit(out, replaces, lo, hi)
 }
 
 // validateRows compares the rows of query src with the Parquet file: the
@@ -317,19 +346,25 @@ func syncFile(path string) error {
 	return f.Sync()
 }
 
-// expireArchives deletes archives, tallies and _instances rows of days before today −
-// KeepDays. Called with schemaMu held: the view is rebuilt next.
-func (e *Engine) expireArchives(today int) {
-	cutoff := today - e.files.KeepDays
-	keep := e.arch.files[:0]
+// expireArchives deletes the archives whose days all fall before cutoff,
+// in one commit with no files. A merged file straddling the cutoff stays;
+// archiveSelects hides its expired days. Writer side, schemaMu not held.
+func (e *Engine) expireArchives(cutoff int) error {
+	var gone []archiveFile
 	for _, f := range e.arch.files {
-		if f.day < cutoff {
-			os.Remove(f.path)
-			continue
+		if f.last < cutoff {
+			gone = append(gone, f)
 		}
-		keep = append(keep, f)
 	}
-	e.arch.files = keep
+	if len(gone) == 0 {
+		return nil
+	}
+	return e.commit(nil, gone, 0, 0)
+}
+
+// expireTallies deletes the tallies and _instances rows of days before
+// cutoff. Called with schemaMu held: the view is rebuilt next.
+func (e *Engine) expireTallies(cutoff int) {
 	for _, p := range e.parts {
 		if p.file && p.writable {
 			if err := e.exec("DELETE FROM "+p.fieldsRef()+" WHERE day < ?", cutoff); err != nil {

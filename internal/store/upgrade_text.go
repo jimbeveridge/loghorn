@@ -102,7 +102,7 @@ func importText(o Options, today int) error {
 		e.Close()
 	}
 	var days []int
-	for d := today - KeepDays; d <= today; d++ {
+	for d := today - o.keepDays(); d <= today; d++ {
 		if textBytes(dayText(o.Dir, d)) > 0 {
 			days = append(days, d)
 		}
@@ -135,13 +135,17 @@ func importText(o Options, today int) error {
 	return nil
 }
 
-// clearFiles removes the database file and the archive files of days.
+// clearFiles removes the database file and the single-day archive files
+// of days: records-<day>.parquet and records-<day>.[<producer>.]g<gen>.parquet.
 func clearFiles(dir string, days []int) {
 	for _, sfx := range []string{"", ".wal"} {
 		os.Remove(filepath.Join(dir, duckstore.FileName+sfx))
 	}
 	for _, d := range days {
-		os.Remove(filepath.Join(dir, duckstore.ArchiveDir, "records-"+dayName(d)+".parquet"))
+		m, _ := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "records-"+dayName(d)+".*parquet"))
+		for _, p := range m {
+			os.Remove(p)
+		}
 	}
 }
 

@@ -15,8 +15,13 @@ import (
 
 const archDay = 20415 // 2025-11-23
 
+// archivePath is the shared single-day archive of day in dir: the one
+// published, else the legacy name.
 func archivePath(dir string, day int) string {
-	return filepath.Join(dir, ArchiveDir, "records-"+dayName(day)+".parquet")
+	if m, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, archivePrefix+dayName(day)+".g*.parquet")); len(m) == 1 {
+		return m[0]
+	}
+	return filepath.Join(dir, ArchiveDir, archiveName(day, day, "", 0))
 }
 
 func hotCount(t *testing.T, e *Engine) int {

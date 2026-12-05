@@ -14,8 +14,16 @@ import (
 // creates, writes and archives the file, and keeps it open.
 type FileOptions struct {
 	Dir string
-	// KeepDays is how many days before today archives are kept.
+	// KeepDays is how many days before today archives are kept (0:
+	// DefaultKeepDays).
 	KeepDays int
+	// ArchiveCap bounds the archive's bytes (0: no cap).
+	ArchiveCap int64
+	// HeavyRows is the rows of one producer in a day that get it a file of
+	// its own (0: the default); MergeBytes bounds a merged file (0: the
+	// default). Tests set them small.
+	HeavyRows  int
+	MergeBytes int64
 	// RunAttrs maps an app to the attribute that names its runs (see
 	// Engine.SetRunAttrs).
 	RunAttrs map[string]string

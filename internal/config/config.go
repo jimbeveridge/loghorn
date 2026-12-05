@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -73,12 +75,66 @@ const (
 	DefaultOTLPGRPCPort = 4317
 )
 
-// ServeConfig is [serve]: the ports loghorn serve binds. Zero means the
-// default. Only the user-level file is read for it (see LoadUser).
+// ServeConfig is [serve]: the ports loghorn serve binds and how long it
+// keeps records. Zero (or empty) means the default. Only the user-level file
+// is read for it (see LoadUser).
 type ServeConfig struct {
 	OTLPHTTPPort int `toml:"otlp-http-port,omitzero"`
 	OTLPGRPCPort int `toml:"otlp-grpc-port,omitzero"`
 	WebPort      int `toml:"web-port,omitzero"`
+	// KeepDays is how many days before today the archive keeps (1-3650).
+	KeepDays int `toml:"keep-days,omitzero"`
+	// ArchiveCap bounds the Parquet archive's bytes: a size with an
+	// optional KiB/MiB/GiB/TiB suffix; "0" is no cap.
+	ArchiveCap string `toml:"archive-cap,omitempty"`
+}
+
+// Retention defaults and bounds.
+const (
+	DefaultKeepDays   = 60
+	MaxKeepDays       = 3650
+	DefaultArchiveCap = 10 << 30
+)
+
+// Retention returns serve's keep-days and archive cap in bytes, with
+// defaults applied (a cap of 0 is no cap). The values are validated when the
+// file is loaded; one that doesn't parse here gets the default.
+func (c ServeConfig) Retention() (keepDays int, capBytes int64) {
+	keepDays = c.KeepDays
+	if keepDays <= 0 {
+		keepDays = DefaultKeepDays
+	}
+	capBytes = DefaultArchiveCap
+	if c.ArchiveCap != "" {
+		if n, err := ParseSize(c.ArchiveCap); err == nil {
+			capBytes = n
+		}
+	}
+	return keepDays, capBytes
+}
+
+// sizeUnits are ParseSize's suffixes, longest match first.
+var sizeUnits = []struct {
+	suffix string
+	shift  uint
+}{{"KiB", 10}, {"MiB", 20}, {"GiB", 30}, {"TiB", 40}}
+
+// ParseSize parses a byte count with an optional binary suffix (KiB, MiB,
+// GiB, TiB): "512MiB", "10GiB", "100". Decimal suffixes (GB) and negative
+// or overflowing values are errors.
+func ParseSize(s string) (int64, error) {
+	num, shift := strings.TrimSpace(s), uint(0)
+	for _, u := range sizeUnits {
+		if n, ok := strings.CutSuffix(num, u.suffix); ok {
+			num, shift = strings.TrimSpace(n), u.shift
+			break
+		}
+	}
+	n, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || n < 0 || num == "" || num[0] == '+' || n > math.MaxInt64>>shift {
+		return 0, fmt.Errorf("%q is not a size (bytes, with an optional KiB, MiB, GiB or TiB suffix)", s)
+	}
+	return n << shift, nil
 }
 
 // Ports are serve's three ports.
@@ -326,6 +382,14 @@ func (c Config) validate(path string) error {
 		{"serve.otlp-grpc-port", c.Serve.OTLPGRPCPort}} {
 		if p.port < 0 || p.port > 65535 {
 			return fmt.Errorf("%s: %s = %d is not a port (1-65535, or 0 for the default)", path, p.key, p.port)
+		}
+	}
+	if k := c.Serve.KeepDays; k < 0 || k > MaxKeepDays {
+		return fmt.Errorf("%s: serve.keep-days = %d is not 1-%d (or 0 for the default, %d)", path, k, MaxKeepDays, DefaultKeepDays)
+	}
+	if c.Serve.ArchiveCap != "" {
+		if _, err := ParseSize(c.Serve.ArchiveCap); err != nil {
+			return fmt.Errorf("%s: serve.archive-cap: %v", path, err)
 		}
 	}
 	return nil

@@ -321,3 +321,50 @@ func TestDisplayIgnoredWithWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestServeRetentionDefaults(t *testing.T) {
+	keep, cap := ServeConfig{}.Retention()
+	if keep != 60 || cap != 10<<30 {
+		t.Errorf("defaults = %d days, %d bytes; want 60, 10 GiB", keep, cap)
+	}
+	keep, cap = ServeConfig{KeepDays: 7, ArchiveCap: "0"}.Retention()
+	if keep != 7 || cap != 0 {
+		t.Errorf("set = %d days, %d bytes; want 7, 0", keep, cap)
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{
+		"0": 0, "512MiB": 512 << 20, "10GiB": 10 << 30, "1TiB": 1 << 40, "100": 100, "4KiB": 4096,
+	} {
+		if got, err := ParseSize(in); err != nil || got != want {
+			t.Errorf("ParseSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"10GB", "-1", "x", "", "GiB", "+5", "9999999999TiB"} {
+		if got, err := ParseSize(in); err == nil {
+			t.Errorf("ParseSize(%q) = %d, want an error", in, got)
+		}
+	}
+}
+
+func TestValidateKeepDays(t *testing.T) {
+	for body, bad := range map[string]string{
+		"[serve]\nkeep-days = 0\n":            "",
+		"[serve]\nkeep-days = 3650\n":         "",
+		"[serve]\nkeep-days = 3651\n":         "serve.keep-days",
+		"[serve]\nkeep-days = -1\n":           "serve.keep-days",
+		"[serve]\narchive-cap = \"10GB\"\n":   "serve.archive-cap",
+		"[serve]\narchive-cap = \"512MiB\"\n": "",
+	} {
+		root := t.TempDir()
+		writeConfig(t, root, body)
+		_, _, err := loaderAt(root, filepath.Join(root, "nohome")).Load()
+		switch {
+		case bad == "" && err != nil:
+			t.Errorf("%q: %v", body, err)
+		case bad != "" && (err == nil || !strings.Contains(err.Error(), bad)):
+			t.Errorf("%q: error %v should name %s", body, err, bad)
+		}
+	}
+}

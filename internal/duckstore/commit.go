@@ -1,0 +1,454 @@
+package duckstore
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Archive names (see the archive-retention design):
+//
+//	records-<first>.parquet                               legacy: shared, one day, gen 0
+//	records-<first>[_<last>][.<producer>].g<gen>.parquet
+//
+// <first> and <last> are YYYY-MM-DD (_<last> only for a file spanning
+// days), <producer> is producerKey's 12 hex digits (absent for a file
+// shared by every producer) and <gen> the commit that published the file:
+// one more than any gen in the folder then, so a name is never reused.
+
+// archiveName is the name of an archive of days first..last.
+func archiveName(first, last int, producer string, gen int) string {
+	n := archivePrefix + dayName(first)
+	if gen == 0 && producer == "" && first == last {
+		return n + ".parquet"
+	}
+	if last != first {
+		n += "_" + dayName(last)
+	}
+	if producer != "" {
+		n += "." + producer
+	}
+	return n + ".g" + strconv.Itoa(gen) + ".parquet"
+}
+
+// parseArchiveName reads an archive's name; ok is false for anything else.
+// A legacy name gives gen 0 and no producer.
+func parseArchiveName(name string) (first, last int, producer string, gen int, ok bool) {
+	rest, ok1 := strings.CutPrefix(name, archivePrefix)
+	rest, ok2 := strings.CutSuffix(rest, ".parquet")
+	if !ok1 || !ok2 {
+		return 0, 0, "", 0, false
+	}
+	parts := strings.Split(rest, ".")
+	switch len(parts) {
+	case 1: // legacy
+	case 2, 3:
+		g, found := strings.CutPrefix(parts[len(parts)-1], "g")
+		n, err := strconv.Atoi(g)
+		if !found || err != nil || n < 1 || g != strconv.Itoa(n) {
+			return 0, 0, "", 0, false
+		}
+		gen = n
+		if len(parts) == 3 {
+			producer = parts[1]
+			if !isProducerKey(producer) {
+				return 0, 0, "", 0, false
+			}
+		}
+	default:
+		return 0, 0, "", 0, false
+	}
+	days := strings.Split(parts[0], "_")
+	if len(days) > 2 || (len(days) == 2 && gen == 0) {
+		return 0, 0, "", 0, false
+	}
+	var ds []int
+	for _, s := range days {
+		d, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			return 0, 0, "", 0, false
+		}
+		ds = append(ds, int(d.Unix()/86400))
+	}
+	first, last = ds[0], ds[len(ds)-1]
+	if last <= first && len(ds) == 2 {
+		return 0, 0, "", 0, false
+	}
+	return first, last, producer, gen, true
+}
+
+func isProducerKey(s string) bool {
+	if len(s) != 12 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// producerKey names a producer's files: 12 lowercase hex digits of the
+// SHA-256 of its app key and service (empty for none).
+func producerKey(app, service string) string {
+	h := sha256.Sum256([]byte(app + "\x00" + service))
+	return hex.EncodeToString(h[:6])
+}
+
+// Parquet key-value metadata keys of an archive beside kvVersionKey.
+const (
+	kvCommitKey   = "loghorn.commit"
+	kvProducerKey = "loghorn.producer"
+)
+
+// commitMeta is a commit: the files it published and the ones they
+// replace, by name. Each published file carries it (kvCommitKey), and so
+// does the commit's journal while the commit is under way.
+type commitMeta struct {
+	Gen      int      `json:"gen"`
+	Files    []string `json:"files"`
+	Replaces []string `json:"replaces"`
+}
+
+// producerID is the producer whose rows a producer file holds.
+type producerID struct {
+	App     string `json:"app"`
+	Service string `json:"service"`
+}
+
+// newFile is one file a commit publishes: its name and the SELECT of the
+// rows it holds (any duplicate _id is kept once).
+type newFile struct {
+	name, src string
+	producer  *producerID
+}
+
+// errStopped is what a commit stopped by the stopCommitAfter test hook
+// returns, leaving the archive as a crash at that point would.
+var errStopped = errors.New("commit stopped (test)")
+
+// journalName is a commit's journal: the commitMeta, present from before
+// its first file is published until its replaced files are gone. Only a
+// commit with a journal can be half done, so recovery looks at no other
+// (a published file can later be replaced or evicted, which would make
+// its commit look incomplete by its files alone).
+func journalName(gen int) string { return "commit-" + strconv.Itoa(gen) + ".json" }
+
+// nextGen is one more than any gen in the archive folder (published,
+// temporary or journaled) and any gen this engine gave out.
+func (e *Engine) nextGen() int {
+	g := e.arch.gen
+	entries, _ := os.ReadDir(e.archiveDir())
+	for _, en := range entries {
+		name := strings.TrimSuffix(en.Name(), ".tmp")
+		if _, _, _, n, ok := parseArchiveName(name); ok {
+			g = max(g, n)
+		} else if s, ok := strings.CutPrefix(name, "commit-"); ok {
+			if n, err := strconv.Atoi(strings.TrimSuffix(s, ".json")); err == nil {
+				g = max(g, n)
+			}
+		}
+	}
+	e.arch.gen = g + 1
+	return e.arch.gen
+}
+
+// dedup selects src's rows with one row per _id (rows with one _id are one
+// record, so any copy will do).
+func dedup(src string) string {
+	return "SELECT * FROM (" + src + ") QUALIFY row_number() OVER (PARTITION BY _id ORDER BY _id) = 1"
+}
+
+// commit publishes the files out and replaces the archives replaces with
+// them, and deletes the hot rows with lo <= _id < hi (none when lo == hi).
+// Writer side, wmu held, schemaMu not held. Steps:
+//
+//  1. Writes each file as <name>.tmp, checks the files together hold
+//     exactly the rows of their sources (deduplicated by _id, each _id
+//     once), and syncs them; then writes the journal.
+//  2. Renames each to its name and syncs the folder.
+//  3. Under schemaMu: replaces the archives in the listing, deletes the hot
+//     rows and rebuilds the views. Readers see either the old files (and
+//     hot rows) or the new ones, never both.
+//  4. Deletes the replaced files, then the journal.
+//
+// A failure before step 3 publishes nothing; a crash anywhere is undone or
+// finished by recoverCommits at the next open. A commit with no files only
+// deletes (expiry, eviction): it needs no journal.
+func (e *Engine) commit(out []newFile, replaces []archiveFile, hotLo, hotHi int64) error {
+	dir := e.archiveDir()
+	meta := commitMeta{Files: []string{}, Replaces: []string{}}
+	for _, f := range replaces {
+		meta.Replaces = append(meta.Replaces, filepath.Base(f.path))
+	}
+	var added []archiveFile
+	if len(out) > 0 {
+		var err error
+		if added, err = e.writeCommit(out, &meta); err != nil {
+			return err
+		}
+		renamed := 0
+		for _, f := range out {
+			p := filepath.Join(dir, f.name)
+			if err = os.Rename(p+".tmp", p); err != nil {
+				break
+			}
+			renamed++
+			if e.stopCommitAfter == 1 {
+				return errStopped
+			}
+		}
+		if err == nil {
+			err = syncFile(dir)
+		}
+		if err != nil {
+			e.unpublish(out, meta.Gen)
+			return err
+		}
+		if e.stopCommitAfter == 2 {
+			return errStopped
+		}
+	}
+	e.schemaMu.Lock()
+	gone := map[string]bool{}
+	for _, f := range replaces {
+		gone[f.path] = true
+	}
+	files := slices.DeleteFunc(e.arch.files, func(f archiveFile) bool { return gone[f.path] })
+	e.arch.files = sortArchives(append(files, added...))
+	var errs []error
+	if hotLo < hotHi {
+		if err := e.exec("DELETE FROM "+e.dest.ref()+" WHERE _id >= ? AND _id < ?", hotLo, hotHi); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	verr := e.rebuildViews()
+	e.version.Add(1)
+	e.schemaMu.Unlock()
+	if verr != nil {
+		// The views may still read the replaced files: keep them (and the
+		// journal, so the next open finishes the commit).
+		return errors.Join(append(errs, verr)...)
+	}
+	if e.stopCommitAfter == 3 {
+		return errStopped
+	}
+	removed := true
+	for _, f := range replaces {
+		if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs, removed = append(errs, err), false
+		}
+	}
+	if len(replaces) > 0 {
+		errs = append(errs, syncFile(dir))
+	}
+	if len(out) > 0 && removed {
+		// A replaced file that couldn't be removed keeps the journal, so
+		// the next open removes it.
+		os.Remove(filepath.Join(dir, journalName(meta.Gen)))
+	}
+	return errors.Join(errs...)
+}
+
+// writeCommit is commit's step 1: the files of out as .tmp, checked and on
+// disk, and the journal. It sets meta's gen and files, and returns the
+// listing entries of the files once published.
+func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, error) {
+	dir := e.archiveDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	for _, f := range out {
+		_, _, producer, g, ok := parseArchiveName(f.name)
+		// A producer file's name carries its producer's key; a shared
+		// file has neither.
+		if f.producer == nil {
+			ok = ok && producer == ""
+		} else {
+			ok = ok && producer == producerKey(f.producer.App, f.producer.Service)
+		}
+		if !ok || g == 0 || (meta.Gen != 0 && g != meta.Gen) {
+			return nil, fmt.Errorf("archive commit: bad file name %q", f.name)
+		}
+		meta.Gen = g
+		meta.Files = append(meta.Files, f.name)
+	}
+	commitJSON, err := json.Marshal(meta)
+	if err != nil {
+		return nil, err
+	}
+	removeTmps := func() {
+		for _, f := range out {
+			os.Remove(filepath.Join(dir, f.name+".tmp"))
+		}
+	}
+	var srcs, tmps []string
+	var added []archiveFile
+	for _, f := range out {
+		tmp := filepath.Join(dir, f.name+".tmp")
+		kv := []string{kvCommitKey, string(commitJSON)}
+		if f.producer != nil {
+			pj, err := json.Marshal(f.producer)
+			if err != nil {
+				return nil, err
+			}
+			kv = append(kv, kvProducerKey, string(pj))
+		}
+		os.Remove(tmp)
+		if err := e.exec("COPY (" + dedup(f.src) + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(SchemaVersion, kv...) + ")"); err != nil {
+			removeTmps()
+			return nil, err
+		}
+		srcs = append(srcs, "("+f.src+")")
+		tmps = append(tmps, tmp)
+		first, last, producer, gen, _ := parseArchiveName(f.name)
+		added = append(added, archiveFile{first: first, last: last, producer: producer, gen: gen, path: filepath.Join(dir, f.name)})
+	}
+	// The files together hold the sources' rows, each _id once.
+	got := archiveSelect(tmps)
+	err = e.compareRows(dedup(strings.Join(srcs, " UNION ALL ")), got, true)
+	if err == nil {
+		var n, distinct int64
+		if err = e.wc.QueryRowContext(bg, "SELECT count(*), count(DISTINCT _id) FROM ("+got+")").Scan(&n, &distinct); err == nil && n != distinct {
+			err = fmt.Errorf("archive commit: %d rows for %d ids", n, distinct)
+		}
+	}
+	for i := 0; err == nil && i < len(tmps); i++ {
+		if err = syncFile(tmps[i]); err == nil {
+			os.Chmod(tmps[i], 0o600)
+			var fi os.FileInfo
+			if fi, err = os.Stat(tmps[i]); err == nil {
+				added[i].bytes = fi.Size()
+			}
+		}
+	}
+	if err == nil {
+		err = writeJournal(dir, meta.Gen, commitJSON)
+	}
+	if err != nil {
+		removeTmps()
+		return nil, err
+	}
+	return added, nil
+}
+
+// writeJournal writes a commit's journal whole (through a temporary file)
+// and syncs it and the folder, before any of the commit's files is
+// published.
+func writeJournal(dir string, gen int, data []byte) error {
+	p := filepath.Join(dir, journalName(gen))
+	if err := os.WriteFile(p+".tmp", data, 0o600); err != nil {
+		return err
+	}
+	err := syncFile(p + ".tmp")
+	if err == nil {
+		err = os.Rename(p+".tmp", p)
+	}
+	if err == nil {
+		err = syncFile(dir)
+	}
+	if err != nil {
+		os.Remove(p + ".tmp")
+	}
+	return err
+}
+
+// unpublish undoes a commit whose step 2 failed: its published files and
+// temporaries, then its journal. If a file can't be removed the journal
+// stays, and the next open's recovery finishes the job.
+func (e *Engine) unpublish(out []newFile, gen int) {
+	dir := e.archiveDir()
+	ok := true
+	for _, f := range out {
+		p := filepath.Join(dir, f.name)
+		os.Remove(p + ".tmp")
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			ok = false
+		}
+	}
+	syncFile(dir)
+	if ok {
+		os.Remove(filepath.Join(dir, journalName(gen)))
+	}
+}
+
+// recoverCommits finishes or undoes the commits a crash interrupted, given
+// the archives listed in dir, and returns the archives left. Each journal
+// in dir is a commit under way: if all its files are published it is
+// finished (the files it replaces are deleted); otherwise it is undone
+// (its published files are deleted; what it replaces is still whole,
+// since a replaced file is deleted only after every file of the commit is
+// published). A file without a journal is complete, legacy ones included.
+func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	present := map[string]bool{}
+	for _, f := range files {
+		present[filepath.Base(f.path)] = true
+	}
+	var drop []string
+	var errs []error
+	removed := false
+	for _, en := range entries {
+		name := en.Name()
+		if !strings.HasPrefix(name, "commit-") {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if strings.HasSuffix(name, ".json.tmp") {
+			os.Remove(p) // never renamed: nothing was published
+			continue
+		}
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var m commitMeta
+		data, err := os.ReadFile(p)
+		if err == nil {
+			err = json.Unmarshal(data, &m)
+		}
+		if err != nil {
+			// Written whole before any file was published, so unreadable
+			// means damaged: report it, and keep it for a look.
+			errs = append(errs, fmt.Errorf("%s: %w", p, err))
+			continue
+		}
+		del := m.Replaces // complete: finish it
+		for _, f := range m.Files {
+			if !present[f] {
+				del = m.Files // incomplete: undo it
+				break
+			}
+		}
+		ok := true
+		for _, f := range del {
+			if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs, ok = append(errs, err), false
+			}
+			drop = append(drop, f)
+		}
+		removed = true
+		if ok {
+			syncFile(dir)
+			os.Remove(p)
+		}
+	}
+	if removed {
+		syncFile(dir)
+	}
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("archive recovery: %w", errors.Join(errs...))
+	}
+	return slices.DeleteFunc(files, func(f archiveFile) bool { return slices.Contains(drop, filepath.Base(f.path)) }), nil
+}

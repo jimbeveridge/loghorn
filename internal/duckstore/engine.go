@@ -80,6 +80,7 @@ type Engine struct {
 	rejectRow               func(record.Record) bool // tests: rows to refuse as bad data
 	tmpDir                  string                   // an in-memory engine's spill folder, removed at Close
 	failHotDays             bool                     // tests: the hot days can't be read
+	stopCommitAfter         int                      // tests: stop a commit after step 1 (first rename), 2 (renames) or 3 (view swap); see commit
 	warned                  map[string]bool          // warnings already given
 	ix                      *indexer                 // assigns records to _instances rows
 

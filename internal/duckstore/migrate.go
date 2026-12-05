@@ -197,8 +197,13 @@ func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) er
 	if err == nil {
 		err = m.failHere(i)
 	}
+	// The rewrite keeps the file's name and its commit and producer.
+	var kv []string
 	if err == nil {
-		err = e.exec("COPY (SELECT " + columnList() + " FROM " + ref + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(m.target) + ")")
+		kv, err = e.archiveKV(f.path, kvCommitKey, kvProducerKey)
+	}
+	if err == nil {
+		err = e.exec("COPY (SELECT " + columnList() + " FROM " + ref + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(m.target, kv...) + ")")
 	}
 	if err == nil {
 		err = e.validateRows(old, tmp, false)

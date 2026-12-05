@@ -138,6 +138,11 @@ func TestUpgradeTextUnmarked(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Add(logRecord(t, logLine(1, dayNow)))
+	// A stored record of a day the text holds: the upgrade's archive pass
+	// exports it to a .g<N> file, which the import must replace.
+	y := logRecord(t, logLine(2, dayNow.AddDate(0, 0, -1)))
+	y.Seq = DayNumber(dayNow.AddDate(0, 0, -1))<<32 + 1
+	e.Add(y)
 	e.Close()
 	w := openStore(t, dir, ModeLive)
 	defer w.s.Close()
@@ -286,14 +291,14 @@ func TestWriterArchivesClosedDays(t *testing.T) {
 	dir := textDir(t)
 	w := openStore(t, dir, ModeLive)
 	defer w.s.Close()
-	if _, err := os.Stat(filepath.Join(dir, duckstore.ArchiveDir, "records-2026-11-22.parquet")); err != nil {
-		t.Errorf("yesterday's archive: %v", err)
+	if m, _ := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "records-2026-11-22.g*.parquet")); len(m) != 1 {
+		t.Errorf("yesterday's archive: %v", m)
 	}
 	if n := total(w.s); n != 6 {
 		t.Errorf("records = %d, want 6", n)
 	}
-	if _, err := os.Stat(filepath.Join(dir, duckstore.ArchiveDir, "records-2026-11-23.parquet")); err == nil {
-		t.Error("today was archived")
+	if m, _ := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "records-2026-11-23*")); len(m) != 0 {
+		t.Errorf("today was archived: %v", m)
 	}
 }
 

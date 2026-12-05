@@ -296,12 +296,14 @@ func (s *Server) checkSocket() {
 // kept in an empty store in memory for this session only.
 func (s *Server) openStore() error {
 	runAttrs := s.runAttrs()
+	keepDays, archiveCap := s.o.Config.Serve.Retention()
 	st, err := store.Open(store.Options{
 		Mode: store.ModeLive, Input: s.o.Config.Input,
 		Dir: s.o.DataDir, Now: s.o.Now,
 		Warn:     func(m string) { fmt.Fprintln(s.o.Log, m) },
 		Progress: s.o.Log, ProgressLive: s.o.LogIsTerminal,
 		RunAttrs: runAttrs,
+		KeepDays: keepDays, ArchiveCap: archiveCap,
 	})
 	if err == nil {
 		s.st = st

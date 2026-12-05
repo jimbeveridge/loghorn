@@ -12,9 +12,6 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 )
 
-// KeepDays is how many days before today are kept.
-const KeepDays = 3
-
 // Options opens the store over a data folder.
 type Options struct {
 	Mode  Mode
@@ -33,10 +30,23 @@ type Options struct {
 	// RunAttrs maps an app to the attribute that names its runs
 	// (svcconf.RunAttributes); the run index is rebuilt when it changes.
 	RunAttrs map[string]string
+	// KeepDays is how many days before today are kept (0:
+	// duckstore.DefaultKeepDays); ArchiveCap bounds the Parquet archive's
+	// bytes (0: no cap). See config.ServeConfig.Retention.
+	KeepDays   int
+	ArchiveCap int64
+}
+
+// keepDays is o.KeepDays with the default applied.
+func (o Options) keepDays() int {
+	if o.KeepDays > 0 {
+		return o.KeepDays
+	}
+	return duckstore.DefaultKeepDays
 }
 
 // Open opens the database file in o.Dir for writing, creating it if
-// missing, over the retained days (today and KeepDays before). Closed days
+// missing, over the retained days (today and o.KeepDays before). Closed days
 // then move to Parquet archives, and expired ones go. Text logs an earlier
 // serve left there are retired first (upgradeText).
 func Open(o Options) (*Store, error) {
@@ -50,7 +60,7 @@ func Open(o Options) (*Store, error) {
 }
 
 func fileOptions(o Options) duckstore.FileOptions {
-	return duckstore.FileOptions{Dir: o.Dir, KeepDays: KeepDays, RunAttrs: o.RunAttrs}
+	return duckstore.FileOptions{Dir: o.Dir, KeepDays: o.keepDays(), ArchiveCap: o.ArchiveCap, RunAttrs: o.RunAttrs}
 }
 
 func newStore(e *duckstore.Engine, o Options) *Store {
