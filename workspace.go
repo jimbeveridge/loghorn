@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"net/url"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -13,12 +17,24 @@ import (
 // can't tell it (no origin remote, a detached HEAD, no commit yet).
 type gitInfo struct{ Root, Repo, Branch, Commit string }
 
+// gitTimeout bounds each git command readGit runs, so a hung git can't hold
+// up the child's start.
+const gitTimeout = 2 * time.Second
+
 // readGit reads the checkout holding dir. It is false outside a work tree or
 // when git isn't installed. In a linked worktree it reads that worktree's
-// root and branch.
+// root and branch. Repo is origin's URL as record.RepoURL stores it, without
+// credentials.
 func readGit(dir string) (gitInfo, bool) {
 	out := func(args ...string) (string, bool) {
-		b, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+		ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+		// A git hook's GIT_DIR or GIT_WORK_TREE would name its repo, not dir's.
+		cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+			return strings.HasPrefix(kv, "GIT_DIR=") || strings.HasPrefix(kv, "GIT_WORK_TREE=")
+		})
+		b, err := cmd.Output()
 		s := strings.TrimSpace(string(b))
 		return s, err == nil && s != ""
 	}
@@ -27,7 +43,9 @@ func readGit(dir string) (gitInfo, bool) {
 		return gitInfo{}, false
 	}
 	g := gitInfo{Root: root}
-	g.Repo, _ = out("remote", "get-url", "origin")
+	if repo, ok := out("remote", "get-url", "origin"); ok {
+		g.Repo = record.RepoURL(repo)
+	}
 	g.Branch, _ = out("branch", "--show-current")
 	g.Commit, _ = out("rev-parse", "HEAD")
 	return g, true

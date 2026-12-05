@@ -1,5 +1,10 @@
 package record
 
+import (
+	"net/url"
+	"strings"
+)
+
 // Identity attributes loghorn stamps on a run's records: the machine, and the
 // git checkout the run started in.
 const (
@@ -19,4 +24,36 @@ func Identity(fields map[string]any, attr string) string {
 		}
 	}
 	return ""
+}
+
+// RepoURL is the form of a git remote URL loghorn stores as AttrRepo: an
+// http(s) or ssh URL loses its userinfo (a user or an access token), query
+// and fragment. An scp-style address (git@host:path) or a local path is
+// returned as it is. Everything that compares a checkout's repo with stored
+// records must compute it with this.
+func RepoURL(raw string) string {
+	if !strings.Contains(raw, "://") {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		// Unparseable: keep only scheme://host/path, cutting anything up to
+		// the last '@' before the path and anything after '?' or '#'.
+		scheme, rest, _ := strings.Cut(raw, "://")
+		if i := strings.IndexAny(rest, "?#"); i >= 0 {
+			rest = rest[:i]
+		}
+		host, path, _ := strings.Cut(rest, "/")
+		if i := strings.LastIndex(host, "@"); i >= 0 {
+			host = host[i+1:]
+		}
+		if path != "" {
+			return scheme + "://" + host + "/" + path
+		}
+		return scheme + "://" + host
+	}
+	u.User = nil
+	u.RawQuery, u.ForceQuery = "", false
+	u.Fragment, u.RawFragment = "", ""
+	return u.String()
 }

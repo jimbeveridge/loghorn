@@ -68,6 +68,12 @@ func TestReadGit(t *testing.T) {
 		t.Fatalf("worktree: readGit = %+v, %v; want %+v", g, ok, want)
 	}
 
+	// A token in the origin URL is never read back.
+	gitIn(t, repo, "remote", "set-url", "origin", "https://user:ghp_secret@github.com/me/shop.git?x=1")
+	if g, _ := readGit(repo); g.Repo != "https://github.com/me/shop.git" {
+		t.Fatalf("token origin: Repo = %q", g.Repo)
+	}
+
 	// A detached HEAD has no branch.
 	gitIn(t, repo, "checkout", "-q", "--detach")
 	g, ok = readGit(repo)
