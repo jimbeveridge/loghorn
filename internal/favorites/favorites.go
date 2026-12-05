@@ -156,10 +156,15 @@ func indexOf(favs []Favorite, id string) int {
 	return -1
 }
 
-// nameTaken reports whether a favorite other than skipID has the name,
-// ignoring case. Minimal overrides have no name.
+// nameTaken reports whether a user favorite other than skipID has the
+// name, ignoring case. Built-in overrides don't count: built-in names may
+// repeat (Logs "Errors" and Spans "Errors"), and only global entries can
+// have a built-in's id (uniqueID never gives one out).
 func nameTaken(favs []Favorite, name, skipID string) bool {
 	for _, f := range favs {
+		if _, bi := builtinByID(f.ID); bi {
+			continue
+		}
 		if f.ID != skipID && !minimal(f) && strings.EqualFold(f.Name, name) {
 			return true
 		}
@@ -396,7 +401,8 @@ func (b *Book) Update(app string, scope Scope, id string, to Scope, f Favorite) 
 	}
 
 	if to == scope {
-		if nameTaken(favs, next.Name, id) {
+		// An override may keep or take any name, like the built-in it edits.
+		if !builtin && nameTaken(favs, next.Name, id) {
 			return Listed{}, ErrExists
 		}
 		if i >= 0 {
@@ -425,6 +431,7 @@ func (b *Book) Update(app string, scope Scope, id string, to Scope, f Favorite) 
 	if err := save(dst, append(other, next)); err != nil {
 		return Listed{}, err
 	}
+	// i >= 0 here: only a built-in can be missing, and it can't move.
 	if err := save(src, append(favs[:i:i], favs[i+1:]...)); err != nil {
 		return Listed{}, err
 	}

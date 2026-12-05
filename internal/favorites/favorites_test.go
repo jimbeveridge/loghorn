@@ -305,7 +305,24 @@ func TestBuiltinOverrideAndReset(t *testing.T) {
 			}
 		})
 	}
+	// Built-in names may repeat: both Errors built-ins can be edited
+	// keeping their name, even with a user favorite named Errors.
 	b := newBook(t)
+	mustCreate(t, b, "", ScopeGlobal, fav("Errors"))
+	for _, id := range []string{"span_errors", "log_errors"} {
+		bi, _ := builtinByID(id)
+		edit := bi.Favorite
+		edit.Description = "edited"
+		if _, err := b.Update("shop-api", ScopeGlobal, id, ScopeGlobal, edit); err != nil {
+			t.Fatalf("edit %s keeping its name: %v", id, err)
+		}
+	}
+	if _, err := b.Create("", ScopeGlobal, fav("errors")); !errors.Is(err, ErrExists) {
+		t.Fatalf("second user Errors = %v; want ErrExists", err)
+	}
+	if _, err := b.Create("", ScopeGlobal, fav("Stack dumps")); err != nil {
+		t.Fatalf("user favorite named like a built-in: %v", err)
+	}
 	if err := b.Delete("shop-api", ScopeGlobal, "kind_server"); !errors.Is(err, ErrBuiltin) {
 		t.Fatalf("Delete built-in = %v; want ErrBuiltin", err)
 	}
