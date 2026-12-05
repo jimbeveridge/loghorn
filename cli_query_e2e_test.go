@@ -159,9 +159,9 @@ func TestQueryHostlessThroughServe(t *testing.T) {
 	if r := e.run(t, f, nil, "run"); r.code != 0 {
 		t.Fatalf("run: exit %d %s", r.code, r.stderr)
 	}
-	// Records a run sends carry its service; "*" asks for every service, as
-	// the page's All does.
-	q := "/?q=" + url.QueryEscape(`{"service":"*","range":{"from":"all"}}`)
+	// Records a run sends carry its app; "*" asks for every app, as the
+	// page's All does.
+	q := "/?q=" + url.QueryEscape(`{"app":"*","range":{"from":"all"}}`)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		r := e.run(t, nil, nil, "query", q)

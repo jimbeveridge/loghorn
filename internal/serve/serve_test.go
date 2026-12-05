@@ -390,8 +390,8 @@ func TestServeAdoptsIncoming(t *testing.T) {
 	o := testOpts(t)
 	t0 := time.Now().Add(-time.Hour)
 	for _, m := range []incoming.Meta{
-		{RunID: "ra", Service: "a", Input: config.Default().Input, Started: t0},
-		{RunID: "rb", Service: "b", Input: config.Default().Input, Started: t0},
+		{RunID: "ra", App: "a", Input: config.Default().Input, Started: t0},
+		{RunID: "rb", App: "b", Input: config.Default().Input, Started: t0},
 	} {
 		l, sp, err := incoming.Create(o.DataDir, m)
 		if err != nil {
@@ -401,7 +401,7 @@ func TestServeAdoptsIncoming(t *testing.T) {
 		sp.Close()
 		l.Close()
 	}
-	held, heldSpans, err := incoming.Create(o.DataDir, incoming.Meta{RunID: "rc", Service: "c", Started: t0})
+	held, heldSpans, err := incoming.Create(o.DataDir, incoming.Meta{RunID: "rc", App: "c", Started: t0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestRunServiceSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	ship(s, "api", "r1", `{"labels":{"schema":"app"},"message":"live"}`, `{"labels":{"schema":"app"},"service.name":"own","message":"named"}`)
-	l, sp, err := incoming.Create(o.DataDir, incoming.Meta{RunID: "r2", Service: "web", Started: time.Now()})
+	l, sp, err := incoming.Create(o.DataDir, incoming.Meta{RunID: "r2", App: "web", Started: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

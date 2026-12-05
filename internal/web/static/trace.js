@@ -26,7 +26,7 @@ const tv = {
 let traceSeq = 0; // the newest openTrace; older answers are dropped
 let loadingSeq = 0; // the openTrace waiting for its answer, else 0
 let byId = new Map(); // node id -> node of tv.data
-let svcColor = new Map(); // service -> colour index, set by renderTrace
+let appColor = new Map(); // app -> colour index, set by renderTrace
 let kidsOf = new Map(); // node id -> child nodes, in order
 let restoreParams = null; // the page URL's {trace, span}, until restored
 
@@ -125,7 +125,7 @@ export function initTrace(deps) {
   });
   $("trace-agg").addEventListener("click", () => {
     const root = operationRoot(tv.data);
-    if (root && d.openAggregate) d.openAggregate({ name: root.name || "", service: root.service || "" });
+    if (root && d.openAggregate) d.openAggregate({ name: root.name || "", app: root.app || "" });
   });
   try {
     if (localStorage.getItem(LOGS_KEY) === "hidden") tv.logs = "hidden";
@@ -554,10 +554,10 @@ function renderTrace() {
     span = t1 - t0;
   }
   const D = Math.max(span, 0.001);
-  const services = data.services || [];
-  const multi = services.length > 1;
-  // svcColor gives each service of a multi-service trace a colour index.
-  svcColor = new Map(services.map((s, i) => [s, i]));
+  const apps = data.apps || [];
+  const multi = apps.length > 1;
+  // appColor gives each app of a multi-app trace a colour index.
+  appColor = new Map(apps.map((s, i) => [s, i]));
 
   // header
   const head = $("trace-head");
@@ -574,7 +574,7 @@ function renderTrace() {
   head.append(d.el("span", "", fmtMs(data.durationMs || 0)));
   head.append(d.el("span", "muted",
     plural(data.spanCount || 0, "span") + " · " + plural(data.logCount || 0, "log") +
-    (data.eventCount ? " · " + plural(data.eventCount, "event") : "") + " · " + plural(services.length, "service")));
+    (data.eventCount ? " · " + plural(data.eventCount, "event") : "") + " · " + plural(apps.length, "app")));
   if (data.truncated) head.append(d.el("span", "trace-note", "showing the first 10000 spans, logs and events"));
   if (fnode) {
     const f = d.el("span", "trace-focus-note", "focused on " + (fnode.name || fnode.id) + " · " +
@@ -601,10 +601,10 @@ function renderTrace() {
   }
   if (multi) {
     legend.append(d.el("span", "legend-sep"));
-    for (const s of services) {
+    for (const s of apps) {
       const item = d.el("span", "legend-item");
       const sw = d.el("span", "legend-swatch svc-swatch");
-      paintService(sw, s);
+      paintApp(sw, s);
       item.append(sw, d.el("span", "", s));
       legend.append(item);
     }
@@ -758,39 +758,39 @@ function renderSelfTable() {
   box.append(head2, table);
 }
 
-// SVC_COLORS is how many service colours there are before they repeat: two
+// SVC_COLORS is how many app colours there are before they repeat: two
 // bands of 8 hues, the second band offset half a step and darker (see .svc in
 // app.css).
 const SVC_COLORS = 16;
 
 // svcHue is the hue of colour index i. Within a band, consecutive indexes are
-// 135° apart, so the first services of a trace never get neighbouring hues.
+// 135° apart, so the first apps of a trace never get neighbouring hues.
 export function svcHue(i) {
   i %= SVC_COLORS;
   return (((i * 3) % 8) * 45 + (i >= 8 ? 22.5 : 0) + 25) % 360;
 }
 
-// paintService sets el's --svc colour (.svc in app.css) to service's colour.
-function paintService(el, service) {
-  const i = (svcColor.get(service) || 0) % SVC_COLORS;
+// paintApp sets el's --svc colour (.svc in app.css) to app's colour.
+function paintApp(el, app) {
+  const i = (appColor.get(app) || 0) % SVC_COLORS;
   el.classList.add("svc");
   if (i >= 8) el.classList.add("svc-b");
   el.style.setProperty("--svc-h", svcHue(i) + "deg");
 }
 
-// svcOfParent is the service of n's nearest ancestor that has one, else "".
-function svcOfParent(n) {
-  for (let p = byId.get(n.parent); p; p = byId.get(p.parent)) if (p.service) return p.service;
+// appOfParent is the app of n's nearest ancestor that has one, else "".
+function appOfParent(n) {
+  for (let p = byId.get(n.parent); p; p = byId.get(p.parent)) if (p.app) return p.app;
   return "";
 }
 
-// svcHop reports whether span n is where the trace enters another service:
-// its nearest ancestor with a service belongs to a different one (typically a
+// appHop reports whether span n is where the trace enters another app: its
+// nearest ancestor with an app belongs to a different one (typically a
 // client span calling this server span).
-function svcHop(n) {
-  if (n.kind !== "span" || !n.service) return false;
-  const p = svcOfParent(n);
-  return p !== "" && p !== n.service;
+function appHop(n) {
+  if (n.kind !== "span" || !n.app) return false;
+  const p = appOfParent(n);
+  return p !== "" && p !== n.app;
 }
 
 // traceRow is one grid row of node n. guides are the connector cells, one per
@@ -847,7 +847,7 @@ function traceRow(n, guides, { D, t0, multi, run, inRun }) {
   name.append(label);
   if (n.skewMs) {
     const chip = d.el("span", "skew-chip", "clock " + (n.skewMs > 0 ? "+" : "−") + fmtMs(Math.abs(n.skewMs)));
-    chip.title = "this service's clock disagrees with its caller's: this span and everything under it moved " +
+    chip.title = "this app's clock disagrees with its caller's: this span and everything under it moved " +
       fmtMs(Math.abs(n.skewMs)) + (n.skewMs > 0 ? " later" : " earlier") + " to sit inside the calling span. The detail shows the times as recorded.";
     name.append(chip);
   }
@@ -859,15 +859,15 @@ function traceRow(n, guides, { D, t0, multi, run, inRun }) {
   row.append(name);
 
   if (multi) {
-    const svc = d.el("div", "tr-svc", n.service || "");
-    if (n.service) {
-      paintService(row, n.service);
-      if (svcHop(n)) {
+    const cell = d.el("div", "tr-svc", n.app || "");
+    if (n.app) {
+      paintApp(row, n.app);
+      if (appHop(n)) {
         row.classList.add("svc-hop");
-        svc.title = "called from " + svcOfParent(n);
+        cell.title = "called from " + appOfParent(n);
       }
     }
-    row.append(svc);
+    row.append(cell);
   }
 
   const cell = d.el("div", "tr-bar");
@@ -956,7 +956,7 @@ function selectNode(id, { scroll = false, push = false } = {}) {
 }
 
 // spanLinks is the line above a span's detail: Focus on it (when it has
-// children) and a link to the table listing this trace's spans of its service.
+// children) and a link to the table listing this trace's spans of its app.
 function spanLinks(n) {
   const p = d.el("p", "span-links");
   if (focusable(n.id) && tv.focus !== n.id) {
@@ -966,17 +966,17 @@ function spanLinks(n) {
     b.addEventListener("click", () => focusOn(n.id));
     p.append(b);
   }
-  const svc = n.service || "";
+  const app = n.app || "";
   const q = {
     stream: "*",
-    service: svc || "*",
+    app: app || "*",
     range: { from: "all", to: "now" },
     filters: [{ field: "trace_id", op: "=", values: [tv.data.traceId] }],
     view: "samples",
   };
-  const a = d.el("a", "", svc ? "This trace's " + svc + " spans in the table" : "This trace's spans in the table");
+  const a = d.el("a", "", app ? "This trace's " + app + " spans in the table" : "This trace's spans in the table");
   a.href = "?q=" + encodeURIComponent(JSON.stringify(q));
-  a.title = "list every span of this trace" + (svc ? " that " + svc + " recorded" : "") + ", with the sidebar set to " + (svc || "all services");
+  a.title = "list every span of this trace" + (app ? " that " + app + " recorded" : "") + ", with the sidebar set to " + (app || "all apps");
   p.append(a);
   return p;
 }

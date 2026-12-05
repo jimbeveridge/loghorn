@@ -64,7 +64,7 @@ func TestAggregateRecordsScoped(t *testing.T) {
 	if want := []string{"11", "12", "41", "51", "61"}; !reflect.DeepEqual(spanIDs(got), want) {
 		t.Fatalf("scoped: spans %v, want %v", spanIDs(got), want)
 	}
-	op, ok := trace.Aggregate(got, trace.AggOptions{Name: "GET /a", Service: "a", From: from, To: to})
+	op, ok := trace.Aggregate(got, trace.AggOptions{Name: "GET /a", App: "a", From: from, To: to})
 	if !ok || op.Matched != 2 { // 1 and 4; 5 is nested under 61
 		t.Fatalf("scoped aggregate: ok=%v matched=%d", ok, op.Matched)
 	}

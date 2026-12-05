@@ -3,6 +3,7 @@
 package query
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -59,15 +60,10 @@ type Query struct {
 	Stream string `json:"stream" toml:"stream"`
 	// Source is record.SourceLog or record.SourceOtel; "" means log.
 	Source string `json:"source,omitempty" toml:"source,omitempty"`
-	// Service restricts a run to one service's records; "" and "*" mean
-	// every service. It is not saved with a favorite.
-	//
-	// It is the record's app key (record.Record.AppKey, the _app_key
-	// column); the rename to App comes with favorites. Until then rename
-	// any of these Service fields (also trace.Node, trace.AggOptions) by
-	// hand, never with a search and replace on ".Service": they share the
-	// name with the OTel service.name, which stays.
-	Service string   `json:"service,omitempty" toml:"-"`
+	// App restricts a run to one app's records (record.Record.AppKey, the
+	// _app_key column); "" and "*" mean every app. It is not saved with a
+	// favorite. It is not the OTel service.name, which keeps its name.
+	App     string   `json:"app,omitempty" toml:"-"`
 	Range   Range    `json:"range" toml:"range"`
 	Filters []Filter `json:"filters" toml:"filters"`
 	Search  string   `json:"search" toml:"search"`
@@ -101,6 +97,32 @@ type Query struct {
 	// jsonl, yaml, toon, sql) instead of the page's JSON; "" means the
 	// page's JSON. It is not saved with a favorite.
 	Format string `json:"format,omitempty" toml:"-"`
+}
+
+// UnmarshalJSON reads a Query, taking the old "service" key for App when
+// "app" is absent. The alias is kept for one release, for old links and
+// clients; Marshal writes only "app".
+func (q *Query) UnmarshalJSON(b []byte) error {
+	type plain Query
+	aux := struct {
+		*plain
+		Service *string `json:"service"`
+	}{plain: (*plain)(q)}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	if aux.Service != nil {
+		var has struct {
+			App *string `json:"app"`
+		}
+		if err := json.Unmarshal(b, &has); err != nil {
+			return err
+		}
+		if has.App == nil {
+			q.App = *aux.Service
+		}
+	}
+	return nil
 }
 
 // Charts are the graph styles the page can draw.

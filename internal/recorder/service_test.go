@@ -2,8 +2,8 @@ package recorder
 
 import "testing"
 
-func TestRecorderServiceFillsEmpty(t *testing.T) {
-	g := newRig(Options{Live: true, Service: "api"})
+func TestRecorderAppFillsEmpty(t *testing.T) {
+	g := newRig(Options{Live: true, App: "api"})
 	g.r.Line([]byte(lineA))
 	g.r.Line([]byte(`{"labels":{"schema":"web"},"service.name":"own","message":"x"}`))
 	recs := g.st.Records()
@@ -11,7 +11,7 @@ func TestRecorderServiceFillsEmpty(t *testing.T) {
 		t.Fatalf("stored %d records; want 2", len(recs))
 	}
 	if recs[0].AppKey != "api" {
-		t.Fatalf("line without a service = %q; want api", recs[0].AppKey)
+		t.Fatalf("line without an app = %q; want api", recs[0].AppKey)
 	}
 	if recs[1].AppKey != "own" {
 		t.Fatalf("line naming its service = %q; want own", recs[1].AppKey)

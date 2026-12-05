@@ -86,8 +86,8 @@ func TestBuildFixture(t *testing.T) {
 	if tr.SpanCount != 14 || tr.LogCount != 6 || tr.DurationMs != 120 || tr.Truncated {
 		t.Errorf("spans %d logs %d duration %v truncated %v", tr.SpanCount, tr.LogCount, tr.DurationMs, tr.Truncated)
 	}
-	if !reflect.DeepEqual(tr.Services, []string{"api-server", "pricing"}) {
-		t.Errorf("services = %v", tr.Services)
+	if !reflect.DeepEqual(tr.Apps, []string{"api-server", "pricing"}) {
+		t.Errorf("apps = %v", tr.Apps)
 	}
 	if want := time.Date(2026, 11, 17, 17, 0, 0, 0, time.UTC); !tr.Start.Equal(want) {
 		t.Errorf("start = %v", tr.Start)

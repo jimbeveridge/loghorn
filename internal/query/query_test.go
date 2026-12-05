@@ -1,6 +1,8 @@
 package query
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/schema"
@@ -53,5 +55,38 @@ func TestValidateOpTypeMismatch(t *testing.T) {
 func TestOpsFor(t *testing.T) {
 	if got := OpsFor(schema.TBool); len(got) != 3 || got[0] != "=" {
 		t.Errorf("bool ops = %v", got)
+	}
+}
+
+func TestQueryAcceptsServiceAlias(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`{"app":"a"}`, "a"},
+		{`{"service":"b"}`, "b"},
+		{`{"app":"a","service":"b"}`, "a"},
+		{`{"service":"b","app":"a"}`, "a"},
+		{`{"app":"","service":"b"}`, ""},
+		{`{"source":"otel"}`, ""},
+	} {
+		var q Query
+		if err := json.Unmarshal([]byte(c.body), &q); err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		if q.App != c.want {
+			t.Errorf("%s: App = %q; want %q", c.body, q.App, c.want)
+		}
+	}
+	var q Query
+	if err := json.Unmarshal([]byte(`{"service":"b","source":"otel","limit":7}`), &q); err != nil {
+		t.Fatal(err)
+	}
+	if q.Source != "otel" || q.Limit != 7 {
+		t.Fatalf("other fields lost: %+v", q)
+	}
+	b, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"app":"b"`) || strings.Contains(string(b), `"service"`) {
+		t.Fatalf("Marshal = %s; want app and no service", b)
 	}
 }

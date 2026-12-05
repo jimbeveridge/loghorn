@@ -42,7 +42,7 @@ func TestAggregateFixture(t *testing.T) {
 		totalPct, selfPct               float64
 		errors, serial                  int
 		serialPerTrace, serialPct       float64
-		services                        []string
+		apps                            []string
 	}
 	api, pr := []string{"api-server"}, []string{"pricing"}
 	want := []row{
@@ -60,10 +60,10 @@ func TestAggregateFixture(t *testing.T) {
 		n := op.Nodes[i]
 		got := row{n.ID, n.Parent, n.Name, n.Depth, n.Children, n.Traces, n.Calls,
 			n.CallsPerTrace, n.P50Ms, n.P95Ms, n.TotalMs, n.SelfMs, n.TotalPct, n.SelfPct,
-			n.Errors, n.SerialCalls, n.SerialPerTrace, n.SerialPct, n.Services}
+			n.Errors, n.SerialCalls, n.SerialPerTrace, n.SerialPct, n.Apps}
 		ints := got.id == w.id && got.parent == w.parent && got.name == w.name && got.depth == w.depth &&
 			got.children == w.children && got.traces == w.traces && got.calls == w.calls &&
-			got.errors == w.errors && got.serial == w.serial && reflect.DeepEqual(got.services, w.services)
+			got.errors == w.errors && got.serial == w.serial && reflect.DeepEqual(got.apps, w.apps)
 		floats := near(got.perTrace, w.perTrace) && near(got.p50, w.p50) && near(got.p95, w.p95) &&
 			near(got.total, w.total) && near(got.self, w.self) && near(got.totalPct, w.totalPct) &&
 			near(got.selfPct, w.selfPct) && near(got.serialPerTrace, w.serialPerTrace) && near(got.serialPct, w.serialPct)
@@ -111,14 +111,14 @@ func TestAggregateRange(t *testing.T) {
 	}
 }
 
-func TestAggregateService(t *testing.T) {
+func TestAggregateApp(t *testing.T) {
 	recs := aggFixture(t)
-	if _, ok := Aggregate(recs, AggOptions{Name: "GET /orders", Service: "pricing"}); ok {
+	if _, ok := Aggregate(recs, AggOptions{Name: "GET /orders", App: "pricing"}); ok {
 		t.Error("pricing matched")
 	}
 	for _, svc := range []string{"api-server", "*"} {
-		op, ok := Aggregate(recs, AggOptions{Name: "GET /orders", Service: svc})
-		if !ok || op.Traces != 5 || op.Service != svc {
+		op, ok := Aggregate(recs, AggOptions{Name: "GET /orders", App: svc})
+		if !ok || op.Traces != 5 || op.App != svc {
 			t.Errorf("%s: ok=%v traces=%d", svc, ok, op.Traces)
 		}
 	}
@@ -176,7 +176,7 @@ func TestAggregateJSONShape(t *testing.T) {
 	}
 	var m map[string]any
 	_ = json.Unmarshal(b, &m)
-	for _, k := range []string{"name", "service", "traces", "matched", "capped", "cap", "opTotalMs", "outsideSpans", "incompleteTraces", "truncatedTraces", "nodesTruncated", "nodes"} {
+	for _, k := range []string{"name", "app", "traces", "matched", "capped", "cap", "opTotalMs", "outsideSpans", "incompleteTraces", "truncatedTraces", "nodesTruncated", "nodes"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("missing %q", k)
 		}

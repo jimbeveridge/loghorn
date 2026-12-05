@@ -286,7 +286,7 @@ func with(s schema.Schema, fs ...schema.Field) schema.Schema {
 func TestEdgeOutOfRangeTime(t *testing.T) {
 	e := newEdgeEnv(t)
 	g := e.b.schema(t, "gamma", "log")
-	res := e.ask(g, Query{Source: "log", Service: "gamma"})
+	res := e.ask(g, Query{Source: "log", App: "gamma"})
 	if got := fmt.Sprint(seqs(res)); got != "[243 242 241]" || res.Matched != 3 || res.StreamTotal != 3 {
 		t.Fatalf("newest first: %v matched %d of %d", got, res.Matched, res.StreamTotal)
 	}
@@ -299,17 +299,17 @@ func TestEdgeOutOfRangeTime(t *testing.T) {
 	if got := fmt.Sprint(res.Rows[2].Cells[0].V); res.Columns[0].Path != "timestamp" || got != "3000-01-01T00:00:00Z" {
 		t.Errorf("seq 241 %s cell %q", res.Columns[0].Path, got)
 	}
-	res = e.ask(g, Query{Source: "log", Service: "gamma", Sort: Sort{Field: "timestamp"}})
+	res = e.ask(g, Query{Source: "log", App: "gamma", Sort: Sort{Field: "timestamp"}})
 	if got := fmt.Sprint(seqs(res)); got != "[241 242 243]" {
 		t.Errorf("oldest first: %v", got)
 	}
 	// A bounded range holds only records with a time: seq 241 has none.
-	res = e.ask(g, Query{Source: "log", Service: "gamma", Range: Range{From: "2026-03-01T00:00:00Z", To: "2026-04-01T00:00:00Z"}})
+	res = e.ask(g, Query{Source: "log", App: "gamma", Range: Range{From: "2026-03-01T00:00:00Z", To: "2026-04-01T00:00:00Z"}})
 	if got := fmt.Sprint(seqs(res)); got != "[243 242]" || res.Matched != 2 {
 		t.Errorf("bounded range: %v matched %d, want [243 242] and 2", got, res.Matched)
 	}
 	// A range with only a to holds it, as it holds the zero time.
-	res = e.ask(g, Query{Source: "log", Service: "gamma", Range: Range{To: "2026-04-01T00:00:00Z"}})
+	res = e.ask(g, Query{Source: "log", App: "gamma", Range: Range{To: "2026-04-01T00:00:00Z"}})
 	if got := fmt.Sprint(seqs(res)); got != "[243 242 241]" {
 		t.Errorf("range with only a to: %v, want [243 242 241]", got)
 	}
@@ -342,14 +342,14 @@ func TestEdgeHugeNumbers(t *testing.T) {
 	if count != 53 || n != 51 || sum != 1059.5 || lo != 1.5 || hi != 40 {
 		t.Fatalf("worked values: count %d n %d sum %v min %v max %v", count, n, sum, lo, hi)
 	}
-	res := e.ask(e.b.schema(t, "alpha", "log"), Query{Source: "log", Service: "alpha", View: "table", Aggregates: aggs, Filters: stream("api")})
+	res := e.ask(e.b.schema(t, "alpha", "log"), Query{Source: "log", App: "alpha", View: "table", Aggregates: aggs, Filters: stream("api")})
 	want := fmt.Sprint([]any{count, sum, round15(sum / float64(n)), lo, hi})
 	if len(res.Rows) != 1 || fmt.Sprint(cellsOf(res, 0)) != want {
 		t.Errorf("alpha: %+v, want one row %s", res.Rows, want)
 	}
 
 	// gamma: 1.5e308 + 1.5e308 - 1e308 overflows in any order.
-	res = e.ask(e.b.schema(t, "gamma", "log"), Query{Source: "log", Service: "gamma", View: "table", Aggregates: aggs})
+	res = e.ask(e.b.schema(t, "gamma", "log"), Query{Source: "log", App: "gamma", View: "table", Aggregates: aggs})
 	if len(res.Rows) != 1 || fmt.Sprint(cellsOf(res, 0)) != "[3 <nil> <nil> -1e+308 1.5e+308]" {
 		t.Errorf("gamma: %+v", res.Rows)
 	}
@@ -396,7 +396,7 @@ func TestEdgeStringDurations(t *testing.T) {
 		{"not-empty", nil, e.newestFirst(append(where(func(float64) bool { return true }), 241))},
 		{"empty", nil, nil},
 	} {
-		res := e.ask(s, Query{Source: "log", Service: "*", Filters: stream("api", Filter{Field: "d", Op: c.op, Values: c.vals})})
+		res := e.ask(s, Query{Source: "log", App: "*", Filters: stream("api", Filter{Field: "d", Op: c.op, Values: c.vals})})
 		if fmt.Sprint(seqs(res)) != fmt.Sprint(c.want) {
 			t.Errorf("d %s %v:\n got %v\nwant %v", c.op, c.vals, seqs(res), c.want)
 		}
@@ -424,7 +424,7 @@ func TestEdgeStringDurations(t *testing.T) {
 		desc bool
 		want []int
 	}{{false, append(asc, 241)}, {true, append(desc, 241)}} {
-		res := e.ask(s, Query{Source: "log", Service: "*", Filters: stream("api"), Sort: Sort{Field: "d", Desc: c.desc}})
+		res := e.ask(s, Query{Source: "log", App: "*", Filters: stream("api"), Sort: Sort{Field: "d", Desc: c.desc}})
 		if fmt.Sprint(seqs(res)) != fmt.Sprint(c.want) {
 			t.Errorf("sort desc=%v:\n got %v\nwant %v", c.desc, seqs(res), c.want)
 		}
@@ -473,7 +473,7 @@ func TestEdgeGraphAcrossDST(t *testing.T) {
 				}
 			}
 		}
-		res := e.ask(s, Query{Source: "log", Service: "*", View: "graph", Bucket: c.bucket, Range: Range{From: c.from, To: c.to}})
+		res := e.ask(s, Query{Source: "log", App: "*", View: "graph", Bucket: c.bucket, Range: Range{From: c.from, To: c.to}})
 		g := res.Graph
 		if g == nil || len(g.Starts) != len(c.starts) || len(g.Series) != 1 {
 			t.Fatalf("%s: graph %+v", c.bucket, g)
@@ -532,7 +532,7 @@ func TestEdgeMixedTypes(t *testing.T) {
 			g = gamma
 		}
 		want := e.newestFirst(logSeqs(func(i int) bool { return api(i) && c.keep(i) }, g...))
-		res := e.ask(s, Query{Source: "log", Service: "*", Filters: stream("api", Filter{Field: "mixed", Op: c.op, Values: c.vals})})
+		res := e.ask(s, Query{Source: "log", App: "*", Filters: stream("api", Filter{Field: "mixed", Op: c.op, Values: c.vals})})
 		if fmt.Sprint(seqs(res)) != fmt.Sprint(want) {
 			t.Errorf("mixed as %s %s %v:\n got %v\nwant %v", c.typ, c.op, c.vals, seqs(res), want)
 		}
@@ -544,7 +544,7 @@ func TestEdgeMixedTypes(t *testing.T) {
 func TestEdgeSavedTypes(t *testing.T) {
 	e := newEdgeEnv(t)
 	logs := e.b.schema(t, "*", "log")
-	q := Query{Source: "log", Service: "*"}
+	q := Query{Source: "log", App: "*"}
 	filter := func(s schema.Schema, f Filter, want []int) {
 		t.Helper()
 		q := q
@@ -583,7 +583,7 @@ func TestEdgeSavedTypes(t *testing.T) {
 	// duration_ms by j%10: 0.5, 12, 0, -1, 4800.25, 33, 1, 100, missing,
 	// "9ms". As int, 0.5, 4800.25 and "9ms" are bad.
 	spans := with(e.b.schema(t, "*", "otel"), schema.Field{Path: "duration_ms", Type: schema.TInt})
-	sq := Query{Source: "otel", Service: "*"}
+	sq := Query{Source: "otel", App: "*"}
 	var ge1 []int
 	for j := 0; j < 80; j++ {
 		if m := j % 10; m == 1 || m == 5 || m == 6 || m == 7 {
@@ -628,7 +628,7 @@ func TestEdgeMissingField(t *testing.T) {
 		{"userId", "not-empty", nil, func(i int) bool { return i%5 == 0 }},
 		{"userId", "empty", nil, func(i int) bool { return i%5 != 0 }},
 	} {
-		res := e.ask(s, Query{Source: "log", Service: "*", Filters: stream("worker", Filter{Field: c.field, Op: c.op, Values: c.vals})})
+		res := e.ask(s, Query{Source: "log", App: "*", Filters: stream("worker", Filter{Field: c.field, Op: c.op, Values: c.vals})})
 		if want := worker(c.keep); fmt.Sprint(seqs(res)) != fmt.Sprint(want) {
 			t.Errorf("%s %s %v:\n got %v\nwant %v", c.field, c.op, c.vals, seqs(res), want)
 		}

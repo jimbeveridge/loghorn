@@ -25,10 +25,12 @@ const Dir = "incoming"
 
 const metaName = "run.json"
 
-// Meta describes an incoming run.
+// Meta describes an incoming run. App is the run's app key; its JSON name
+// stays "service" so that run folders written by older binaries are still
+// adopted.
 type Meta struct {
 	RunID   string       `json:"runId"`
-	Service string       `json:"service"`
+	App     string       `json:"service"`
 	Input   config.Input `json:"input"`
 	Started time.Time    `json:"started"`
 }

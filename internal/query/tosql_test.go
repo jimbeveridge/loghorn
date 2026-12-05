@@ -77,14 +77,14 @@ func TestToSQLSamples(t *testing.T) {
 		r    *Result
 		want string
 	}{
-		{"service", Query{Service: "api"}, samplesRes("message", "code"),
+		{"app", Query{App: "api"}, samplesRes("message", "code"),
 			`SELECT "message", "code"
 FROM logs
 WHERE app_key = 'api'
 ORDER BY "time" DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
-		{"all services", Query{Service: "*"}, samplesRes("message"),
+		{"all apps", Query{App: "*"}, samplesRes("message"),
 			`SELECT "message"
 FROM logs
 ORDER BY "time" DESC NULLS LAST, seq DESC
@@ -317,7 +317,7 @@ func TestToSQLFilters(t *testing.T) {
 }
 
 func TestToSQLCombined(t *testing.T) {
-	q := Query{Service: "api", Range: Range{From: "1h"}, Search: "boom",
+	q := Query{App: "api", Range: Range{From: "1h"}, Search: "boom",
 		Filters: []Filter{{Field: "code", Op: ">=", Values: []string{"500"}}, {Field: "message", Op: "not-empty"}}}
 	want := `WHERE
   app_key = 'api'
@@ -378,7 +378,7 @@ func TestToSQLErrors(t *testing.T) {
 // TestToSQLUsesSourceTable: the table is the query's source (spans for
 // otel) and the app is a filter on app_key; no stream is needed.
 func TestToSQLUsesSourceTable(t *testing.T) {
-	body := toSQLBody(t, Query{Source: "otel", Service: "shop-api"}, samplesRes())
+	body := toSQLBody(t, Query{Source: "otel", App: "shop-api"}, samplesRes())
 	for _, want := range []string{"\nFROM spans\n", "app_key = 'shop-api'"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("SQL lacks %q:\n%s", want, body)

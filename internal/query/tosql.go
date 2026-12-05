@@ -593,12 +593,12 @@ func (b *sqlBuilder) source(q Query, s schema.Schema) (string, error) {
 	return "logs", nil
 }
 
-// where is the list of conditions (ANDed) for service, range, search,
+// where is the list of conditions (ANDed) for app, range, search,
 // filters and cell, in RunSQL's order.
 func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 	var conds []string
-	if q.Service != "" && q.Service != "*" {
-		lit, err := quoteString(q.Service)
+	if q.App != "" && q.App != "*" {
+		lit, err := quoteString(q.App)
 		if err != nil {
 			return nil, err
 		}

@@ -14,11 +14,11 @@ const AggCap = 1000
 
 // AggOptions selects the traces Aggregate merges.
 type AggOptions struct {
-	Name    string
-	Service string    // "" or "*": every service
-	From    time.Time // zero: open
-	To      time.Time // zero: open
-	Cap     int       // <= 0 means AggCap
+	Name string
+	App  string    // "" or "*": every app
+	From time.Time // zero: open
+	To   time.Time // zero: open
+	Cap  int       // <= 0 means AggCap
 }
 
 // Slowest names the longest call of a merged node.
@@ -37,7 +37,7 @@ type OpNode struct {
 	Children       int      `json:"children"`
 	Name           string   `json:"name"`
 	Type           string   `json:"type"`
-	Services       []string `json:"services"`
+	Apps           []string `json:"apps"`
 	Traces         int      `json:"traces"`
 	Calls          int      `json:"calls"`
 	CallsPerTrace  float64  `json:"callsPerTrace"`
@@ -58,7 +58,7 @@ type OpNode struct {
 // Operation is the aggregate of the traces whose operation root is named Name.
 type Operation struct {
 	Name             string    `json:"name"`
-	Service          string    `json:"service"`
+	App              string    `json:"app"`
 	From             time.Time `json:"from,omitzero"`
 	To               time.Time `json:"to,omitzero"`
 	Traces           int       `json:"traces"`
@@ -98,7 +98,7 @@ type merged struct {
 	startSum  float64
 	errors    int
 	types     map[string]int
-	services  map[string]bool
+	apps      map[string]bool
 	traces    int
 	lastTrace int // index of the last trace that counted in traces
 	serial    int
@@ -117,7 +117,7 @@ func Aggregate(recs []record.Record, o AggOptions) (Operation, bool) {
 	if limit <= 0 {
 		limit = AggCap
 	}
-	anyService := o.Service == "" || o.Service == "*"
+	anyApp := o.App == "" || o.App == "*"
 
 	// Pass 1: every span ID, and the candidate roots.
 	ids := map[string]bool{}
@@ -138,7 +138,7 @@ func Aggregate(recs []record.Record, o AggOptions) (Operation, bool) {
 		if name, _ := r.Fields["name"].(string); name != o.Name {
 			continue
 		}
-		if !anyService && service(r) != o.Service {
+		if !anyApp && appOf(r) != o.App {
 			continue
 		}
 		if (!o.From.IsZero() && r.Time.Before(o.From)) || (!o.To.IsZero() && r.Time.After(o.To)) {
@@ -164,7 +164,7 @@ func Aggregate(recs []record.Record, o AggOptions) (Operation, bool) {
 		roots = append(roots, c)
 	}
 	sort.Slice(roots, func(i, j int) bool { return roots[i].later(roots[j]) })
-	out := Operation{Name: o.Name, Service: o.Service, From: o.From, To: o.To, Matched: len(roots), Cap: limit, Nodes: []OpNode{}}
+	out := Operation{Name: o.Name, App: o.App, From: o.From, To: o.To, Matched: len(roots), Cap: limit, Nodes: []OpNode{}}
 	if len(roots) > limit {
 		roots, out.Capped = roots[:limit], true
 	}
@@ -249,7 +249,7 @@ func Aggregate(recs []record.Record, o AggOptions) (Operation, bool) {
 				}
 				m = len(ms)
 				index[key] = m
-				ms = append(ms, &merged{parent: p, name: n.Name, types: map[string]int{}, services: map[string]bool{}, lastTrace: -1})
+				ms = append(ms, &merged{parent: p, name: n.Name, types: map[string]int{}, apps: map[string]bool{}, lastTrace: -1})
 				if p >= 0 {
 					ms[p].kids = append(ms[p].kids, m)
 				}
@@ -267,8 +267,8 @@ func Aggregate(recs []record.Record, o AggOptions) (Operation, bool) {
 				g.errors++
 			}
 			g.types[n.Type]++
-			if n.Service != "" {
-				g.services[n.Service] = true
+			if n.App != "" {
+				g.apps[n.App] = true
 			}
 			if serial[n.ID] {
 				g.serial++
@@ -320,7 +320,7 @@ func Aggregate(recs []record.Record, o AggOptions) (Operation, bool) {
 			Children:       len(g.kids),
 			Name:           g.name,
 			Type:           mostCommon(g.types),
-			Services:       sortedKeys(g.services),
+			Apps:           sortedKeys(g.apps),
 			Traces:         g.traces,
 			Calls:          calls,
 			CallsPerTrace:  finite(float64(calls) / float64(g.traces)),

@@ -37,7 +37,7 @@ type Trace struct {
 	SpanCount  int         `json:"spanCount"`
 	LogCount   int         `json:"logCount"`
 	EventCount int         `json:"eventCount"`
-	Services   []string    `json:"services"` // sorted, non-empty strings only
+	Apps       []string    `json:"apps"` // sorted, non-empty strings only
 	Truncated  bool        `json:"truncated"`
 	Nodes      []Node      `json:"nodes"`      // pre-order
 	SerialRuns []SerialRun `json:"serialRuns"` // set by analyze
@@ -53,7 +53,7 @@ type Node struct {
 	Seq        int            `json:"seq,omitempty"`        // not set for events
 	Name       string         `json:"name,omitempty"`       // span or event name; missing: the absent ID
 	Type       string         `json:"type,omitempty"`       // colour group (spanGroup)
-	Service    string         `json:"service,omitempty"`    //
+	App        string         `json:"app,omitempty"`        // the record's app key
 	StartMs    float64        `json:"startMs"`              // from Trace.Start
 	DurationMs float64        `json:"durationMs"`           // 0 for logs and events
 	SelfMs     float64        `json:"selfMs"`               // set by analyze
@@ -151,7 +151,7 @@ func Build(recs []record.Record, traceID string, limit int) (Trace, bool) {
 	bySeq(spanRecs)
 	bySeq(logRecs)
 
-	out := Trace{TraceID: traceID, Services: []string{}, Nodes: []Node{}, SerialRuns: []SerialRun{}, SelfTime: []NameTime{}}
+	out := Trace{TraceID: traceID, Apps: []string{}, Nodes: []Node{}, SerialRuns: []SerialRun{}, SelfTime: []NameTime{}}
 
 	// Spans: one per span ID (lowest Seq), then the limit.
 	spans := map[string]*item{}
@@ -269,13 +269,13 @@ func Build(recs []record.Record, traceID string, limit int) (Trace, bool) {
 		if it.end.After(traceEnd) {
 			traceEnd = it.end
 		}
-		if it.Kind != KindMissing && it.Service != "" {
-			out.Services = append(out.Services, it.Service)
+		if it.Kind != KindMissing && it.App != "" {
+			out.Apps = append(out.Apps, it.App)
 		}
 	}
 	out.DurationMs = ms(traceEnd)
-	sort.Strings(out.Services)
-	out.Services = dedupe(out.Services)
+	sort.Strings(out.Apps)
+	out.Apps = dedupe(out.Apps)
 
 	// Order and flatten.
 	order := func(xs []*item) {
@@ -336,8 +336,8 @@ func Build(recs []record.Record, traceID string, limit int) (Trace, bool) {
 	return out, true
 }
 
-// fixSkew corrects clock skew between services, as Jaeger does. Where a server
-// span is the child of a client span of another service and does not fit
+// fixSkew corrects clock skew between apps, as Jaeger does. Where a server
+// span is the child of a client span of another app and does not fit
 // inside it, the server span moves, with everything under it, to sit centred
 // in the client span (or, when it is the longer one, to start with it); its
 // SkewMs records the move. Shifts add up down the tree. roots are the nodes
@@ -371,10 +371,10 @@ func fixSkew(roots []*item) {
 
 // skew is how far child (a span whose times are still off by shift) must move
 // to fit inside parent (already moved), or 0 when it fits or the pair is not a
-// client span calling a server span of another service.
+// client span calling a server span of another app.
 func skew(parent, child *item, shift time.Duration) time.Duration {
 	if parent.Kind != KindSpan || parent.spanKind != "client" || child.spanKind != "server" ||
-		parent.Service == "" || child.Service == "" || parent.Service == child.Service ||
+		parent.App == "" || child.App == "" || parent.App == child.App ||
 		parent.start.IsZero() || child.start.IsZero() {
 		return 0
 	}
@@ -420,7 +420,7 @@ func spanItem(r *record.Record, sid string) *item {
 	k, _ := f["kind"].(string)
 	it.Type = spanGroup(k, f)
 	it.spanKind = strings.ToLower(k)
-	it.Service = service(r)
+	it.App = appOf(r)
 	s, _ := f["status"].(string)
 	it.Error = s == "error"
 	it.start = r.Time
@@ -449,7 +449,7 @@ func eventItemsOf(sp *item, v any) []*item {
 		if !ok {
 			continue
 		}
-		it := &item{Node: Node{ID: "event:" + sp.ID + ":" + strconv.Itoa(i), Kind: KindEvent, Service: sp.Service}}
+		it := &item{Node: Node{ID: "event:" + sp.ID + ":" + strconv.Itoa(i), Kind: KindEvent, App: sp.App}}
 		it.Name, _ = m["name"].(string)
 		it.Attributes, _ = m["attributes"].(map[string]any)
 		it.start = sp.start
@@ -488,7 +488,7 @@ func truncate(s string) string {
 func logItem(r *record.Record) *item {
 	f := r.Fields
 	it := &item{Node: Node{ID: "log:" + strconv.Itoa(r.Seq), Kind: KindLog, Seq: r.Seq}}
-	it.Service = service(r)
+	it.App = appOf(r)
 	it.Severity, _ = f["severity"].(string)
 	msg := ""
 	for _, k := range []string{"message", "msg"} {
@@ -505,7 +505,8 @@ func logItem(r *record.Record) *item {
 	return it
 }
 
-func service(r *record.Record) string {
+// appOf is r's app key: the one its fields name, else the stored one.
+func appOf(r *record.Record) string {
 	if s := record.AppKey(r.Fields); s != "" {
 		return s
 	}

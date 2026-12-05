@@ -13,50 +13,51 @@ let d = null; // deps from initAggregate
 
 // av is the view's state. data is the last /api/aggregate answer, kept while
 // the view is hidden so Back from a trace shows it again without a fetch; key
-// is the (name, service, from, to) it answers.
+// is the (name, app, from, to) it answers.
 const av = {
   data: null,
   key: "",
   name: "",
-  service: "", // as sent: "*" for every service
+  app: "", // as sent: "*" for every app
   range: { from: "", to: "" },
   collapsed: new Set(), // node ids
   seq: 0, // the newest openAggregate; older answers are dropped
 };
 
 let kidsOf = new Map(); // node id -> child nodes, in order
-let restoreParams = null; // the page URL's {agg, aggsvc}, until restored
+let restoreParams = null; // the page URL's {agg, aggapp}, until restored
 
 const enc = encodeURIComponent;
 const isOpen = () => !$("agg").hidden && av.data !== null;
 const fmtMs = (ms) => d.formatDuration(ms / 1000, "ms");
 const pct = (x) => (Number(x) || 0).toFixed(1) + "%";
 
-// normService maps "" and "*" (every service) to "*", so the URL always
-// names the service and a reload does not fall back to the table's.
-const normService = (s) => (s === "" || s === "*" || s == null ? "*" : String(s));
+// normApp maps "" and "*" (every app) to "*", so the URL always names the
+// app and a reload does not fall back to the table's.
+const normApp = (s) => (s === "" || s === "*" || s == null ? "*" : String(s));
 
 function urlParams() {
   const p = new URLSearchParams(location.search);
-  return { agg: p.get("agg") || "", aggsvc: p.get("aggsvc"), trace: p.get("trace") || "", span: p.get("span") || "" };
+  // aggsvc is the old name of aggapp, read for one release.
+  return { agg: p.get("agg") || "", aggapp: p.get("aggapp") ?? p.get("aggsvc"), trace: p.get("trace") || "", span: p.get("span") || "" };
 }
 
-// aggURLParams is the URL suffix of the open view: "&agg=<name>&aggsvc=
-// <service>"; "" when the view is closed. Before restoreAggregateFromURL ran
+// aggURLParams is the URL suffix of the open view: "&agg=<name>&aggapp=
+// <app>"; "" when the view is closed. Before restoreAggregateFromURL ran
 // it keeps the page URL's parameters.
 export function aggURLParams() {
   let name = "";
-  let svc = null;
+  let app = null;
   if (isOpen()) {
     name = av.name;
-    svc = av.service;
+    app = av.app;
   } else if (restoreParams) {
     name = restoreParams.agg;
-    svc = restoreParams.aggsvc;
+    app = restoreParams.aggapp;
   }
   if (!name) return "";
   let s = "&agg=" + enc(name);
-  if (svc) s += "&aggsvc=" + enc(svc);
+  if (app) s += "&aggapp=" + enc(app);
   return s;
 }
 
@@ -73,7 +74,7 @@ function urlWith(params) {
 // The entry's state carries the view stack (see nav.js).
 function writeURL(push) {
   const url = urlWith(aggURLParams());
-  const crumb = { kind: "agg", name: av.name, service: av.service };
+  const crumb = { kind: "agg", name: av.name, app: av.app };
   if (push) history.pushState(navState(crumb, true), "", url);
   else history.replaceState(navState(crumb, false), "", url);
   syncNav();
@@ -85,7 +86,7 @@ export function initAggregate(deps) {
   if (p.agg && !p.trace && !p.span) restoreParams = p;
   $("agg-close").addEventListener("click", closeAgg);
   $("agg-reload").addEventListener("click", () => {
-    if (av.data) openAggregate({ name: av.name, service: av.service }, { push: false, reload: true });
+    if (av.data) openAggregate({ name: av.name, app: av.app }, { push: false, reload: true });
   });
   $("agg-hide-leaves").addEventListener("click", () => {
     if (!av.data) return;
@@ -112,7 +113,7 @@ export function initAggregate(deps) {
   window.addEventListener("popstate", () => {
     const q = urlParams();
     if (q.agg && !q.trace && !q.span) {
-      openAggregate({ name: q.agg, service: q.aggsvc ?? d.getService() }, { push: false });
+      openAggregate({ name: q.agg, app: q.aggapp ?? d.getApp() }, { push: false });
     } else {
       ++av.seq;
       hideAgg();
@@ -121,11 +122,11 @@ export function initAggregate(deps) {
 }
 
 // restoreAggregateFromURL opens the view the page URL names, once, after the
-// table's startup. Without aggsvc the service is the table's.
+// table's startup. Without aggapp the app is the table's.
 export function restoreAggregateFromURL() {
   const p = restoreParams;
   if (!p) return;
-  openAggregate({ name: p.agg, service: p.aggsvc ?? d.getService() }, { push: false }).finally(() => {
+  openAggregate({ name: p.agg, app: p.aggapp ?? d.getApp() }, { push: false }).finally(() => {
     restoreParams = null;
   });
 }
@@ -134,7 +135,7 @@ export function restoreAggregateFromURL() {
 // the view follows the sidebar's From and To. A trace being opened from the
 // view wins: re-aggregating would cancel it.
 export function aggRangeChanged() {
-  if (isOpen() && !traceLoading()) openAggregate({ name: av.name, service: av.service }, { push: false });
+  if (isOpen() && !traceLoading()) openAggregate({ name: av.name, app: av.app }, { push: false });
 }
 
 // cancelAggregate supersedes a pending openAggregate, so its answer is
@@ -144,20 +145,20 @@ export function cancelAggregate() {
 }
 
 // openAggregate shows the aggregate of the operation name (root spans of that
-// name) for service ("" or "*": every service) over the page's range, in
+// name) for app ("" or "*": every app) over the page's range, in
 // place of the table or the waterfall. push adds a history entry; else the
 // current one is replaced. The last answer is reused when its key matches,
 // unless reload. A newer call supersedes this one.
-export async function openAggregate({ name, service }, { push = true, reload = false } = {}) {
+export async function openAggregate({ name, app: wanted }, { push = true, reload = false } = {}) {
   const mine = ++av.seq;
   cancelTrace(); // a pending trace must not cover this view
   const r = d.getRange() || {};
   const range = { from: String(r.from || ""), to: String(r.to || "") };
-  const svc = normService(service);
-  const key = JSON.stringify([name, svc, range.from, range.to]);
+  const app = normApp(wanted);
+  const key = JSON.stringify([name, app, range.from, range.to]);
   let data = !reload && av.data && av.key === key ? av.data : null;
   if (!data) {
-    const path = "/api/aggregate?name=" + enc(name) + "&service=" + enc(svc) + "&from=" + enc(range.from) + "&to=" + enc(range.to);
+    const path = "/api/aggregate?name=" + enc(name) + "&app=" + enc(app) + "&from=" + enc(range.from) + "&to=" + enc(range.to);
     try {
       data = await d.api("GET", path);
     } catch (err) {
@@ -179,7 +180,7 @@ export async function openAggregate({ name, service }, { push = true, reload = f
   av.data = data;
   av.key = key;
   av.name = name;
-  av.service = svc;
+  av.app = app;
   av.range = range;
   kidsOf = new Map();
   for (const n of data.nodes || []) {
@@ -279,14 +280,14 @@ function renderAgg() {
   name.title = "operation (root span name)";
   head.append(name);
   // The scope: what the numbers are over, so they are not read as the
-  // results' service or a range the sidebar no longer shows.
+  // results' app or a range the sidebar no longer shows.
   const scope = (label, value, title) => {
     const s = d.el("span", "agg-scope");
     s.append(d.el("span", "muted", label + " "), d.el("span", "", value));
     s.title = title;
     return s;
   };
-  head.append(scope("service", av.service === "*" ? "all" : av.service, "the service whose root spans are merged"));
+  head.append(scope("app", av.app === "*" ? "all" : av.app, "the app whose root spans are merged"));
   head.append(scope("range", (av.range.from || "…") + " → " + (av.range.to || "…"),
     (data.from || "start") + " → " + (data.to || "end") + "\nfollows the sidebar's From and To"));
   const count = data.capped
@@ -353,8 +354,8 @@ function aggRow(n, guides, N) {
     name.append(d.el("span", "tw-pad"));
   }
   const label = d.el("span", "tr-label", n.name || "");
-  const svcs = n.services || [];
-  label.title = (n.name || "") + (svcs.length ? "\n" + svcs.join(", ") : "") + (n.type ? "\n" + n.type : "");
+  const apps = n.apps || [];
+  label.title = (n.name || "") + (apps.length ? "\n" + apps.join(", ") : "") + (n.type ? "\n" + n.type : "");
   name.append(label);
   if (n.slowest && n.slowest.traceId) {
     const a = d.el("a", "agg-slowest", "slowest " + fmtMs(n.slowest.durationMs || 0));

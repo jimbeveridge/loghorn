@@ -91,7 +91,7 @@ A trace shown as a tree of timed bars. Design and the deferred list (flame graph
 
 Every trace of one operation merged into one tree. Design and the deferred list (flame graph, trace diff, keyboard navigation, entry from grouped views and the rest) are in `docs/superpowers/specs/2026-11-21-trace-aggregate-design.md`.
 
-- **Opening.** In Spans mode, `∑` after the name of a root span in the table; `Aggregate this operation` in the waterfall; or a deep link `/?q=<json>&agg=<name>&aggsvc=<service>`. Close (or Esc) goes back to where you came from.
+- **Opening.** In Spans mode, `∑` after the name of a root span in the table; `Aggregate this operation` in the waterfall; or a deep link `/?q=<json>&agg=<name>&aggapp=<app>`. Close (or Esc) goes back to where you came from.
 - **Range and cap.** Aggregates the page's range, the 1000 most recent traces. The header says `N of M traces (capped, most recent)` when it cuts.
 - **Rows.** One row per span name at each path below the root: traces holding it, calls per trace, p50, p95, total and self time as shares of the operation, errors, and a bar.
 - **Slowest.** `slowest <duration>` opens the slowest trace holding that span, with the span selected; Back returns to the aggregate.

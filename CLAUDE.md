@@ -49,9 +49,10 @@
 - gRPC exporters retry `Unavailable` for about a minute. An e2e test child
   that may hit the wrong port (or a closed one) needs a bounded context, or
   the test waits out the retries.
-- The web handler maps an empty query service to `default`, and records from
-  `run` carry the run's service, so a hand-written `/?q=` that should see
-  them needs `"service":"*"` (or the service).
+- The web handler maps an empty query app to `default`, and records from
+  `run` carry the run's app, so a hand-written `/?q=` that should see them
+  needs `"app":"*"` (or the app). The old `"service"` key and `?service=`
+  are still read for one release.
 - The page's default mode is Spans: a `/?q=` with no `source` opens Spans,
   so a hand-written log query needs `"source":"log"`.
 
@@ -101,11 +102,11 @@
 - Every async loader in `app.js` (`loadKinds`, `loadPins`, `loadSchema`,
   `runQuery`) takes a sequence number and drops its answer when a newer call
   superseded it, and its callers bail out on a superseded load. A new loader
-  must do the same, or a slow answer for the previous service or range
+  must do the same, or a slow answer for the previous app or range
   overwrites the current state.
-- Pins, favorites and field settings belong to the selected service. Read
-  and write them for `state.service` only. Under All (`*`) they are
-  read-only, and the page skips per-service writes.
+- Pins, favorites and field settings belong to the selected app. Read and
+  write them for `state.app` only. Under All (`*`) they are read-only, and
+  the page skips per-app writes.
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
   `XDG_CONFIG_HOME` is unset).
@@ -120,7 +121,7 @@
   shares the page's module instance.
 - In Spans mode the stream `*` (`ALL_KINDS`, `record.AllStreams`) is every
   span kind at once; the Heatmap view selects it on entry. It is not the
-  service `*` (All services), and pins never accept it.
+  app `*` (All apps), and pins never accept it.
 - A heatmap cell's list narrows with `Query.Cell` (`from <= time < to`,
   `lo <= duration_ms < hi` on the raw number), not with range + filters:
   `Range.To` is inclusive, so a span on a bucket edge would land in two
@@ -135,8 +136,8 @@
   any show, hide or URL write, or the breadcrumb, back labels and sidebar
   lock go stale. Close through `nav.back()`, never `history.back()` directly.
 - The demo loads spans with `-spans FILE` (lines as in serve's
-  `loghorn.traces.jsonl`); the Spans stream list stays empty until a
-  service is selected.
+  `loghorn.traces.jsonl`); the Spans stream list stays empty until an app
+  is selected.
 - Table and graph groups that tie order by count descending, then by the
   group key's text: a timestamp group sorts by its RFC 3339 string, not by
   time.

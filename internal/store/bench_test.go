@@ -96,19 +96,19 @@ func TestSpeedAtScale(t *testing.T) {
 	queries := func(s *Store, label string) {
 		run := func(name string, q query.Query) {
 			src, _ := record.ParseSource(q.Source)
-			sch, err := s.Schema(q.Service, src)
+			sch, err := s.Schema(q.App, src)
 			if err != nil {
 				t.Fatal(err)
 			}
 			sch = schema.Effective(sch, nil)
 			measure(label+" "+name, func() error { _, err := s.Query(context.Background(), sch, q, now); return err })
 		}
-		run("samples", query.Query{Service: "*"})
-		run("samples filter+sort", query.Query{Service: "*", Filters: []query.Filter{{Field: "httpRequest.status", Op: ">=", Values: []string{"400"}}}, Sort: query.Sort{Field: "bytes", Desc: true}})
-		run("search", query.Query{Service: "*", Search: "user 4242"})
-		run("table p95 by status", query.Query{Service: "*", View: "table", GroupBy: []string{"httpRequest.status"}, Aggregates: []query.Aggregate{{Op: "p95", Field: "httpRequest.latency"}, {Op: "error_rate"}}})
-		run("graph auto by severity", query.Query{Service: "*", View: "graph", GroupBy: []string{"severity"}})
-		run("heatmap spans", query.Query{Source: "otel", Service: "*", View: "heatmap"})
+		run("samples", query.Query{App: "*"})
+		run("samples filter+sort", query.Query{App: "*", Filters: []query.Filter{{Field: "httpRequest.status", Op: ">=", Values: []string{"400"}}}, Sort: query.Sort{Field: "bytes", Desc: true}})
+		run("search", query.Query{App: "*", Search: "user 4242"})
+		run("table p95 by status", query.Query{App: "*", View: "table", GroupBy: []string{"httpRequest.status"}, Aggregates: []query.Aggregate{{Op: "p95", Field: "httpRequest.latency"}, {Op: "error_rate"}}})
+		run("graph auto by severity", query.Query{App: "*", View: "graph", GroupBy: []string{"severity"}})
+		run("heatmap spans", query.Query{Source: "otel", App: "*", View: "heatmap"})
 		measure(label+" apps", func() error { s.Apps("log", time.Time{}, time.Time{}); return nil })
 		measure(label+" schema (cache cold)", func() error { s.cache = map[[2]string]cached{}; _, err := s.Schema("*", "log"); return err })
 		measure(label+" trace", func() error { s.TraceRecords(fmt.Sprintf("%032x", 1000)); return nil })
@@ -118,7 +118,7 @@ func TestSpeedAtScale(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if _, ok := trace.Aggregate(recs, trace.AggOptions{Name: "op0", Service: service, From: from, To: to}); !ok {
+				if _, ok := trace.Aggregate(recs, trace.AggOptions{Name: "op0", App: service, From: from, To: to}); !ok {
 					return fmt.Errorf("no op0 roots")
 				}
 				return nil

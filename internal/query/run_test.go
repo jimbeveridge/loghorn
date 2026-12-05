@@ -447,7 +447,7 @@ func TestFiltersBySource(t *testing.T) {
 	}
 }
 
-func TestServiceFilter(t *testing.T) {
+func TestAppFilter(t *testing.T) {
 	a := rec(1, t0, "x")
 	a.AppKey = "a"
 	b := rec(2, t0, "x")
@@ -455,7 +455,7 @@ func TestServiceFilter(t *testing.T) {
 	recs := []record.Record{a, b}
 	s := sch(schema.Field{Path: "x", Type: schema.TString})
 	for svc, want := range map[string][]int{"a": {1}, "b": {2}, "*": {1, 2}, "": {1, 2}} {
-		got := seqs(run(t, recs, s, Query{Service: svc}))
+		got := seqs(run(t, recs, s, Query{App: svc}))
 		sort.Ints(got)
 		eq(t, got, want)
 	}

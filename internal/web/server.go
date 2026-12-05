@@ -41,7 +41,7 @@ const maxBody = 1 << 20
 // Options configures the handler.
 type Options struct {
 	Store *store.Store
-	// ConfigBase holds the per-service config: <ConfigBase>/services/<key>/
+	// ConfigBase holds the per-app config: <ConfigBase>/services/<key>/
 	// (svcconf.Dir) with pins, favorites and field settings.
 	ConfigBase string
 	Now        func() time.Time // nil means time.Now
@@ -185,46 +185,57 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// allServices is the service value that means every service (read only).
-const allServices = "*"
+// allApps is the app value that means every app (read only).
+const allApps = "*"
 
-// serviceParam is ?service=, with "" meaning record.DefaultApp.
-func serviceParam(r *http.Request) string {
-	return orDefault(r.URL.Query().Get("service"))
+// rawAppParam is ?app=, else the old ?service= (kept for one release, for
+// old links and clients); "" when neither is given.
+func rawAppParam(r *http.Request) string {
+	q := r.URL.Query()
+	if q.Has("app") {
+		return q.Get("app")
+	}
+	return q.Get("service")
 }
 
-func orDefault(svc string) string {
-	if svc == "" {
+// appParam is ?app= (or the old ?service=), with "" meaning
+// record.DefaultApp.
+func appParam(r *http.Request) string {
+	return orDefault(rawAppParam(r))
+}
+
+func orDefault(app string) string {
+	if app == "" {
 		return record.DefaultApp
 	}
-	return svc
+	return app
 }
 
-// saveService is the ?service= a write applies to. All services can't be
-// written: it writes a 400 and returns false.
-func saveService(w http.ResponseWriter, r *http.Request) (string, bool) {
-	svc := serviceParam(r)
-	if svc == allServices {
-		writeError(w, http.StatusBadRequest, "Choose a service to save")
+// saveApp is the ?app= a write applies to. All apps can't be written: it
+// writes a 400 and returns false.
+func saveApp(w http.ResponseWriter, r *http.Request) (string, bool) {
+	app := appParam(r)
+	if app == allApps {
+		writeError(w, http.StatusBadRequest, "Choose an app to save")
 		return "", false
 	}
-	return svc, true
+	return app, true
 }
 
-// readService is the ?service= of a read that is per service only (pins,
-// favorites); the page asks each service in turn for all of them.
-func readService(w http.ResponseWriter, r *http.Request) (string, bool) {
-	svc := serviceParam(r)
-	if svc == allServices {
-		writeError(w, http.StatusBadRequest, "choose a service")
+// readApp is the ?app= of a read that is per app only (pins, favorites);
+// the page asks each app in turn for all of them.
+func readApp(w http.ResponseWriter, r *http.Request) (string, bool) {
+	app := appParam(r)
+	if app == allApps {
+		writeError(w, http.StatusBadRequest, "choose an app")
 		return "", false
 	}
-	return svc, true
+	return app, true
 }
 
-// svcDir is the config directory of one service (never allServices).
-func (s *server) svcDir(svc string) string {
-	return svcconf.Dir(s.o.ConfigBase, svc)
+// appDir is the config directory of one app (never allApps).
+func (s *server) appDir(app string) string {
+	return svcconf.Dir(s.o.ConfigBase, app)
 }
 
 // timePtr is nil for the zero time, so JSON shows null rather than year 1.
@@ -280,12 +291,12 @@ type countJSON struct {
 	Count int    `json:"count"`
 }
 
-type serviceCountJSON struct {
+type appCountJSON struct {
 	Key   string `json:"key"`
 	Count int    `json:"count"`
 }
 
-// kinds counts the records of every service, for one source, within the
+// kinds counts the records of every app, for one source, within the
 // ?from=&to= range (query range values). Its kinds list is always empty:
 // records have no kinds since schema v2.
 func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
@@ -305,11 +316,11 @@ func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := struct {
-		Kinds    []countJSON        `json:"kinds"`
-		Services []serviceCountJSON `json:"services"`
-	}{[]countJSON{}, make([]serviceCountJSON, 0, len(sc))}
+		Kinds []countJSON    `json:"kinds"`
+		Apps  []appCountJSON `json:"apps"`
+	}{[]countJSON{}, make([]appCountJSON, 0, len(sc))}
 	for _, c := range sc {
-		out.Services = append(out.Services, serviceCountJSON{c.Name, c.Count})
+		out.Apps = append(out.Apps, appCountJSON{c.Name, c.Count})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -319,11 +330,11 @@ type pinsJSON struct {
 }
 
 func (s *server) getPins(w http.ResponseWriter, r *http.Request) {
-	svc, ok := readService(w, r)
+	app, ok := readApp(w, r)
 	if !ok {
 		return
 	}
-	pins, err := svcconf.LoadPins(s.svcDir(svc))
+	pins, err := svcconf.LoadPins(s.appDir(app))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -331,10 +342,10 @@ func (s *server) getPins(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, pinsJSON{pins})
 }
 
-// putPins replaces the service's pins and returns them as saved (sources
+// putPins replaces the app's pins and returns them as saved (sources
 // normalised, duplicates dropped).
 func (s *server) putPins(w http.ResponseWriter, r *http.Request) {
-	svc, ok := saveService(w, r)
+	app, ok := saveApp(w, r)
 	if !ok {
 		return
 	}
@@ -343,7 +354,7 @@ func (s *server) putPins(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad pins: "+err.Error())
 		return
 	}
-	dir := s.svcDir(svc)
+	dir := s.appDir(app)
 	s.writeMu.Lock()
 	err := svcconf.SavePins(dir, body.Pins)
 	var pins []svcconf.Pin
@@ -361,20 +372,20 @@ func (s *server) putPins(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// effective returns the effective schema of source's records within service
-// svc: the inferred schema (cached by the store until the data changes) with
-// the service's saved field settings applied. For allServices it infers over
-// every service and applies no saved settings. source must already be
+// effective returns the effective schema of source's records within app:
+// the inferred schema (cached by the store until the data changes) with the
+// app's saved field settings applied. For allApps it infers over every app
+// and applies no saved settings. source must already be
 // parsed (record.ParseSource).
-func (s *server) effective(svc, source string) (schema.Schema, error) {
-	inferred, err := s.o.Store.Schema(svc, source)
+func (s *server) effective(app, source string) (schema.Schema, error) {
+	inferred, err := s.o.Store.Schema(app, source)
 	if err != nil {
 		return schema.Schema{}, err
 	}
-	if svc == allServices {
+	if app == allApps {
 		return schema.Effective(inferred, nil), nil
 	}
-	saved, err := schema.LoadFields(s.svcDir(svc), source)
+	saved, err := schema.LoadFields(s.appDir(app), source)
 	if err != nil {
 		return schema.Schema{}, err
 	}
@@ -399,7 +410,7 @@ func (s *server) getSchema(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sch, err := s.effective(serviceParam(r), src)
+	sch, err := s.effective(appParam(r), src)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -414,7 +425,7 @@ func (s *server) getSchema(w http.ResponseWriter, r *http.Request) {
 	}{sch, ops})
 }
 
-// putSchema merges the body's fields, by path, into the service's saved
+// putSchema merges the body's fields, by path, into the app's saved
 // field settings for the source; other saved fields are kept. Field
 // settings apply to every kind of the source.
 func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
@@ -422,7 +433,7 @@ func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	svc, ok := saveService(w, r)
+	app, ok := saveApp(w, r)
 	if !ok {
 		return
 	}
@@ -434,7 +445,7 @@ func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeMu.Lock()
-	path, err := schema.MergeFields(s.svcDir(svc), src, body.Fields)
+	path, err := schema.MergeFields(s.appDir(app), src, body.Fields)
 	s.writeMu.Unlock()
 	if err != nil {
 		writeError(w, saveStatus(err), err.Error())
@@ -475,8 +486,8 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source %q", q.Source))
 		return
 	}
-	q.Service = orDefault(q.Service)
-	sch, err := s.effective(q.Service, src)
+	q.App = orDefault(q.App)
+	sch, err := s.effective(q.App, src)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -539,7 +550,7 @@ func writeExport(w http.ResponseWriter, f export.Format, res *query.Result, sch 
 }
 
 // trace answers GET /api/trace?trace=<id>&span=<id>: the tree of one trace
-// over every service's records. trace wins; with only span, the trace of that
+// over every app's records. trace wins; with only span, the trace of that
 // span is found first.
 func (s *server) trace(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -576,9 +587,10 @@ func (s *server) trace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
-// aggregate answers GET /api/aggregate?name=&service=&from=&to=: the merge of
-// the traces whose operation root span is named name. service ("" or "*": all)
-// restricts the roots only; from/to are query range values.
+// aggregate answers GET /api/aggregate?name=&app=&from=&to=: the merge of
+// the traces whose operation root span is named name. app ("" or "*": all;
+// the old ?service= is read too) restricts the roots only; from/to are query
+// range values.
 func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	name := q.Get("name")
@@ -596,13 +608,13 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	svc := q.Get("service")
-	recs, err := s.o.Store.AggregateRecords(name, svc, from, to)
+	app := rawAppParam(r)
+	recs, err := s.o.Store.AggregateRecords(name, app, from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, Service: svc, From: from, To: to})
+	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, App: app, From: from, To: to})
 	if !ok {
 		writeError(w, http.StatusNotFound, "no root spans with that name in range")
 		return
@@ -676,11 +688,11 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
-	svc, ok := readService(w, r)
+	app, ok := readApp(w, r)
 	if !ok {
 		return
 	}
-	favs, err := favorites.Load(s.svcDir(svc))
+	favs, err := favorites.Load(s.appDir(app))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -689,9 +701,9 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 }
 
 // putFavorite stores the body (a query.Query) under the path's name, in the
-// ?service= favorites (the query's own service is not saved).
+// ?app= favorites (the query's own app is not saved).
 func (s *server) putFavorite(w http.ResponseWriter, r *http.Request) {
-	svc, ok := saveService(w, r)
+	app, ok := saveApp(w, r)
 	if !ok {
 		return
 	}
@@ -702,7 +714,7 @@ func (s *server) putFavorite(w http.ResponseWriter, r *http.Request) {
 	}
 	f := favorites.Favorite{Name: r.PathValue("name"), Query: q}
 	s.writeMu.Lock()
-	err := favorites.Put(s.svcDir(svc), f, r.URL.Query().Get("overwrite") == "1")
+	err := favorites.Put(s.appDir(app), f, r.URL.Query().Get("overwrite") == "1")
 	s.writeMu.Unlock()
 	switch {
 	case errors.Is(err, favorites.ErrExists):
@@ -717,13 +729,13 @@ func (s *server) putFavorite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) deleteFavorite(w http.ResponseWriter, r *http.Request) {
-	svc, ok := saveService(w, r)
+	app, ok := saveApp(w, r)
 	if !ok {
 		return
 	}
 	name := r.PathValue("name")
 	s.writeMu.Lock()
-	err := favorites.Delete(s.svcDir(svc), name)
+	err := favorites.Delete(s.appDir(app), name)
 	s.writeMu.Unlock()
 	switch {
 	case errors.Is(err, favorites.ErrNotFound):

@@ -7,7 +7,7 @@ import (
 )
 
 // adopt moves every ended run recorded while serve was down into the store and
-// loghorn.log, through a recorder with that run's input settings and service,
+// loghorn.log, through a recorder with that run's input settings and app,
 // then deletes its folder. A run still writing is left for a later call.
 func (s *Server) adopt() {
 	list, err := incoming.List(s.o.DataDir)
@@ -24,18 +24,18 @@ func (s *Server) adopt() {
 			in = s.o.Config.Input
 		}
 		rec := recorder.New(recorder.Options{
-			Sink: taggedSink(s.sink, p.Meta.Service, p.Meta.RunID), Store: s.st, Input: in, Service: p.Meta.Service,
+			Sink: taggedSink(s.sink, p.Meta.App, p.Meta.RunID), Store: s.st, Input: in, App: p.Meta.App,
 			RunID: p.Meta.RunID,
 		})
 		n := 0
 		err := incoming.Adopt(p, func(line []byte) {
-			rec.Line(tagRecord(line, p.Meta.Service, p.Meta.RunID))
+			rec.Line(tagRecord(line, p.Meta.App, p.Meta.RunID))
 			n++
 		}, s.spanFn)
 		if err != nil {
 			s.logf("adopting run %s: %v", p.Meta.RunID, err)
 			continue
 		}
-		s.logf("adopted run %s (%s, %d records) recorded while serve was down", p.Meta.RunID, p.Meta.Service, n)
+		s.logf("adopted run %s (%s, %d records) recorded while serve was down", p.Meta.RunID, p.Meta.App, n)
 	}
 }

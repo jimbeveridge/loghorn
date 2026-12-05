@@ -24,7 +24,7 @@ type Options struct {
 	Live            bool                // stamp store records with arrival time (false for replays)
 	Alert           func(e entry.Entry) // called with each stored important entry; nil = none
 	DedupeAfterOTLP bool                // once an OTLP record arrives, stop storing input lines that are JSON objects
-	Service         string              // service of stored records that don't name their own; "" = the store's fallback
+	App             string              // app key of stored records that don't name their own; "" = the store's fallback
 	// RunID is the run of stored plain-text records (lines that aren't a
 	// JSON object), which can't name it themselves; "" = none. Only the
 	// stored record gets it: Sink still gets the line unchanged.
@@ -102,7 +102,7 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 		}
 		if rc, ok := record.Normalize(e, r.o.Input); ok {
 			if rc.AppKey == "" {
-				rc.AppKey = r.o.Service
+				rc.AppKey = r.o.App
 			}
 			if _, has := rc.Fields[record.RunIDField]; !has && e.JSON == nil && r.o.RunID != "" {
 				rc.Fields[record.RunIDField] = r.o.RunID

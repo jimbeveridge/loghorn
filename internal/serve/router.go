@@ -16,7 +16,7 @@ import (
 const idleRun = 10 * time.Minute
 
 // router sends each arriving record through the right recorder: a run's lines
-// through that run's own (its input settings, its service), OTLP logs through
+// through that run's own (its input settings, its app), OTLP logs through
 // the general one. A run whose command also sends OTLP gets the dedupe today's
 // wrapper had: once OTLP with its run id arrives, its JSON stdout lines are no
 // longer stored.
@@ -71,7 +71,7 @@ func (r *router) recorderFor(l otlp.RunLine) *recorder.Recorder {
 	}
 	rec := recorder.New(recorder.Options{
 		Sink: taggedSink(r.sink, l.Service, l.RunID), Store: r.st, Input: in, Live: true, Now: r.now,
-		DedupeAfterOTLP: true, Service: l.Service, RunID: l.RunID,
+		DedupeAfterOTLP: true, App: l.Service, RunID: l.RunID,
 	})
 	if _, ok := r.marked[l.RunID]; ok {
 		rec.MarkOTLP()

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 )
 
 func meta(id, svc string, started time.Time) Meta {
-	return Meta{RunID: id, Service: svc, Input: config.Default().Input, Started: started}
+	return Meta{RunID: id, App: svc, Input: config.Default().Input, Started: started}
 }
 
 func TestCreateListAdopt(t *testing.T) {
@@ -31,7 +32,7 @@ func TestCreateListAdopt(t *testing.T) {
 		t.Fatalf("List = %+v, %v", list, err)
 	}
 	p := list[0]
-	if !p.Locked || p.Meta.RunID != "r1" || p.Meta.Service != "api" || !p.Meta.Started.Equal(t0) {
+	if !p.Locked || p.Meta.RunID != "r1" || p.Meta.App != "api" || !p.Meta.Started.Equal(t0) {
 		t.Fatalf("pending = %+v", p)
 	}
 	var locked *logfile.LockedError
@@ -99,7 +100,7 @@ func TestAdoptMissingMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := List(data)
-	if err != nil || len(list) != 1 || list[0].Meta.RunID != "orphan" || list[0].Meta.Service != "" {
+	if err != nil || len(list) != 1 || list[0].Meta.RunID != "orphan" || list[0].Meta.App != "" {
 		t.Fatalf("List = %+v, %v", list, err)
 	}
 	var got []string
@@ -166,5 +167,35 @@ func TestAdoptMovesFolderFirst(t *testing.T) {
 		if n == "r1" {
 			t.Fatalf("incoming/r1 still present during adoption: %v", during)
 		}
+	}
+}
+
+func TestMetaReadsOldFile(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, Dir, "old")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"runId":"old","service":"shop-api","input":{},"started":"2026-11-23T08:12:00Z"}`
+	if err := os.WriteFile(filepath.Join(dir, metaName), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := List(data)
+	if err != nil || len(list) != 1 || list[0].Meta.App != "shop-api" {
+		t.Fatalf("List = %+v, %v; want App shop-api", list, err)
+	}
+
+	logs, spans, err := Create(data, meta("new", "mail-worker", time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs.Close()
+	spans.Close()
+	b, err := os.ReadFile(filepath.Join(data, Dir, "new", metaName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"service":"mail-worker"`) || strings.Contains(string(b), `"app"`) {
+		t.Fatalf("run.json = %s; want the app under \"service\"", b)
 	}
 }

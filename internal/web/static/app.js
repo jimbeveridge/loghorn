@@ -17,7 +17,7 @@ const DEFAULT_FROM = "this-run";
 export const state = {
   stream: "",
   source: "otel", // the mode: "otel" (Spans, the default) or "log" (Logs); `stream` is one of its kinds
-  service: "", // the service key, "*" for all; "" until loadSession chooses one
+  app: "", // the app key, "*" for all; "" until loadSession chooses one
   range: { from: DEFAULT_FROM, to: "now" },
   filters: [],
   search: "",
@@ -49,14 +49,15 @@ const MAX_GRAPH_TOP = 50; // the server draws at most this many series
 const stackable = (plot) => !plot || plot.op === "count" || plot.op === "sum";
 
 let session = null;
-let kinds = []; // last /api/kinds answer: [{name, count}] of state.service, by count
-let services = []; // [{key, count}] of every service in the interval
+let kinds = []; // last /api/kinds answer: [{name, count}] of state.app, by count
+let apps = []; // [{key, count}] of every app in the interval
 let kindsOpen = false; // the kind list's More is expanded
 let started = false; // the first refresh has checked the URL's kind
 
-const ALL_SERVICES = "*";
+const ALL_APPS = "*";
 export const ALL_KINDS = "*"; // the stream of every span kind at once (Spans mode only)
-const SERVICE_KEY = "loghorn.service"; // localStorage: the last service chosen
+const APP_KEY = "loghorn.app"; // localStorage: the last app chosen
+const OLD_APP_KEY = "loghorn.service"; // read once as a fallback (one release)
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
 const TOP_KINDS = 10;
 let lastResult = null;
@@ -82,7 +83,7 @@ function clearError() {
   $("error").textContent = "";
 }
 
-// The page shows a wait cursor while a server call is out (stream, service
+// The page shows a wait cursor while a server call is out (stream, app
 // and view changes, queries, traces). It appears after BUSY_DELAY_MS so a
 // quick call doesn't flicker, and clears only after the caller has drawn the
 // answer: the count drops in a later task, behind the caller's continuation.
@@ -369,25 +370,25 @@ function firstLine(text) {
 // ---- URL state ----
 
 // streamKey identifies the current stream: the same name can exist as a log
-// stream and as a span stream, and in several services.
+// stream and as a span stream, and in several apps.
 function streamKey() {
-  return state.service + "|" + state.source + ":" + state.stream;
+  return state.app + "|" + state.source + ":" + state.stream;
 }
 
-// svcParam is the &service= query parameter of the selected service.
-function svcParam() {
-  return "&service=" + encodeURIComponent(state.service);
+// appParam is the &app= query parameter of the selected app.
+function appParam() {
+  return "&app=" + encodeURIComponent(state.app);
 }
 
-// withSvc appends the selected service to an endpoint path.
-function withSvc(path) {
-  return path.includes("?") ? path + svcParam() : path + "?" + svcParam().slice(1);
+// withApp appends the selected app to an endpoint path.
+function withApp(path) {
+  return path.includes("?") ? path + appParam() : path + "?" + appParam().slice(1);
 }
 
 // schemaURL is the schema endpoint for one (stream, source) of the selected
-// service.
+// app.
 function schemaURL(stream, source) {
-  return "/api/schema?stream=" + encodeURIComponent(stream) + "&source=" + encodeURIComponent(source) + svcParam();
+  return "/api/schema?stream=" + encodeURIComponent(stream) + "&source=" + encodeURIComponent(source) + appParam();
 }
 
 function saveURL() {
@@ -396,7 +397,7 @@ function saveURL() {
   const full = Object.assign({}, state);
   // A missing source means otel (Spans), so only log is written.
   if (full.source !== "log") delete full.source;
-  if (!full.service) delete full.service;
+  if (!full.app) delete full.app;
   const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + traceURLParams() + aggURLParams();
   // history.state marks an entry the trace or aggregate view pushed; keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
@@ -409,7 +410,10 @@ function applyQuery(q) {
   Object.assign(state, q);
   state.stream = typeof q.stream === "string" ? q.stream : "";
   state.source = q.source === "log" ? "log" : "otel";
-  state.service = typeof q.service === "string" ? q.service : "";
+  // An old link names the app "service" (read for one release); saveURL
+  // then writes it back as app.
+  state.app = typeof q.app === "string" ? q.app : typeof q.service === "string" ? q.service : "";
+  delete state.service;
   state.search = typeof q.search === "string" ? q.search : "";
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
@@ -482,7 +486,7 @@ const TO_PRESETS = ["now"];
 
 function syncBar() {
   syncMode();
-  renderServices();
+  renderApps();
   renderKindList();
   syncRangeControl("from", state.range.from || DEFAULT_FROM, FROM_PRESETS);
   syncRangeControl("to", state.range.to || "now", TO_PRESETS);
@@ -552,7 +556,7 @@ function wireBar() {
   for (const b of document.querySelectorAll("#sb-mode [data-source]")) {
     b.addEventListener("click", () => setMode(b.dataset.source));
   }
-  $("service").addEventListener("change", () => setService($("service").value));
+  $("app").addEventListener("change", () => setApp($("app").value));
   $("kind-more").addEventListener("click", () => {
     kindsOpen = !kindsOpen;
     if (!kindsOpen) $("kind-filter").value = "";
@@ -682,10 +686,10 @@ let listSeq = 0; // the list load in progress; an older answer is dropped
 const heatCount = (h, ti, bi) => ((h.counts && h.counts[ti]) || [])[bi] || 0;
 
 // heatKey is what decides the heatmap's cells: a query that changes any of
-// it (range, filters, search, bucket, stream, service) clears the selection.
+// it (range, filters, search, bucket, stream, app) clears the selection.
 function heatKey() {
-  const { source, service, stream, range, filters, search, bucket } = state;
-  return JSON.stringify({ source, service, stream, range, filters, search, bucket });
+  const { source, app, stream, range, filters, search, bucket } = state;
+  return JSON.stringify({ source, app, stream, range, filters, search, bucket });
 }
 
 // findHeatCell is the {ti, bi} of h with bucket start and band edges c, or
@@ -843,14 +847,14 @@ function linkGroupedNames(result) {
 }
 
 // narrowToGroup adds the filter name = <name> (and service.name = <svc>
-// when the service is not already narrowed) and lists the spans, keeping
-// the cell selection.
+// when neither the app nor service.name is already narrowed) and lists
+// the spans, keeping the cell selection.
 function narrowToGroup(name, svc) {
   const has = (field, value) => state.filters.some((f) => f.field === field && f.op === "=" &&
     Array.isArray(f.values) && f.values.length === 1 && String(f.values[0]) === value);
   const add = [];
   if (!has("name", name)) add.push({ field: "name", op: "=", values: [name] });
-  const narrowed = state.service !== ALL_SERVICES || state.filters.some((f) => f.field === "service.name");
+  const narrowed = state.app !== ALL_APPS || state.filters.some((f) => f.field === "service.name");
   if (svc && !narrowed) add.push({ field: "service.name", op: "=", values: [svc] });
   state.filters = state.filters.concat(add);
   rebuildTriples();
@@ -949,67 +953,67 @@ async function loadSession() {
   $("empty").hidden = !none;
   $("results").hidden = none;
   $("results-head").hidden = none;
-  await chooseService();
+  await chooseApp();
 }
 
-// ---- mode, service and kind list ----
+// ---- mode, app and kind list ----
 
-function storedService() {
+function storedApp() {
   try {
-    return localStorage.getItem(SERVICE_KEY) || "";
+    return localStorage.getItem(APP_KEY) || localStorage.getItem(OLD_APP_KEY) || "";
   } catch {
     return "";
   }
 }
 
-function storeService(svc) {
+function storeApp(app) {
   try {
-    localStorage.setItem(SERVICE_KEY, svc);
+    localStorage.setItem(APP_KEY, app);
   } catch {
-    // the last service is a per-browser convenience only
+    // the last app is a per-browser convenience only
   }
 }
 
-// kindsURL is the /api/kinds request of the mode and range for service svc.
-function kindsURL(svc) {
-  return "/api/kinds?source=" + encodeURIComponent(state.source) + "&service=" + encodeURIComponent(svc) +
+// kindsURL is the /api/kinds request of the mode and range for one app.
+function kindsURL(app) {
+  return "/api/kinds?source=" + encodeURIComponent(state.source) + "&app=" + encodeURIComponent(app) +
     "&from=" + encodeURIComponent(state.range.from || DEFAULT_FROM) + "&to=" + encodeURIComponent(state.range.to || "now");
 }
 
-// chooseService picks the service when the URL named none: with exactly one
-// service in the interval, that one; else the last one used in this browser;
+// chooseApp picks the app when the URL named none: with exactly one
+// app in the interval, that one; else the last one used in this browser;
 // else the one with the most records. With no records and nothing stored the
 // choice waits for the next refresh.
-async function chooseService() {
-  if (state.service) return;
-  const data = await api("GET", kindsURL(ALL_SERVICES));
-  const svcs = Array.isArray(data.services) ? data.services : [];
-  if (svcs.length === 1) {
-    state.service = svcs[0].key;
+async function chooseApp() {
+  if (state.app) return;
+  const data = await api("GET", kindsURL(ALL_APPS));
+  const appList = Array.isArray(data.apps) ? data.apps : [];
+  if (appList.length === 1) {
+    state.app = appList[0].key;
     return;
   }
-  const top = svcs.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
-  state.service = storedService() || (top ? top.key : "");
+  const top = appList.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
+  state.app = storedApp() || (top ? top.key : "");
 }
 
 let kindsSeq = 0;
 
-// loadKinds fetches the kind and service counts of the mode, service and
-// range, and redraws the service selector and the kind list. It returns false
+// loadKinds fetches the kind and app counts of the mode, app and
+// range, and redraws the app selector and the kind list. It returns false
 // when a newer call superseded this one (its answer is dropped).
 async function loadKinds() {
   const mine = ++kindsSeq;
-  const data = await api("GET", kindsURL(state.service));
+  const data = await api("GET", kindsURL(state.app));
   if (mine !== kindsSeq) return false;
   kinds = Array.isArray(data.kinds) ? data.kinds : [];
-  services = Array.isArray(data.services) ? data.services : [];
+  apps = Array.isArray(data.apps) ? data.apps : [];
   try {
     await loadPins();
   } catch (err) {
     showError(err.message);
   }
   if (mine !== kindsSeq) return false;
-  renderServices();
+  renderApps();
   renderKindList();
   return true;
 }
@@ -1056,22 +1060,22 @@ function syncMode() {
   }
 }
 
-// renderServices lists All, then the services in the interval by count. A
-// selected service with no records in the interval stays listed.
-function renderServices() {
-  const sel = $("service");
+// renderApps lists All, then the apps in the interval by count. A
+// selected app with no records in the interval stays listed.
+function renderApps() {
+  const sel = $("app");
   sel.replaceChildren();
   const all = el("option", "", "All");
-  all.value = ALL_SERVICES;
+  all.value = ALL_APPS;
   sel.append(all);
-  const byCount = services.slice().sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const byCount = apps.slice().sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   for (const s of byCount) {
     const o = el("option", "", s.key + " (" + s.count.toLocaleString() + ")");
     o.value = s.key;
     sel.append(o);
   }
-  const cur = state.service || ALL_SERVICES;
-  if (cur !== ALL_SERVICES && !services.some((s) => s.key === cur)) {
+  const cur = state.app || ALL_APPS;
+  if (cur !== ALL_APPS && !apps.some((s) => s.key === cur)) {
     const o = el("option", "", cur + " (none in range)");
     o.value = cur;
     sel.append(o);
@@ -1080,52 +1084,52 @@ function renderServices() {
   syncReadOnly();
 }
 
-const NEED_SERVICE = "Choose a service to save";
+const NEED_APP = "Choose an app to save";
 
 // syncReadOnly disables the save controls under All and re-enables them for
-// one service. (Pin toggles, the column menu and the favorites list read
+// one app. (Pin toggles, the column menu and the favorites list read
 // readOnly() as they are drawn.)
 function syncReadOnly() {
   const ro = readOnly();
   for (const id of ["fav-save", "schema-save"]) {
     const b = $(id);
     b.disabled = ro;
-    if (ro) b.title = NEED_SERVICE;
+    if (ro) b.title = NEED_APP;
     else if (id === "fav-save") b.title = FAV_SAVE_TITLE;
     else b.removeAttribute("title");
   }
-  if (railTab === "favs") loadFavorites(); // the list follows the service
+  if (railTab === "favs") loadFavorites(); // the list follows the app
 }
 
-// readOnly is true under All: the union of services is shown but nothing is
-// saved, because config is per service.
-const readOnly = () => state.service === ALL_SERVICES;
+// readOnly is true under All: the union of apps is shown but nothing is
+// saved, because config is per app.
+const readOnly = () => state.app === ALL_APPS;
 
-// pins is every pin of the services on show, [{source, kind, service}]: the
-// selected service's, or under All each present service's.
+// pins is every pin of the apps on show, [{source, kind, app}]: the
+// selected app's, or under All each present app's.
 let pins = [];
-// pinCounts is, under All, the kind counts of each pinned service, keyed
-// service + "\n" + kind.
+// pinCounts is, under All, the kind counts of each pinned app, keyed
+// app + "\n" + kind.
 let pinCounts = new Map();
 let pinsSeq = 0;
 
-// loadPins loads the pins of the selected service, or under All of every
-// service present in the interval, and (under All) the counts of the pinned
-// kinds per service. A newer call supersedes an older one.
+// loadPins loads the pins of the selected app, or under All of every
+// app present in the interval, and (under All) the counts of the pinned
+// kinds per app. A newer call supersedes an older one.
 async function loadPins() {
   const mine = ++pinsSeq;
   const all = readOnly();
-  const svcs = all ? services.map((s) => s.key) : [state.service];
-  const got = await Promise.all(svcs.map(async (svc) => {
-    const r = await api("GET", "/api/pins?service=" + encodeURIComponent(svc));
-    return ((r && r.pins) || []).map((p) => ({ source: p.source, kind: p.kind, service: svc }));
+  const appList = all ? apps.map((s) => s.key) : [state.app];
+  const got = await Promise.all(appList.map(async (app) => {
+    const r = await api("GET", "/api/pins?app=" + encodeURIComponent(app));
+    return ((r && r.pins) || []).map((p) => ({ source: p.source, kind: p.kind, app }));
   }));
   const counts = new Map();
   if (all) {
-    const withPins = [...new Set(got.flat().filter((p) => p.source === state.source).map((p) => p.service))];
-    await Promise.all(withPins.map(async (svc) => {
-      const r = await api("GET", kindsURL(svc));
-      for (const k of (r && r.kinds) || []) counts.set(svc + "\n" + k.name, k.count);
+    const withPins = [...new Set(got.flat().filter((p) => p.source === state.source).map((p) => p.app))];
+    await Promise.all(withPins.map(async (app) => {
+      const r = await api("GET", kindsURL(app));
+      for (const k of (r && r.kinds) || []) counts.set(app + "\n" + k.name, k.count);
     }));
   }
   if (mine !== pinsSeq) return false;
@@ -1134,35 +1138,35 @@ async function loadPins() {
   return true;
 }
 
-// pinnedKinds is the mode's pinned kinds, listed first: {name, service}.
+// pinnedKinds is the mode's pinned kinds, listed first: {name, app}.
 function pinnedKinds() {
-  return pins.filter((p) => p.source === state.source).map((p) => ({ name: p.kind, service: p.service }));
+  return pins.filter((p) => p.source === state.source).map((p) => ({ name: p.kind, app: p.app }));
 }
 
-// togglePin pins or unpins kind name of the selected service and saves the
-// service's whole pin list.
+// togglePin pins or unpins kind name of the selected app and saves the
+// app's whole pin list.
 let pinSaves = Promise.resolve();
 
 function togglePin(name) {
   if (readOnly() || name === ALL_KINDS) return;
-  const svc = state.service;
+  const app = state.app;
   const source = state.source;
   // Saves run one after another and each builds its list when it runs, from
   // the list the previous save left, so two quick toggles both land.
   const run = async () => {
     try {
-      // The service's list is read from the server, not from the shared pins
-      // array, which after a service switch holds another service's pins.
-      const cur = await api("GET", "/api/pins?service=" + encodeURIComponent(svc));
+      // The app's list is read from the server, not from the shared pins
+      // array, which after an app switch holds another app's pins.
+      const cur = await api("GET", "/api/pins?app=" + encodeURIComponent(app));
       const list = ((cur && cur.pins) || []).map((p) => ({ source: p.source, kind: p.kind }));
       const i = list.findIndex((p) => p.source === source && p.kind === name);
       if (i >= 0) list.splice(i, 1);
       else list.push({ source, kind: name });
-      const r = await api("PUT", "/api/pins?service=" + encodeURIComponent(svc), { pins: list });
-      // Merge only while svc is on show; otherwise the next loadPins of the
-      // selected service is the source of truth.
-      if (state.service !== svc) return;
-      pins = pins.filter((p) => p.service !== svc).concat(((r && r.pins) || []).map((p) => ({ source: p.source, kind: p.kind, service: svc })));
+      const r = await api("PUT", "/api/pins?app=" + encodeURIComponent(app), { pins: list });
+      // Merge only while app is on show; otherwise the next loadPins of the
+      // selected app is the source of truth.
+      if (state.app !== app) return;
+      pins = pins.filter((p) => p.app !== app).concat(((r && r.pins) || []).map((p) => ({ source: p.source, kind: p.kind, app })));
       renderKindList();
     } catch (err) {
       showError("saving pins: " + (err.detail || err.message));
@@ -1181,7 +1185,7 @@ function kindRowExtras(row, k) {
   b.setAttribute("aria-pressed", String(on));
   if (readOnly()) {
     b.disabled = true;
-    b.title = NEED_SERVICE;
+    b.title = NEED_APP;
   } else {
     b.title = on ? "Unpin" : "Pin to the top";
   }
@@ -1201,13 +1205,13 @@ function kindRowExtras(row, k) {
 function listedKinds() {
   const counts = new Map(kinds.map((k) => [k.name, k.count]));
   const pk = pinnedKinds();
-  // Under All a pin belongs to one service, so the kind stays listed too.
+  // Under All a pin belongs to one app, so the kind stays listed too.
   const pinned = new Set(readOnly() ? [] : pk.map((p) => p.name));
   return pk.map((p) => ({
     name: p.name,
-    count: (readOnly() ? pinCounts.get(p.service + "\n" + p.name) : counts.get(p.name)) || 0,
+    count: (readOnly() ? pinCounts.get(p.app + "\n" + p.name) : counts.get(p.name)) || 0,
     pinned: true,
-    service: readOnly() ? p.service : "",
+    app: readOnly() ? p.app : "",
   })).concat(kinds.filter((k) => !pinned.has(k.name)).map((k) => ({ name: k.name, count: k.count })));
 }
 
@@ -1235,7 +1239,7 @@ function kindRow(k, sep) {
   row.setAttribute("role", "option");
   row.setAttribute("aria-selected", String(on));
   row.tabIndex = 0;
-  const label = k.label || (k.service ? k.name + " · " + k.service : k.name);
+  const label = k.label || (k.app ? k.name + " · " + k.app : k.name);
   row.title = label;
   row.append(el("span", "kind-name", label), el("span", "kind-count", k.count.toLocaleString()));
   row.addEventListener("click", () => {
@@ -1294,7 +1298,7 @@ async function selectKind(name) {
     saveURL();
     return;
   }
-  const favs = await serviceFavorites();
+  const favs = await appFavorites();
   if (state.stream !== name) return; // a newer selection took over
   state.columns = favoriteColumns(favs, name);
   if (!(await loadSchema())) return; // a newer selection took over
@@ -1340,13 +1344,13 @@ async function setMode(src) {
   selectKind(firstKind());
 }
 
-// setService switches the service, remembers it in this browser and keeps the
-// kind when the service has records of it, else selects its first kind with
+// setApp switches the app, remembers it in this browser and keeps the
+// kind when the app has records of it, else selects its first kind with
 // records.
-async function setService(svc) {
-  if (svc === state.service) return;
-  state.service = svc;
-  storeService(svc);
+async function setApp(app) {
+  if (app === state.app) return;
+  state.app = app;
+  storeApp(app);
   syncReadOnly();
   try {
     if (!(await loadKinds())) return;
@@ -1362,11 +1366,11 @@ async function setService(svc) {
   hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
-  // The columns of the previous service's favorite don't carry over.
-  const favs = await serviceFavorites();
-  if (state.service !== svc) return; // a newer switch took over
+  // The columns of the previous app's favorite don't carry over.
+  const favs = await appFavorites();
+  if (state.app !== app) return; // a newer switch took over
   state.columns = favoriteColumns(favs, state.stream);
-  if (!(await loadSchema())) return; // field settings are per service
+  if (!(await loadSchema())) return; // field settings are per app
   rebuildExplore();
   runQuery();
 }
@@ -1416,7 +1420,7 @@ function aggLinked(node, cell) {
   a.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation(); // not the row's detail toggle
-    openAggregate({ name: v, service: state.service === "*" ? "" : state.service });
+    openAggregate({ name: v, app: state.app === "*" ? "" : state.app });
   });
   wrap.append(node, a);
   return wrap;
@@ -2104,7 +2108,7 @@ async function refresh() {
     // stays selected and shows 0.
     if ((!started || !state.stream) && fallbackKind()) {
       const name = state.stream;
-      const favs = await serviceFavorites();
+      const favs = await appFavorites();
       if (state.stream === name) state.columns = favoriteColumns(favs, name);
     }
     started = true;
@@ -2131,7 +2135,7 @@ async function refresh() {
 let schemaSeq = 0;
 
 // loadSchema loads the current kind's schema. It returns false, dropping the
-// answer, when a newer call (another kind, mode or service) superseded it.
+// answer, when a newer call (another kind, mode or app) superseded it.
 async function loadSchema() {
   const mine = ++schemaSeq;
   schemaData = null;
@@ -2504,7 +2508,7 @@ async function commitTriple(t, quiet = false) {
   // Validate the triple on its own, so errors of the whole query (bucket
   // count, plot, aggregates) are not blamed on it.
   try {
-    await api("POST", "/api/query", { stream: state.stream, source: state.source, service: state.service, range: state.range, filters: [f], limit: 1 });
+    await api("POST", "/api/query", { stream: state.stream, source: state.source, app: state.app, range: state.range, filters: [f], limit: 1 });
   } catch (err) {
     if (!triples.includes(t) || !sameFilter(candidate(t), f)) return; // edited meanwhile
     const had = !!t.filter;
@@ -3059,7 +3063,7 @@ function columnIcons(path, shown) {
     fitColumn(path, temp);
   });
   if (f) {
-    const tip = ro ? NEED_SERVICE : f.wrap ? "crop long text" : "wrap long text";
+    const tip = ro ? NEED_APP : f.wrap ? "crop long text" : "wrap long text";
     add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => {
       closeColumnMenu();
       saveFieldFormat(path, { wrap: !f.wrap });
@@ -3209,7 +3213,7 @@ function openColumnMenu(path, anchorEl) {
   const fmt = (control) => {
     if (ro) {
       control.disabled = true;
-      control.title = NEED_SERVICE;
+      control.title = NEED_APP;
     }
     return control;
   };
@@ -3384,9 +3388,9 @@ async function saveFieldFormat(path, patch) {
   // much of each value a cell shows.
   const visual = Object.keys(patch).some((k) => k !== "width");
   if (!visual) applyWidths();
-  const svc = state.service;
+  const app = state.app;
   const run = async () => {
-    if (state.service !== svc || state.stream !== stream || state.source !== source || !loaded()) return;
+    if (state.app !== app || state.stream !== stream || state.source !== source || !loaded()) return;
     apply();
     // Only the edited field is sent; the server merges it by path. Field
     // settings are source-wide, so the kind's inferred type and visualizer go
@@ -3399,7 +3403,7 @@ async function saveFieldFormat(path, patch) {
     try {
       await api("PUT", schemaURL(stream, source), body);
       const fresh = await api("GET", schemaURL(stream, source));
-      if (state.service !== svc || state.stream !== stream || state.source !== source) return;
+      if (state.app !== app || state.stream !== stream || state.source !== source) return;
       schemaData = fresh;
       if (visual) {
         rebuildExplore();
@@ -3590,26 +3594,26 @@ function favStatus(msg, bad) {
   s.textContent = msg || "";
 }
 
-// favCache is the selected service's favorites, so selecting a kind doesn't
+// favCache is the selected app's favorites, so selecting a kind doesn't
 // refetch them. It is dropped when favorites change.
 let favCache = null;
 
-// serviceFavorites returns the selected service's favorites ([] under All or
+// appFavorites returns the selected app's favorites ([] under All or
 // when they can't be read).
-async function serviceFavorites() {
+async function appFavorites() {
   if (readOnly()) return [];
-  const svc = state.service;
-  if (favCache && favCache.service === svc) return favCache.list;
+  const app = state.app;
+  if (favCache && favCache.app === app) return favCache.list;
   try {
-    const list = (await api("GET", withSvc("/api/favorites"))) || [];
-    favCache = { service: svc, list };
+    const list = (await api("GET", withApp("/api/favorites"))) || [];
+    favCache = { app, list };
     return list;
   } catch {
     return [];
   }
 }
 
-// favoriteColumns is the columns of the first favorite of this service that
+// favoriteColumns is the columns of the first favorite of this app that
 // names kind name in this mode and has columns, else [] (columns then follow
 // the interval).
 function favoriteColumns(list, name) {
@@ -3619,27 +3623,27 @@ function favoriteColumns(list, name) {
 }
 
 // favSeq numbers loadFavorites calls; an answer for an older call (another
-// service) is dropped.
+// app) is dropped.
 let favSeq = 0;
 
 async function loadFavorites() {
   const seq = ++favSeq;
   const list = $("fav-list");
-  if (!state.service) return; // chooseService loads it once a service is chosen
+  if (!state.app) return; // chooseApp loads it once an app is chosen
   list.replaceChildren(el("li", "muted", "loading…"));
   const ro = readOnly();
   let favs;
   try {
     if (ro) {
-      // Under All: every present service's favorites, labelled with it.
-      const per = await Promise.all(services.map(async (s) => {
-        const r = await api("GET", "/api/favorites?service=" + encodeURIComponent(s.key));
-        return (r || []).map((f) => Object.assign({ service: s.key }, f));
+      // Under All: every present app's favorites, labelled with it.
+      const per = await Promise.all(apps.map(async (s) => {
+        const r = await api("GET", "/api/favorites?app=" + encodeURIComponent(s.key));
+        return (r || []).map((f) => Object.assign({ app: s.key }, f));
       }));
       favs = per.flat();
     } else {
-      favs = await api("GET", withSvc("/api/favorites"));
-      favCache = { service: state.service, list: favs || [] };
+      favs = await api("GET", withApp("/api/favorites"));
+      favCache = { app: state.app, list: favs || [] };
     }
   } catch (err) {
     if (seq !== favSeq) return;
@@ -3652,13 +3656,13 @@ async function loadFavorites() {
   if (!favs || !favs.length) list.append(el("li", "muted", "no favorites yet"));
   for (const f of favs || []) {
     const li = el("li", "fav");
-    const load = el("button", "fav-load", ro ? f.name + " · " + f.service : f.name);
+    const load = el("button", "fav-load", ro ? f.name + " · " + f.app : f.name);
     load.type = "button";
     load.title = (f.query && f.query.stream ? f.query.stream + (f.query.source === "otel" ? " (otel)" : "") + " · " : "") + "load and run";
     load.addEventListener("click", () => loadFavorite(f));
     const del = el("button", "chip-x", "×");
     del.type = "button";
-    del.title = ro ? NEED_SERVICE : "delete";
+    del.title = ro ? NEED_APP : "delete";
     del.disabled = ro;
     del.setAttribute("aria-label", "delete favorite " + f.name);
     del.addEventListener("click", () => deleteFavorite(f.name));
@@ -3706,12 +3710,12 @@ async function loadFavorite(f) {
   const before = streamKey();
   const prevStream = state.stream;
   const prevSource = state.source;
-  const prevService = state.service;
+  const prevApp = state.app;
   applyQuery(JSON.parse(JSON.stringify(f.query || {})));
-  // A favorite belongs to the selected service; under All, to its own.
-  state.service = f.service || prevService;
-  if (f.service) {
-    storeService(f.service);
+  // A favorite belongs to the selected app; under All, to its own.
+  state.app = f.app || prevApp;
+  if (f.app) {
+    storeApp(f.app);
     syncReadOnly();
   }
   if (!state.stream) {
@@ -3741,11 +3745,11 @@ async function saveFavorite() {
   const body = JSON.parse(JSON.stringify(state));
   try {
     try {
-      await api("PUT", withSvc(path), body);
+      await api("PUT", withApp(path), body);
     } catch (err) {
       if (err.status !== 409) throw err;
       if (!confirm("A favorite named \"" + n + "\" exists. Overwrite it?")) return;
-      await api("PUT", withSvc(path + "?overwrite=1"), body);
+      await api("PUT", withApp(path + "?overwrite=1"), body);
     }
     favCache = null;
     favStatus("saved \"" + n + "\"");
@@ -3761,7 +3765,7 @@ async function saveFavorite() {
 async function deleteFavorite(name) {
   if (!confirm("Delete favorite \"" + name + "\"?")) return;
   try {
-    await api("DELETE", withSvc("/api/favorites/" + encodeURIComponent(name)));
+    await api("DELETE", withApp("/api/favorites/" + encodeURIComponent(name)));
     favCache = null;
     favStatus("deleted \"" + name + "\"");
   } catch (err) {
@@ -3845,7 +3849,7 @@ async function init() {
   watchTableShown();
   initNav({ rootLabel });
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
-  initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getService: () => state.service });
+  initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app });
   await refresh();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views

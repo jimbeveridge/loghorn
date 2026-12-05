@@ -41,10 +41,10 @@ func newFixture(t *testing.T, files ...string) *fixture {
 	return &fixture{srv: srv, base: base}
 }
 
-// svcDir is the config dir of service key under the fixture's base.
+// svcDir is the config dir of app key under the fixture's base.
 func (f *fixture) svcDir(key string) string { return svcconf.Dir(f.base, key) }
 
-// noServices fails when a refused write created any service config.
+// noServices fails when a refused write created any app config.
 func (f *fixture) noServices(t *testing.T) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(f.base, "services")); !errors.Is(err, os.ErrNotExist) {
@@ -469,7 +469,7 @@ func TestFavoritesRoutes(t *testing.T) {
 func TestEmptyStore(t *testing.T) {
 	f := newFixture(t)
 	code, b := f.do(t, http.MethodGet, "/api/kinds?source=log", "", "")
-	if code != 200 || strings.TrimSpace(string(b)) != `{"kinds":[],"services":[]}` {
+	if code != 200 || strings.TrimSpace(string(b)) != `{"kinds":[],"apps":[]}` {
 		t.Fatalf("kinds = %d %s; want none", code, b)
 	}
 	var sess struct {
@@ -538,8 +538,8 @@ const spans = "../../testdata/web/spans.jsonl"
 func TestSpanAndLogSourcesApart(t *testing.T) {
 	f := newFixture(t, pino, spans)
 	for _, c := range []struct{ source, want string }{
-		{"otel", `{"kinds":[],"services":[{"key":"demo-svc","count":9}]}`},
-		{"log", `{"kinds":[],"services":[{"key":"default","count":8}]}`},
+		{"otel", `{"kinds":[],"apps":[{"key":"demo-svc","count":9}]}`},
+		{"log", `{"kinds":[],"apps":[{"key":"default","count":8}]}`},
 	} {
 		code, b := f.do(t, http.MethodGet, "/api/kinds?source="+c.source+"&from=all", "", "")
 		if code != 200 || strings.TrimSpace(string(b)) != c.want {
@@ -551,7 +551,7 @@ func TestSpanAndLogSourcesApart(t *testing.T) {
 		Matched, StreamTotal int
 		Columns              []struct{ Path string }
 	}
-	q := `{"source":"otel","service":"demo-svc","range":{"from":"all"},"columns":["db.query.text","duration_ms"],"filters":[{"field":"db.query.text","op":"not-empty"}]}`
+	q := `{"source":"otel","app":"demo-svc","range":{"from":"all"},"columns":["db.query.text","duration_ms"],"filters":[{"field":"db.query.text","op":"not-empty"}]}`
 	code, b := f.do(t, http.MethodPost, "/api/query", q, "")
 	if code != 200 {
 		t.Fatalf("otel query = %d %s", code, b)
@@ -581,7 +581,7 @@ func TestSpanAndLogSourcesApart(t *testing.T) {
 			Fields []struct{ Path string }
 		}
 	}
-	f.getJSON(t, "/api/schema?source=otel&service=demo-svc", &sch)
+	f.getJSON(t, "/api/schema?source=otel&app=demo-svc", &sch)
 	hasField := false
 	for _, fl := range sch.Schema.Fields {
 		hasField = hasField || fl.Path == "db.query.text"
@@ -595,7 +595,7 @@ func TestSpanAndLogSourcesApart(t *testing.T) {
 
 func TestSchemaPutOtelWritesOtelDir(t *testing.T) {
 	f := newFixture(t, pino, spans)
-	code, b := f.do(t, http.MethodGet, "/api/schema?stream=db&source=otel&service=demo-svc", "", "")
+	code, b := f.do(t, http.MethodGet, "/api/schema?stream=db&source=otel&app=demo-svc", "", "")
 	if code != 200 {
 		t.Fatalf("GET = %d %s", code, b)
 	}
@@ -604,7 +604,7 @@ func TestSchemaPutOtelWritesOtelDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(resp.Schema)
-	code, b = f.do(t, http.MethodPut, "/api/schema?stream=db&source=otel&service=demo-svc", body, "")
+	code, b = f.do(t, http.MethodPut, "/api/schema?stream=db&source=otel&app=demo-svc", body, "")
 	if code != 200 {
 		t.Fatalf("PUT = %d %s", code, b)
 	}
@@ -616,7 +616,7 @@ func TestSchemaPutOtelWritesOtelDir(t *testing.T) {
 		t.Fatalf("log schema file written: %v", err)
 	}
 	var got schemaResp
-	f.getJSON(t, "/api/schema?stream=db&source=otel&service=demo-svc", &got)
+	f.getJSON(t, "/api/schema?stream=db&source=otel&app=demo-svc", &got)
 	saved := 0
 	for _, fl := range got.Schema.Fields {
 		if fl.Saved {
@@ -644,7 +644,7 @@ type kindsResp struct {
 		Name  string
 		Count int
 	}
-	Services []struct {
+	Apps []struct {
 		Key   string
 		Count int
 	}
@@ -655,42 +655,42 @@ type kindsResp struct {
 func TestKindsListsApps(t *testing.T) {
 	f := newFixture(t, services)
 	var all kindsResp
-	f.getJSON(t, "/api/kinds?source=otel&service=shop-api&from=all", &all)
+	f.getJSON(t, "/api/kinds?source=otel&app=shop-api&from=all", &all)
 	if all.Kinds == nil || len(all.Kinds) != 0 {
 		t.Errorf("kinds = %+v; want []", all.Kinds)
 	}
-	if len(all.Services) != 2 || all.Services[0].Key != "shop-api" || all.Services[0].Count != 88 ||
-		all.Services[1].Key != "mail" || all.Services[1].Count != 5 {
-		t.Errorf("services = %+v", all.Services)
+	if len(all.Apps) != 2 || all.Apps[0].Key != "shop-api" || all.Apps[0].Count != 88 ||
+		all.Apps[1].Key != "mail" || all.Apps[1].Count != 5 {
+		t.Errorf("apps = %+v", all.Apps)
 	}
 	var early kindsResp
-	f.getJSON(t, "/api/kinds?source=otel&service=shop-api&from=2026-11-17T16:00:00Z&to=2026-11-17T16:30:00Z", &early)
-	if len(early.Services) == 0 || early.Services[0].Key != "shop-api" || early.Services[0].Count >= 88 {
-		t.Errorf("services before 16:30 = %+v; want some of shop-api's, not all", early.Services)
+	f.getJSON(t, "/api/kinds?source=otel&app=shop-api&from=2026-11-17T16:00:00Z&to=2026-11-17T16:30:00Z", &early)
+	if len(early.Apps) == 0 || early.Apps[0].Key != "shop-api" || early.Apps[0].Count >= 88 {
+		t.Errorf("apps before 16:30 = %+v; want some of shop-api's, not all", early.Apps)
 	}
 	var logs kindsResp
 	f.getJSON(t, "/api/kinds?source=log&from=all", &logs)
-	if len(logs.Kinds) != 0 || fmt.Sprint(logs.Services) != "[{shop-api 5} {default 3}]" {
+	if len(logs.Kinds) != 0 || fmt.Sprint(logs.Apps) != "[{shop-api 5} {default 3}]" {
 		t.Errorf("log kinds = %+v", logs)
 	}
 }
 
-func TestKindsUnknownServiceEmpty(t *testing.T) {
+func TestKindsUnknownAppEmpty(t *testing.T) {
 	f := newFixture(t, services)
-	code, b := f.do(t, http.MethodGet, "/api/kinds?source=otel&service=nobody&from=all", "", "")
+	code, b := f.do(t, http.MethodGet, "/api/kinds?source=otel&app=nobody&from=all", "", "")
 	if code != 200 || !strings.Contains(string(b), `"kinds":[]`) {
 		t.Fatalf("kinds = %d %s", code, b)
 	}
 	var got kindsResp
-	if err := json.Unmarshal(b, &got); err != nil || len(got.Services) != 2 {
-		t.Fatalf("services = %s (%v)", b, err)
+	if err := json.Unmarshal(b, &got); err != nil || len(got.Apps) != 2 {
+		t.Fatalf("apps = %s (%v)", b, err)
 	}
 }
 
 func TestKindsBadRange400(t *testing.T) {
 	f := newFixture(t, services)
 	for _, q := range []string{"from=yesterday", "to=later", "source=bogus"} {
-		code, b := f.do(t, http.MethodGet, "/api/kinds?service=shop-api&"+q, "", "")
+		code, b := f.do(t, http.MethodGet, "/api/kinds?app=shop-api&"+q, "", "")
 		wantError(t, code, 400, b)
 	}
 }
@@ -700,39 +700,39 @@ func TestPinsRoundTrip(t *testing.T) {
 	var got struct {
 		Pins []struct{ Source, Kind string }
 	}
-	f.getJSON(t, "/api/pins?service=shop-api", &got)
+	f.getJSON(t, "/api/pins?app=shop-api", &got)
 	if got.Pins == nil || len(got.Pins) != 0 {
 		t.Fatalf("empty pins = %#v", got.Pins)
 	}
-	code, b := f.do(t, http.MethodPut, "/api/pins?service=shop-api", `{"pins":[{"source":"otel","kind":"db"},{"source":"otel","kind":"db"}]}`, "")
+	code, b := f.do(t, http.MethodPut, "/api/pins?app=shop-api", `{"pins":[{"source":"otel","kind":"db"},{"source":"otel","kind":"db"}]}`, "")
 	if code != 200 || json.Unmarshal(b, &got) != nil || len(got.Pins) != 1 || got.Pins[0].Kind != "db" {
 		t.Fatalf("PUT = %d %s", code, b)
 	}
 	got.Pins = nil
-	f.getJSON(t, "/api/pins?service=shop-api", &got)
+	f.getJSON(t, "/api/pins?app=shop-api", &got)
 	if len(got.Pins) != 1 || got.Pins[0].Source != "otel" || got.Pins[0].Kind != "db" {
 		t.Fatalf("pins = %+v", got.Pins)
 	}
 	if _, err := os.Stat(filepath.Join(f.base, "services", "shop-api", "pins.toml")); err != nil {
 		t.Fatal(err)
 	}
-	code, b = f.do(t, http.MethodPut, "/api/pins?service=*", `{"pins":[]}`, "")
+	code, b = f.do(t, http.MethodPut, "/api/pins?app=*", `{"pins":[]}`, "")
 	wantError(t, code, 400, b)
-	if !strings.Contains(string(b), "Choose a service to save") {
+	if !strings.Contains(string(b), "Choose an app to save") {
 		t.Errorf("PUT * = %s", b)
 	}
-	code, b = f.do(t, http.MethodGet, "/api/pins?service=*", "", "")
+	code, b = f.do(t, http.MethodGet, "/api/pins?app=*", "", "")
 	wantError(t, code, 400, b)
-	code, b = f.do(t, http.MethodPut, "/api/pins?service=mail", `{"pins":[{"source":"bogus","kind":"db"}]}`, "")
+	code, b = f.do(t, http.MethodPut, "/api/pins?app=mail", `{"pins":[{"source":"bogus","kind":"db"}]}`, "")
 	wantError(t, code, 400, b)
-	code, b = f.do(t, http.MethodPut, "/api/pins?service=mail", `{"pins":`, "")
+	code, b = f.do(t, http.MethodPut, "/api/pins?app=mail", `{"pins":`, "")
 	wantError(t, code, 400, b)
 	if _, err := os.Stat(f.svcDir("mail")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused pin PUT created config: %v", err)
 	}
 }
 
-func TestQueryServiceFilter(t *testing.T) {
+func TestQueryAppFilter(t *testing.T) {
 	f := newFixture(t, services)
 	matched := func(body string) int {
 		t.Helper()
@@ -743,28 +743,28 @@ func TestQueryServiceFilter(t *testing.T) {
 		}
 		return res.Matched
 	}
-	if n := matched(`{"source":"otel","service":"mail","range":{"from":"all"}}`); n != 5 {
+	if n := matched(`{"source":"otel","app":"mail","range":{"from":"all"}}`); n != 5 {
 		t.Errorf("mail spans = %d; want 5", n)
 	}
-	if n := matched(`{"source":"otel","service":"*","range":{"from":"all"}}`); n != 93 {
+	if n := matched(`{"source":"otel","app":"*","range":{"from":"all"}}`); n != 93 {
 		t.Errorf("all spans = %d; want 93", n)
 	}
 	sendEmail := `"filters":[{"field":"name","op":"=","values":["send email"]}]`
-	if n := matched(`{"source":"otel","service":"mail","range":{"from":"all"},` + sendEmail + `}`); n != 3 {
+	if n := matched(`{"source":"otel","app":"mail","range":{"from":"all"},` + sendEmail + `}`); n != 3 {
 		t.Errorf("mail send email = %d; want 3", n)
 	}
-	if n := matched(`{"source":"otel","service":"*","range":{"from":"all"},` + sendEmail + `}`); n != 12 {
+	if n := matched(`{"source":"otel","app":"*","range":{"from":"all"},` + sendEmail + `}`); n != 12 {
 		t.Errorf("all send email = %d; want 12", n)
 	}
-	if n := matched(`{"service":"nobody","range":{"from":"all"}}`); n != 0 {
-		t.Errorf("unknown service logs = %d; want 0", n)
+	if n := matched(`{"app":"nobody","range":{"from":"all"}}`); n != 0 {
+		t.Errorf("unknown app logs = %d; want 0", n)
 	}
 }
 
 func TestSchemaPutMergesBySource(t *testing.T) {
 	f := newFixture(t, services)
 	body := `{"fields":[{"path":"duration_ms","type":"duration","visualizer":"duration","unit":"ms"}]}`
-	code, b := f.do(t, http.MethodPut, "/api/schema?source=otel&service=shop-api", body, "")
+	code, b := f.do(t, http.MethodPut, "/api/schema?source=otel&app=shop-api", body, "")
 	if code != 200 {
 		t.Fatalf("PUT = %d %s", code, b)
 	}
@@ -775,7 +775,7 @@ func TestSchemaPutMergesBySource(t *testing.T) {
 	}
 	for _, kind := range []string{"db", url.QueryEscape("sweep orders")} {
 		var got schemaResp
-		f.getJSON(t, "/api/schema?stream="+kind+"&source=otel&service=shop-api", &got)
+		f.getJSON(t, "/api/schema?stream="+kind+"&source=otel&app=shop-api", &got)
 		ok := false
 		for _, fl := range got.Schema.Fields {
 			ok = ok || (fl.Path == "duration_ms" && fl.Saved && fl.Type == "duration")
@@ -784,10 +784,10 @@ func TestSchemaPutMergesBySource(t *testing.T) {
 			t.Errorf("%s: duration_ms not saved: %+v", kind, got.Schema.Fields)
 		}
 	}
-	// Another service and the all-services view apply nothing.
+	// Another app and the all-apps view apply nothing.
 	for _, svc := range []string{"mail", url.QueryEscape("*")} {
 		var got schemaResp
-		f.getJSON(t, "/api/schema?stream="+url.QueryEscape("send email")+"&source=otel&service="+svc, &got)
+		f.getJSON(t, "/api/schema?stream="+url.QueryEscape("send email")+"&source=otel&app="+svc, &got)
 		for _, fl := range got.Schema.Fields {
 			if fl.Saved {
 				t.Errorf("%s: field saved: %+v", svc, fl)
@@ -798,12 +798,12 @@ func TestSchemaPutMergesBySource(t *testing.T) {
 	if err != nil || strings.Count(string(data), "[[field]]") != 1 {
 		t.Fatalf("file: %v\n%s", err, data)
 	}
-	code, b = f.do(t, http.MethodPut, "/api/schema?source=otel&service=*", body, "")
+	code, b = f.do(t, http.MethodPut, "/api/schema?source=otel&app=*", body, "")
 	wantError(t, code, 400, b)
-	if !strings.Contains(string(b), "Choose a service to save") {
+	if !strings.Contains(string(b), "Choose an app to save") {
 		t.Errorf("PUT * = %s", b)
 	}
-	code, b = f.do(t, http.MethodPut, "/api/schema?source=bogus&service=shop-api", body, "")
+	code, b = f.do(t, http.MethodPut, "/api/schema?source=bogus&app=shop-api", body, "")
 	wantError(t, code, 400, b)
 }
 
@@ -814,7 +814,7 @@ func TestSchemaPutConcurrentMerge(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func(i int) {
 			body := fmt.Sprintf(`{"fields":[{"path":"f%02d","type":"string","visualizer":"plain"}]}`, i)
-			req, _ := http.NewRequest(http.MethodPut, f.srv.URL+"/api/schema?source=otel&service=shop-api", strings.NewReader(body))
+			req, _ := http.NewRequest(http.MethodPut, f.srv.URL+"/api/schema?source=otel&app=shop-api", strings.NewReader(body))
 			req.Header.Set("Origin", f.srv.URL)
 			resp, err := f.srv.Client().Do(req)
 			if err == nil {
@@ -837,34 +837,34 @@ func TestSchemaPutConcurrentMerge(t *testing.T) {
 	}
 }
 
-func TestFavoritesPerService(t *testing.T) {
+func TestFavoritesPerApp(t *testing.T) {
 	f := newFixture(t, services)
-	if code, b := f.do(t, http.MethodPut, "/api/favorites/x?service=shop-api", `{"stream":"db","source":"otel","service":"shop-api"}`, ""); code != 200 {
+	if code, b := f.do(t, http.MethodPut, "/api/favorites/x?app=shop-api", `{"stream":"db","source":"otel","app":"shop-api"}`, ""); code != 200 {
 		t.Fatalf("PUT = %d %s", code, b)
 	}
 	var favs []struct{ Name string }
-	f.getJSON(t, "/api/favorites?service=mail", &favs)
+	f.getJSON(t, "/api/favorites?app=mail", &favs)
 	if favs == nil || len(favs) != 0 {
 		t.Fatalf("mail favorites = %#v", favs)
 	}
-	f.getJSON(t, "/api/favorites?service=shop-api", &favs)
+	f.getJSON(t, "/api/favorites?app=shop-api", &favs)
 	if len(favs) != 1 || favs[0].Name != "x" {
 		t.Fatalf("shop-api favorites = %+v", favs)
 	}
 	data, err := os.ReadFile(filepath.Join(f.svcDir("shop-api"), "queries.toml"))
-	if err != nil || strings.Contains(string(data), "service") {
+	if err != nil || strings.Contains(string(data), "service") || strings.Contains(string(data), "shop-api") {
 		t.Fatalf("queries.toml: %v\n%s", err, data)
 	}
-	code, b := f.do(t, http.MethodGet, "/api/favorites?service=*", "", "")
+	code, b := f.do(t, http.MethodGet, "/api/favorites?app=*", "", "")
 	wantError(t, code, 400, b)
 	for _, m := range []string{http.MethodPut, http.MethodDelete} {
-		code, b := f.do(t, m, "/api/favorites/x?service=*", `{"stream":"db"}`, "")
+		code, b := f.do(t, m, "/api/favorites/x?app=*", `{"stream":"db"}`, "")
 		wantError(t, code, 400, b)
-		if !strings.Contains(string(b), "Choose a service to save") {
+		if !strings.Contains(string(b), "Choose an app to save") {
 			t.Errorf("%s * = %s", m, b)
 		}
 	}
-	if code, b := f.do(t, http.MethodDelete, "/api/favorites/x?service=shop-api", "", ""); code != 200 {
+	if code, b := f.do(t, http.MethodDelete, "/api/favorites/x?app=shop-api", "", ""); code != 200 {
 		t.Fatalf("DELETE = %d %s", code, b)
 	}
 }
@@ -927,9 +927,9 @@ func TestTraceAPIErrors(t *testing.T) {
 		}
 	}
 	var got struct{ Nodes []json.RawMessage }
-	f.getJSON(t, "/api/trace?service=pricing&trace="+traceT1, &got)
+	f.getJSON(t, "/api/trace?app=pricing&trace="+traceT1, &got)
 	if len(got.Nodes) != 24 {
-		t.Errorf("service filter changed the trace: %d nodes", len(got.Nodes))
+		t.Errorf("app filter changed the trace: %d nodes", len(got.Nodes))
 	}
 }
 
@@ -964,7 +964,7 @@ func TestAggregateAPIErrors(t *testing.T) {
 		{"/api/aggregate?name=" + strings.Repeat("a", 1025), 400, "name too long"},
 		{"/api/aggregate?name=GET%20%2Forders&from=yesterday", 400, "range from"},
 		{"/api/aggregate?name=nope", 404, "no root spans with that name in range"},
-		{"/api/aggregate?service=pricing&name=GET%20%2Forders", 404, "no root spans with that name in range"},
+		{"/api/aggregate?app=pricing&name=GET%20%2Forders", 404, "no root spans with that name in range"},
 	} {
 		code, b := f.do(t, http.MethodGet, tc.path, "", "")
 		wantError(t, code, tc.code, b)
@@ -993,7 +993,7 @@ func TestAggregateAPIRange(t *testing.T) {
 
 func TestServerQueryAllKinds(t *testing.T) {
 	f := newFixture(t, "../../testdata/web/aggregate.jsonl")
-	body := `{"stream":"*","source":"otel","service":"*","view":"table","range":{"from":"all"},"groupBy":["name"],"aggregates":[{"op":"p90","field":"duration_ms"},{"op":"error_rate"}]}`
+	body := `{"stream":"*","source":"otel","app":"*","view":"table","range":{"from":"all"},"groupBy":["name"],"aggregates":[{"op":"p90","field":"duration_ms"},{"op":"error_rate"}]}`
 	code, b := f.do(t, http.MethodPost, "/api/query", body, "")
 	if code != 200 {
 		t.Fatalf("query = %d %s", code, b)
@@ -1009,7 +1009,7 @@ func TestServerQueryAllKinds(t *testing.T) {
 
 func TestServerHeatmap(t *testing.T) {
 	f := newFixture(t, "../../testdata/web/aggregate.jsonl")
-	body := `{"stream":"*","source":"otel","service":"*","view":"heatmap","range":{"from":"all"}}`
+	body := `{"stream":"*","source":"otel","app":"*","view":"heatmap","range":{"from":"all"}}`
 	code, b := f.do(t, http.MethodPost, "/api/query", body, "")
 	if code != 200 {
 		t.Fatalf("query = %d %s", code, b)
@@ -1041,7 +1041,7 @@ func TestServerHeatmap(t *testing.T) {
 			if bi > 0 {
 				cell += fmt.Sprintf(`,"lo":%v`, h.Bands[bi].Lo)
 			}
-			body := `{"stream":"*","source":"otel","service":"*","range":{"from":"all"},"limit":1000,` + cell + `}}`
+			body := `{"stream":"*","source":"otel","app":"*","range":{"from":"all"},"limit":1000,` + cell + `}}`
 			code, b := f.do(t, http.MethodPost, "/api/query", body, "")
 			var list struct{ Matched int }
 			if code != 200 || json.Unmarshal(b, &list) != nil || list.Matched != n {
@@ -1109,7 +1109,7 @@ func TestQueryFormatSQL(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp, string(b)
 	}
-	resp, body := post(`{"stream":"app","service":"*","range":{"from":"24h"},"search":"x' OR 1=1","format":"sql"}`)
+	resp, body := post(`{"stream":"app","app":"*","range":{"from":"24h"},"search":"x' OR 1=1","format":"sql"}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("sql = %d %s", resp.StatusCode, body)
 	}
@@ -1128,5 +1128,57 @@ func TestQueryFormatSQL(t *testing.T) {
 	resp, body = post(`{"stream":"app","range":{"from":"all"},"view":"table","groupBy":["method"],"format":"sql"}`)
 	if resp.StatusCode != 200 || !strings.Contains(body, `GROUP BY "method"`) {
 		t.Errorf("table sql = %d %s", resp.StatusCode, body)
+	}
+}
+
+// TestAppParamAlias: ?app= and the old ?service= (kept one release) pick the
+// same app, and a query body's old "service" key scopes it like "app".
+func TestAppParamAlias(t *testing.T) {
+	f := newFixture(t, services)
+	body := `{"fields":[{"path":"duration_ms","type":"duration","visualizer":"duration","unit":"ms"}]}`
+	if code, b := f.do(t, http.MethodPut, "/api/schema?source=otel&service=shop-api", body, ""); code != 200 {
+		t.Fatalf("PUT with ?service= = %d %s", code, b)
+	}
+	code1, byApp := f.do(t, http.MethodGet, "/api/schema?source=otel&app=shop-api", "", "")
+	code2, bySvc := f.do(t, http.MethodGet, "/api/schema?source=otel&service=shop-api", "", "")
+	if code1 != 200 || code2 != 200 || string(byApp) != string(bySvc) || !strings.Contains(string(byApp), `"saved":true`) {
+		t.Fatalf("?app= %d and ?service= %d schemas differ or lack the saved field:\n%s\n%s", code1, code2, byApp, bySvc)
+	}
+	code, b := f.do(t, http.MethodPut, "/api/schema?source=otel&service=*", body, "")
+	if code != 400 || !strings.Contains(string(b), "Choose an app to save") {
+		t.Errorf("PUT ?service=* = %d %s", code, b)
+	}
+
+	matched := func(q string) int {
+		t.Helper()
+		code, b := f.do(t, http.MethodPost, "/api/query", q, "")
+		var res struct{ Matched int }
+		if code != 200 || json.Unmarshal(b, &res) != nil {
+			t.Fatalf("query %s = %d %s", q, code, b)
+		}
+		return res.Matched
+	}
+	for _, q := range []string{
+		`{"source":"otel","app":"mail","range":{"from":"all"}}`,
+		`{"source":"otel","service":"mail","range":{"from":"all"}}`,
+		`{"source":"otel","app":"mail","service":"shop-api","range":{"from":"all"}}`,
+	} {
+		if n := matched(q); n != 5 {
+			t.Errorf("%s matched %d; want mail's 5", q, n)
+		}
+	}
+
+	g := newFixture(t, aggFile)
+	for _, c := range []struct {
+		query string
+		code  int
+	}{
+		{"app=api-server", 200}, {"service=api-server", 200}, {"app=*", 200},
+		{"app=pricing", 404}, {"service=pricing", 404}, {"app=api-server&service=pricing", 200},
+	} {
+		code, b := g.do(t, http.MethodGet, "/api/aggregate?name=GET%20%2Forders&from=all&"+c.query, "", "")
+		if code != c.code {
+			t.Errorf("aggregate ?%s = %d %s; want %d", c.query, code, b, c.code)
+		}
 	}
 }

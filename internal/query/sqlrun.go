@@ -57,7 +57,7 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now, runSt
 			x.sort = x.need(sf)
 		}
 	}
-	rel, args := b.Relation(src, q.Service, x.cols)
+	rel, args := b.Relation(src, q.App, x.cols)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "
 	x.args = append(args, x.args...)
 

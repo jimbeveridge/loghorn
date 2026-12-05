@@ -456,7 +456,7 @@ shared or reloaded: `/?q=<json>&trace=<id>&span=<id>`. See `docs/features.md`.
 **Aggregate operation view** — merge every trace of one operation into a single
 tree. In Spans mode, click the `∑` after the name of a root span (a span with no
 parent), press `Aggregate this operation` in a waterfall, or open
-`/?agg=<name>&aggsvc=<service>`. Each row is a span name at one path below the
+`/?agg=<name>&aggapp=<app>`. Each row is a span name at one path below the
 root, with the number of traces holding it, calls per trace, p50 and p95, total
 and self time as shares of the operation's time, and an errors badge; `slowest`
 opens the slowest trace holding that span. It aggregates the page's time range,
@@ -468,7 +468,7 @@ The web view can be queried without a browser. Copy the page URL from the addres
 and give it to `loghorn query`; it prints the same view's data, TSV by default:
 
 ```
-loghorn query 'http://127.0.0.1:4380/?q={"stream":"app","service":"*","range":{"from":"all"}}'
+loghorn query 'http://127.0.0.1:4380/?q={"app":"*","range":{"from":"all"}}'
 loghorn 'http://127.0.0.1:4380/?q=…'            # the same: a URL alone is a query
 loghorn query @query-url.txt -format csv
 loghorn query 'http://127.0.0.1:4380/?q=…' -o errors.yaml

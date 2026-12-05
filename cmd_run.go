@@ -134,7 +134,7 @@ func cmdRun(args []string, env cliEnv) int {
 	} else {
 		var code int
 		if target, code, ok = serveDown(path, err, downMode, incoming.Meta{
-			RunID: runID, Service: svc, Input: cfg.Input, Started: time.Now(),
+			RunID: runID, App: svc, Input: cfg.Input, Started: time.Now(),
 		}, *grpc, env.stderr); !ok {
 			return code
 		}
