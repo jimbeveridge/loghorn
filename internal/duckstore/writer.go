@@ -48,7 +48,8 @@ func (e *Engine) write(batch []record.Record) {
 // fault isn't in the data (DuckDB itself is failing), so the rest isn't
 // tried. Those records are counted as skipped for closeFiles' tally; a
 // record refused for its own data is not (its own warning says it is lost).
-// Each distinct error is warned about once, and the warning says later skips for it go unreported.
+// Each distinct error is warned about once, and the warning says later
+// skips for it go unreported.
 func (e *Engine) writeRows(p *part, batch []record.Record, batchErr error) {
 	skipped := 0
 	var first error

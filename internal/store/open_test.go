@@ -153,20 +153,48 @@ func TestUpgradeTextUnmarked(t *testing.T) {
 func TestUpgradeTextMarked(t *testing.T) {
 	dir := textDir(t)
 	openStore(t, dir, ModeLive).s.Close() // imports the text, deletes it
-	textAgain := textDir(t)
-	entries, _ := os.ReadDir(textAgain)
+	copyText(t, dir)
+	markImported(t, dir)
+	w := openStore(t, dir, ModeLive)
+	defer w.s.Close()
+	want := map[string]int{"m1": 1, "m2": 1, "m3": 1, "m4": 1, "m5": 1, "q": 1}
+	if got := messages(w.s); !reflect.DeepEqual(got, want) {
+		t.Errorf("records = %v, want %v", got, want)
+	}
+	noText(t, dir)
+}
+
+// copyText writes textDir's files into dir.
+func copyText(t *testing.T, dir string) {
+	t.Helper()
+	src := textDir(t)
+	entries, _ := os.ReadDir(src)
 	for _, en := range entries {
-		b, err := os.ReadFile(filepath.Join(textAgain, en.Name()))
+		b, err := os.ReadFile(filepath.Join(src, en.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
 		fi, _ := en.Info()
 		writeText(t, dir, en.Name(), fi.ModTime(), strings.TrimSuffix(string(b), "\n"))
 	}
-	markImported(t, dir)
+}
+
+// TestUpgradeTextKeepsOlderDays: the unmarked upgrade replaces only the
+// days the text has; a stored day the text no longer has (pruned sooner
+// than the archive) is kept.
+func TestUpgradeTextKeepsOlderDays(t *testing.T) {
+	dir := t.TempDir()
+	d2 := dayNow.AddDate(0, 0, -2)
+	s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return d2 }, Warn: func(string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Add(logRecord(t, logLine(7, d2)), d2)
+	s.Close() // unclean in the old protocol's terms: no mark
+	copyText(t, dir)
 	w := openStore(t, dir, ModeLive)
 	defer w.s.Close()
-	want := map[string]int{"m1": 1, "m2": 1, "m3": 1, "m4": 1, "m5": 1, "q": 1}
+	want := map[string]int{"m1": 1, "m2": 1, "m3": 1, "m4": 1, "m5": 1, "m7": 1, "q": 1}
 	if got := messages(w.s); !reflect.DeepEqual(got, want) {
 		t.Errorf("records = %v, want %v", got, want)
 	}
@@ -374,8 +402,8 @@ func TestOpenMigratesStoredFiles(t *testing.T) {
 }
 
 // TestOpenClearsStaleUnimported: stale files not marked imported are
-// removed and rebuilt from the text, at the current schema, plain-text
-// lines included.
+// migrated, then the text's days in them are replaced from the text,
+// plain-text lines included.
 func TestOpenClearsStaleUnimported(t *testing.T) {
 	dir := textDir(t)
 	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour), "plain text line")
@@ -396,9 +424,6 @@ func TestOpenClearsStaleUnimported(t *testing.T) {
 	}
 	if !plain {
 		t.Error("the plain-text line wasn't imported")
-	}
-	if progress.Len() != 0 {
-		t.Errorf("progress = %q, want nothing (no migration)", progress.String())
 	}
 }
 

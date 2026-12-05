@@ -29,8 +29,8 @@ const importedMark = duckstore.FileName + ".imported"
 // loghorn.traces.jsonl, loghorn-*.traces.jsonl) left in o.Dir by an earlier
 // serve. If the stored files are marked imported they already hold the
 // text's records; otherwise (a crash, a session kept in memory) the earlier
-// open's path runs one last time: the store and archive are removed and the
-// retained days' text is imported into a fresh store, which is then marked.
+// open's path runs one last time (importText): what the store holds of the
+// text's days is removed and the text imported again, then marked.
 // Either way the text files are then deleted, and the mark last, so a crash
 // part way resumes as marked. A failed or partial import returns an error
 // and leaves the text and no mark, so the next open imports again.
@@ -86,31 +86,37 @@ func textLogs(dir string) ([]string, error) {
 	return out, nil
 }
 
-// importText removes the store and archive and fills a fresh store with the
-// retained days' text, each day with its own ids, then closes it. A file
-// from a newer loghorn is refused (*duckstore.NewerSchemaError), removing
-// nothing.
+// importText fills the store again from the retained days' text, each day
+// with its own ids, then closes it. The stored files are first brought to
+// the current schema (a *duckstore.NewerSchemaError or a failed migration
+// returns, removing nothing) and closed days are archived; then the
+// database file and the archive files of the days the text has are removed,
+// since they came from that text. Archived days the text no longer has stay.
 func importText(o Options, today int) error {
-	e, err := duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o))
-	var newer *duckstore.NewerSchemaError
-	if errors.As(err, &newer) {
+	if err := duckstore.Migrate(o.Input, o.Warn, duckstore.MigrateOptions{
+		Dir: o.Dir, Progress: o.Progress, Live: o.ProgressLive, Now: o.Now}); err != nil {
 		return err
 	}
-	if err == nil {
+	if e, err := duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o)); err == nil {
+		e.Archive(today) // the database file then holds only today
 		e.Close()
 	}
-	// Whatever is there came from text, which still has it.
-	clearFiles(o.Dir)
-	if e, err = duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o)); err != nil {
+	var days []int
+	for d := today - KeepDays; d <= today; d++ {
+		if textBytes(dayText(o.Dir, d)) > 0 {
+			days = append(days, d)
+		}
+	}
+	clearFiles(o.Dir, days)
+	e, err := duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o))
+	if err != nil {
 		return err
 	}
 	s := newStore(e, o)
 	n := 0
-	for d := today - KeepDays; d <= today; d++ {
-		if files := dayText(o.Dir, d); textBytes(files) > 0 {
-			if err = s.load(files, d, o.Input); err != nil {
-				break
-			}
+	for _, d := range days {
+		if err = s.load(dayText(o.Dir, d), d, o.Input); err != nil {
+			break
 		}
 	}
 	if err == nil {
@@ -129,12 +135,14 @@ func importText(o Options, today int) error {
 	return nil
 }
 
-// clearFiles removes the database file and the archive.
-func clearFiles(dir string) {
+// clearFiles removes the database file and the archive files of days.
+func clearFiles(dir string, days []int) {
 	for _, sfx := range []string{"", ".wal"} {
 		os.Remove(filepath.Join(dir, duckstore.FileName+sfx))
 	}
-	os.RemoveAll(filepath.Join(dir, duckstore.ArchiveDir))
+	for _, d := range days {
+		os.Remove(filepath.Join(dir, duckstore.ArchiveDir, "records-"+dayName(d)+".parquet"))
+	}
 }
 
 // load reads text files of day into s, ids carrying that day. A day is

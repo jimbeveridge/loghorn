@@ -246,9 +246,9 @@ func (w *Writer) Close() error {
 		}
 	}
 	if w.lock != nil {
-		// The lock file's own close error is ignored: there is nothing to
-		// act on, and the kernel releases the flock when the descriptor
-		// closes regardless of whether Close itself reports an error.
+		// The release error (the lock file's close) is ignored: there is
+		// nothing to act on, and the kernel releases the flock when the
+		// descriptor closes regardless of whether Close reports an error.
 		w.lock()
 		w.lock = nil
 	}

@@ -19,8 +19,9 @@ const KeepDays = 3
 type Options struct {
 	Mode  Mode
 	Input config.Input
-	// Dir is the data folder: loghorn.duckdb and its Parquet archive. The store owns the database file: it is opened by
-	// the one process holding the folder's lock (loghorn serve).
+	// Dir is the data folder: loghorn.duckdb and its Parquet archive. The
+	// store owns the database file: it is opened by the one process
+	// holding the folder's lock (loghorn serve).
 	Dir  string
 	Now  func() time.Time // nil: time.Now
 	Warn func(string)     // nil: print to stderr
