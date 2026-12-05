@@ -114,6 +114,11 @@
   write them for `state.app` only. Under All (`*`) the favorites list shows
   every app's favorites, but writes to app favorites (and field settings)
   stay refused; global favorites can be written under any app.
+- The page's focus is not in `q`: it is URL parameters (`host`, `repo`,
+  `branch`, `env`, `service`, `commit`, `run`, `at`; empty = NULL),
+  remembered per app (`loghorn.focus.<app>`), and sent with each record
+  request (`focus.js`). A new request that selects records must send
+  `focusJSON()`.
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
   `XDG_CONFIG_HOME` is unset).

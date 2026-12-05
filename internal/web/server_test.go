@@ -514,6 +514,26 @@ func TestStaticAssetsServed(t *testing.T) {
 	}
 }
 
+// TestStaticFocusModule: the page's focus module is served as JavaScript.
+func TestStaticFocusModule(t *testing.T) {
+	f := newFixture(t)
+	resp, err := f.srv.Client().Get(f.srv.URL + "/static/focus.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET /static/focus.js = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("GET /static/focus.js Content-Type = %q; want javascript", ct)
+	}
+	if !bytes.Contains(b, []byte("export function focusJSON(")) {
+		t.Fatal("focus.js lacks focusJSON")
+	}
+}
+
 const spans = "../../testdata/web/spans.jsonl"
 
 func TestSpanAndLogSourcesApart(t *testing.T) {

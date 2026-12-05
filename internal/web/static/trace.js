@@ -6,6 +6,7 @@
 import { copyButton, copyTableBar } from "./copy.js";
 import { makeSplit } from "./split.js";
 import { back, currentCrumbs, goTo, navState, syncNav } from "./nav.js";
+import { focusParams } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -83,11 +84,11 @@ export function traceURLParams() {
   return s;
 }
 
-// urlWith is the page URL with the table's q and params (a traceURLParams
-// string) and nothing else.
+// urlWith is the page URL with the table's q, the page's focus and params
+// (a traceURLParams string), and nothing else.
 function urlWith(params) {
   const raw = new URLSearchParams(location.search).get("q");
-  let s = (raw === null ? "" : "?q=" + encodeURIComponent(raw)) + params;
+  let s = (raw === null ? "" : "?q=" + encodeURIComponent(raw)) + focusParams() + params;
   if (s.startsWith("&")) s = "?" + s.slice(1);
   return s || location.pathname;
 }

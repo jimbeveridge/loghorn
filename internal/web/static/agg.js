@@ -6,6 +6,7 @@
 import { GROUPS, cancelTrace, leafSteps, openTrace, plural, traceLoading, treeGuides, typeGroup } from "./trace.js";
 import { copyTableBar } from "./copy.js";
 import { back, navState, syncNav } from "./nav.js";
+import { focusParams } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -61,11 +62,11 @@ export function aggURLParams() {
   return s;
 }
 
-// urlWith is the page URL with the table's q and params (an aggURLParams
-// string) and nothing else.
+// urlWith is the page URL with the table's q, the page's focus and params
+// (an aggURLParams string), and nothing else.
 function urlWith(params) {
   const raw = new URLSearchParams(location.search).get("q");
-  let s = (raw === null ? "" : "?q=" + enc(raw)) + params;
+  let s = (raw === null ? "" : "?q=" + enc(raw)) + focusParams() + params;
   if (s.startsWith("&")) s = "?" + s.slice(1);
   return s || location.pathname;
 }
@@ -155,10 +156,12 @@ export async function openAggregate({ name, app: wanted }, { push = true, reload
   const r = d.getRange() || {};
   const range = { from: String(r.from || ""), to: String(r.to || "") };
   const app = normApp(wanted);
-  const key = JSON.stringify([name, app, range.from, range.to]);
+  const focus = d.getFocus ? d.getFocus() : null;
+  const key = JSON.stringify([name, app, range.from, range.to, focus]);
   let data = !reload && av.data && av.key === key ? av.data : null;
   if (!data) {
-    const path = "/api/aggregate?name=" + enc(name) + "&app=" + enc(app) + "&from=" + enc(range.from) + "&to=" + enc(range.to);
+    let path = "/api/aggregate?name=" + enc(name) + "&app=" + enc(app) + "&from=" + enc(range.from) + "&to=" + enc(range.to);
+    if (focus) path += "&focus=" + enc(JSON.stringify(focus));
     try {
       data = await d.api("GET", path);
     } catch (err) {

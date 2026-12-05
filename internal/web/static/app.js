@@ -8,6 +8,7 @@ import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./tra
 import { copyButton, copyTableBar } from "./copy.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { initNav } from "./nav.js";
+import { adoptDefault, focusFromParams, focusJSON, focusParams, initFocus, loadWorkspaces, renderWorkspaces, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -61,6 +62,7 @@ const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the contro
 const TOP_FAVS = 10; // unpinned rows shown before More
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
+let urlFocus = null; // the page URL's focus, until the first app takes it (see syncFocusApp)
 let schemaData = null; // {schema, ops} of the mode and app
 
 // el builds an element; text, when given, is set with textContent.
@@ -368,10 +370,10 @@ function firstLine(text) {
 
 // ---- URL state ----
 
-// resultKey identifies what a result and a schema belong to: the app and
-// the mode.
+// resultKey identifies what a result and a schema belong to: the app, the
+// mode and the focus.
 function resultKey() {
-  return state.app + "|" + state.source;
+  return state.app + "|" + state.source + focusParams();
 }
 
 // appParam is the &app= query parameter of the selected app.
@@ -421,7 +423,7 @@ function saveURL() {
   // A missing source means otel (Spans), so only log is written.
   if (full.source !== "log") delete full.source;
   if (!full.app) delete full.app;
-  const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + favParam() + traceURLParams() + aggURLParams();
+  const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + focusParams() + favParam() + traceURLParams() + aggURLParams();
   // history.state marks an entry the trace or aggregate view pushed; keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
 }
@@ -462,17 +464,22 @@ function applyQuery(q) {
   delete state.offset; // a batch offset is never part of a saved query
 }
 
+// loadURL reads the query (q), the open favorite and the focus from the
+// page URL. A top-level app= (the URL ui and locate open, which has no q)
+// names the app when q names none.
 function loadURL() {
   const p = new URLSearchParams(location.search);
+  urlFocus = focusFromParams(p);
   const raw = p.get("q");
-  if (!raw) return;
-  try {
-    applyQuery(JSON.parse(raw));
-  } catch {
-    showError("ignoring an unreadable query in the URL");
-    return;
+  if (raw) {
+    try {
+      applyQuery(JSON.parse(raw));
+      openFav = parseFav(p.get("fav"));
+    } catch {
+      showError("ignoring an unreadable query in the URL");
+    }
   }
-  openFav = parseFav(p.get("fav"));
+  if (!state.app && p.get("app")) state.app = p.get("app");
 }
 
 // ---- query bar ----
@@ -705,10 +712,10 @@ let listSeq = 0; // the list load in progress; an older answer is dropped
 const heatCount = (h, ti, bi) => ((h.counts && h.counts[ti]) || [])[bi] || 0;
 
 // heatKey is what decides the heatmap's cells: a query that changes any of
-// it (range, filters, search, bucket, app) clears the selection.
+// it (range, filters, search, bucket, app, focus) clears the selection.
 function heatKey() {
   const { source, app, range, filters, search, bucket } = state;
-  return JSON.stringify({ source, app, range, filters, search, bucket });
+  return JSON.stringify({ source, app, range, filters, search, bucket, focus: focusParams() });
 }
 
 // findHeatCell is the {ti, bi} of h with bucket start and band edges c, or
@@ -799,9 +806,23 @@ const GROUPED_BY = ["name", "service.name"];
 // metric's field, and over every record a field numeric in some but text in
 // others is text, so a leftover metric would fail the query.
 function request(q) {
-  if (q.view !== "samples" && q.view !== "heatmap") return q;
+  if (q.view !== "samples" && q.view !== "heatmap") return withFocus(q);
   const { groupBy, aggregates, plot, order, top, ...rest } = q;
-  return rest;
+  return withFocus(rest);
+}
+
+// withFocus is the request body q with the page's focus (none: the
+// server's default).
+function withFocus(q) {
+  const f = focusJSON();
+  return f ? Object.assign({}, q, { focus: f }) : q;
+}
+
+// focusQuery is the &focus= parameter of a GET that selects records; "" with
+// no focus.
+function focusQuery() {
+  const f = focusJSON();
+  return f ? "&focus=" + encodeURIComponent(JSON.stringify(f)) : "";
 }
 
 // listQuery is the request of the rows below: in the Heatmap view, the
@@ -812,7 +833,7 @@ function listQuery() {
   if (state.view !== "heatmap") return request(Object.assign({}, state));
   const cell = heatCell();
   if (heatTab === "grouped") {
-    return Object.assign({}, state, {
+    return withFocus(Object.assign({}, state, {
       view: "table",
       groupBy: GROUPED_BY.slice(),
       aggregates: ["p50", "p90", "p95"].map((op) => ({ op, field: "duration_ms" })).concat([{ op: "error_rate" }]),
@@ -820,7 +841,7 @@ function listQuery() {
       plot: { op: "count" },
       top: state.limit || DEFAULT_LIMIT,
       cell,
-    });
+    }));
   }
   return request(Object.assign({}, state, { view: "samples", sort: listSort(), cell }));
 }
@@ -1022,16 +1043,45 @@ let listsSeq = 0;
 // one (its answer is dropped).
 async function loadLists() {
   const mine = ++listsSeq;
-  const [a, f] = await Promise.all([
+  syncFocusApp();
+  const app = state.app;
+  const [a, f, w] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery()),
-    api("GET", "/api/favorites?" + rangeQuery() + appParam()),
+    api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery()),
+    loadWorkspaces(app, mine),
   ]);
-  if (mine !== listsSeq) return false;
+  if (mine !== listsSeq || w === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
+  // With no focus the server applied its default, the most recently active
+  // workspace; the page now names it. A result already drawn for the
+  // default belongs to the adopted focus too.
+  const before = resultKey();
+  if (adoptDefault(app, w)) {
+    if (lastResultKey === before) lastResultKey = resultKey();
+    saveURL();
+  }
   renderApps();
+  renderWorkspaces(app, w);
   renderFavList();
   return true;
+}
+
+// syncFocusApp gives the focus to the selected app when it belongs to
+// another: the URL's focus for the first app, else the app's remembered one,
+// else none (the server's default, adopted when the workspaces load).
+function syncFocusApp() {
+  if (!state.app) return;
+  useFocusFor(state.app, urlFocus);
+  urlFocus = null;
+}
+
+// focusChanged follows a focus the user picked: the URL, the counts and
+// the results.
+function focusChanged() {
+  saveURL();
+  reloadLists();
+  runQuery();
 }
 
 // syncNoRecords shows, when a result is empty, a note with one way out: clear
@@ -3849,7 +3899,8 @@ async function init() {
   watchTableShown();
   initNav({ rootLabel });
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
-  initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app });
+  initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
+  initFocus({ api, onChange: focusChanged });
   await refresh();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views

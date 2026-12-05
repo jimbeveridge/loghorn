@@ -11,6 +11,8 @@
 // syncNav draws what follows from the stack: the breadcrumb, the back
 // buttons, the sidebar's lock and the layer edges.
 
+import { focusParams } from "./focus.js";
+
 const $ = (id) => document.getElementById(id);
 
 let d = { rootLabel: () => "Results" };
@@ -72,7 +74,7 @@ function crumbParams(c) {
 
 function urlFor(c) {
   const raw = new URLSearchParams(location.search).get("q");
-  let s = (raw === null ? "" : "?q=" + encodeURIComponent(raw)) + crumbParams(c);
+  let s = (raw === null ? "" : "?q=" + encodeURIComponent(raw)) + focusParams() + crumbParams(c);
   if (s.startsWith("&")) s = "?" + s.slice(1);
   return s || location.pathname;
 }
