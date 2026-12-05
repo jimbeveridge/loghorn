@@ -40,21 +40,19 @@ const readWait = 250 * time.Millisecond
 // Info summarises the session.
 type Info struct {
 	Mode             Mode
-	RunStart         time.Time
 	Earliest, Latest time.Time
 	Count            int
 }
 
 // Store holds the session's records.
 type Store struct {
-	e        *duckstore.Engine
-	mode     Mode
-	runStart time.Time
-	now      func() time.Time         // the arrival clock for live ids
-	waitFor  func(time.Duration) bool // the engine's Sync; tests replace it
-	maxSeq   func(int) (int, error)   // the engine's MaxSeq; tests replace it
-	warn     func(string)             // the engine's Warn; tests replace it
-	tryRead  func() (func(), bool)    // the engine's TryReadLock; tests replace it
+	e       *duckstore.Engine
+	mode    Mode
+	now     func() time.Time         // the arrival clock for live ids
+	waitFor func(time.Duration) bool // the engine's Sync; tests replace it
+	maxSeq  func(int) (int, error)   // the engine's MaxSeq; tests replace it
+	warn    func(string)             // the engine's Warn; tests replace it
+	tryRead func() (func(), bool)    // the engine's TryReadLock; tests replace it
 
 	mu       sync.Mutex
 	seq      map[int]int     // per day number: the last sequence used
@@ -75,24 +73,24 @@ type cached struct {
 	s       schema.Schema
 }
 
-// New returns an empty in-memory store. runStart is zero for replay modes.
+// New returns an empty in-memory store.
 // It panics if DuckDB cannot start, which only a broken build causes.
-func New(mode Mode, runStart time.Time) *Store {
-	return NewWithInput(mode, runStart, config.Input{})
+func New(mode Mode) *Store {
+	return NewWithInput(mode, config.Input{})
 }
 
 // NewWithInput is New for records parsed with the input config in, which
 // rebuilding a stored line needs.
-func NewWithInput(mode Mode, runStart time.Time, in config.Input) *Store {
+func NewWithInput(mode Mode, in config.Input) *Store {
 	e, err := duckstore.OpenMemory(in, func(msg string) { fmt.Fprintln(os.Stderr, msg) })
 	if err != nil {
 		panic(err)
 	}
-	return wrap(e, mode, runStart)
+	return wrap(e, mode)
 }
 
-func wrap(e *duckstore.Engine, mode Mode, runStart time.Time) *Store {
-	return &Store{e: e, mode: mode, runStart: runStart, now: time.Now, waitFor: e.Sync, maxSeq: e.MaxSeq, warn: e.Warn, tryRead: e.TryReadLock,
+func wrap(e *duckstore.Engine, mode Mode) *Store {
+	return &Store{e: e, mode: mode, now: time.Now, waitFor: e.Sync, maxSeq: e.MaxSeq, warn: e.Warn, tryRead: e.TryReadLock,
 		seq: map[int]int{}, seqRead: map[int]bool{},
 		fallback: record.DefaultApp, cache: map[[2]string]cached{}}
 }
@@ -263,10 +261,10 @@ func (s *Store) Records() []record.Record {
 }
 
 // Info returns the session summary. Earliest/Latest ignore zero times.
-// Mode and RunStart are set even with an error, and Info returns within
+// Mode is set even with an error, and Info returns within
 // about readWait+infoWait plus the count, so serve stays findable.
 func (s *Store) Info() (Info, error) {
-	in := Info{Mode: s.mode, RunStart: s.runStart}
+	in := Info{Mode: s.mode}
 	s.catchUp()
 	deadline := time.Now().Add(infoWait)
 	unlock, ok := s.tryRead()
@@ -289,9 +287,6 @@ func (s *Store) Info() (Info, error) {
 	}
 	return in, nil
 }
-
-// RunStart is when this run began (zero for stored days); it reads nothing.
-func (s *Store) RunStart() time.Time { return s.runStart }
 
 // Preload reads stored log or span files into s, in order, with no received
 // time, and waits until they are written.
@@ -420,7 +415,7 @@ func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now
 			}
 			q.Focus = &f
 		}
-		res, err = query.RunSQL(ctx, queryBackend(onConn{s.e, conn}), sch, q, now, s.runStart, rf)
+		res, err = query.RunSQL(ctx, queryBackend(onConn{s.e, conn}), sch, q, now, rf)
 		return err
 	})
 	return res, err

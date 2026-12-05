@@ -40,7 +40,7 @@ func unixClient(path string) *http.Client {
 
 func TestGuardUnixSkipsHost(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	h := New(Options{Store: st, ConfigBase: t.TempDir()})
 	path := filepath.Join(shortTemp(t), "s.sock")
 	ln, err := net.Listen("unix", path)
@@ -79,7 +79,7 @@ func TestGuardUnixSkipsHost(t *testing.T) {
 
 func TestGuardTCPUnchanged(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir()}))
 	defer srv.Close()
 
@@ -108,7 +108,7 @@ func TestGuardTCPUnchanged(t *testing.T) {
 
 func TestSessionInstanceFields(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	st := store.New(store.ModeLive, time.Time{})
+	st := store.New(store.ModeLive)
 	started := time.Date(2026, 11, 23, 9, 30, 0, 0, time.UTC)
 	srv := httptest.NewServer(New(Options{
 		Store: st, ConfigBase: t.TempDir(),

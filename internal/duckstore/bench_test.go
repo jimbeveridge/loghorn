@@ -196,7 +196,7 @@ func benchSamples(b *testing.B, search string) {
 	b.ResetTimer()
 	for range b.N {
 		start := time.Now()
-		res, err := query.RunSQL(ctx, e, sch, q, now, time.Time{}, nil)
+		res, err := query.RunSQL(ctx, e, sch, q, now, nil)
 		if err != nil {
 			b.Fatal(err)
 		}

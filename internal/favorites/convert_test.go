@@ -393,3 +393,16 @@ func TestConvertKeepsEarlierPinsFile(t *testing.T) {
 		t.Errorf("pins.toml.v1.2: %v", err)
 	}
 }
+
+// TestConvertWritesAll: a v1 pin converted to a favorite reads from all to
+// now (this-run is retired).
+func TestConvertWritesAll(t *testing.T) {
+	c := newConv(t, v1Queries1, "[[pin]]\nsource = \"log\"\nkind = \"checkout\"\n")
+	chk, ok := byName(mustList(t, c.b, "shop-api"), "checkout")
+	if !ok || chk.Pin == 0 {
+		t.Fatalf("checkout pin not converted: %+v", chk)
+	}
+	if chk.Query.Range.From != "all" || chk.Query.Range.To != "now" {
+		t.Errorf("range = %+v; want all to now", chk.Query.Range)
+	}
+}

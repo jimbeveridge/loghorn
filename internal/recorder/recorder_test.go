@@ -30,7 +30,7 @@ type rig struct {
 }
 
 func newRig(o Options) *rig {
-	g := &rig{st: store.New(store.ModeLive, t0)}
+	g := &rig{st: store.New(store.ModeLive)}
 	o.Sink = func(rec []byte) { g.sink = append(g.sink, string(rec)) }
 	o.Store = g.st
 	o.Alert = func(e entry.Entry) { g.alerts = append(g.alerts, e) }
@@ -132,7 +132,7 @@ func TestAlertOnlyForStoredImportant(t *testing.T) {
 func TestConcurrentLineAndOTLP(t *testing.T) {
 	var mu sync.Mutex
 	n := 0
-	st := store.New(store.ModeLive, t0)
+	st := store.New(store.ModeLive)
 	r := New(Options{Store: st, Sink: func([]byte) { mu.Lock(); n++; mu.Unlock() }})
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {

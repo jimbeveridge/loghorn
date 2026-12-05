@@ -43,13 +43,6 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
 --   Table loghorn.instances indexes the instances, launches and groups of
 --   records by their identity.
---   Macros: loghorn.this_run_start() is the start of the run that is current
---   when the SQL executes, and loghorn.this_run_id() is its run ID.
-`
-
-// thisRunNote explains the run-ID condition of a this-run range.
-const thisRunNote = `-- this-run: a wrapped command's own output lines carry no run ID, so once
--- later runs are stored this also matches their untagged lines.
 `
 
 // percentileNote explains the pNN expression.
@@ -657,19 +650,16 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 }
 
 // rangeConds translates the range as stated: relative stays relative,
-// absolute stays absolute, this-run stays symbolic. A record with no time
-// is outside any range with a from, as in RunSQL, and inside one with
-// only a to.
+// absolute stays absolute (a retired this-run reads as all). A record with
+// no time is outside any range with a from, as in RunSQL, and inside one
+// with only a to.
 func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 	var conds []string
 	hasFrom := false
 	switch f := strings.TrimSpace(rg.From); f {
-	case "", "all":
-	case "this-run":
-		hasFrom = true
-		conds = append(conds, `"time" >= loghorn.this_run_start()`,
-			`("loghorn.run.id" = loghorn.this_run_id() OR "loghorn.run.id" IS NULL)`)
-		b.notes = append(b.notes, thisRunNote)
+	// this-run is a retired range: a saved link or favorite still holding it
+	// reads as all.
+	case "", "all", "this-run":
 	default:
 		hasFrom = true
 		if d, ok := ParseAgo(f); ok {
@@ -681,7 +671,7 @@ func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 		} else {
 			t, err := time.Parse(time.RFC3339Nano, f)
 			if err != nil {
-				return nil, fmt.Errorf("range from %q: want this-run, all, a relative time or RFC 3339", rg.From)
+				return nil, fmt.Errorf("range from %q: want all, a relative time or RFC 3339", rg.From)
 			}
 			lit, err := timestampLit(t)
 			if err != nil {

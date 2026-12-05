@@ -21,7 +21,7 @@ func sqlLine(i int, svc, extra string) string {
 
 func sqlStore(t *testing.T, n int) *Store {
 	t.Helper()
-	s := New(ModeLive, t0)
+	s := New(ModeLive)
 	for i := 0; i < n; i++ {
 		svc := "api"
 		if i%2 == 1 {
@@ -78,7 +78,7 @@ func TestStoreSQLRefusesWrites(t *testing.T) {
 }
 
 func TestStoreSQLEmpty(t *testing.T) {
-	s := New(ModeLive, t0)
+	s := New(ModeLive)
 	sqlRows(t, s, `SHOW ALL TABLES`, 10)
 	// An empty store still has both tables, with no rows.
 	for _, q := range []string{`FROM logs`, `FROM spans`} {
@@ -98,18 +98,15 @@ func TestStoreSQLSeesNewFields(t *testing.T) {
 	}
 }
 
-func TestStoreSQLThisRun(t *testing.T) {
+// TestModelNoMacros: the run macros (loghorn.this_run_id, this_run_start) are
+// retired; calling one is an unknown-function error.
+func TestModelNoMacros(t *testing.T) {
 	s := sqlStore(t, 1)
-	s.Add(logRecord(t, sqlLine(10, "api", `,"loghorn.run.id":"r1"`)), time.Time{})
-	s.Add(logRecord(t, sqlLine(20, "api", `,"loghorn.run.id":"r2"`)), time.Time{})
-	s.Add(logRecord(t, sqlLine(30, "api", `,"loghorn.run.id":"r2"`)), time.Time{})
-	res := sqlRows(t, s, `SELECT loghorn.this_run_id(), loghorn.this_run_start() = TIMESTAMPTZ '2026-11-17 17:00:20+00'`, 10)
-	if fmt.Sprint(res.Rows) != "[[r2 true]]" {
-		t.Fatalf("rows %v", res.Rows)
-	}
-	res = sqlRows(t, s, `SELECT count(*) FROM logs WHERE "time" >= loghorn.this_run_start() AND ("loghorn.run.id" = loghorn.this_run_id() OR "loghorn.run.id" IS NULL)`, 10)
-	if fmt.Sprint(res.Rows) != "[[2]]" {
-		t.Fatalf("this run's records: %v", res.Rows)
+	for _, q := range []string{`SELECT loghorn.this_run_id()`, `SELECT loghorn.this_run_start()`} {
+		_, err := s.SQL(context.Background(), q, 10)
+		if err == nil || !strings.Contains(err.Error(), "this_run") {
+			t.Errorf("%s: err = %v; want an unknown function", q, err)
+		}
 	}
 }
 
@@ -158,7 +155,7 @@ func TestStoreSQLLimitKeepsOrder(t *testing.T) {
 
 // TestStoreSQLOneTablePerSource: records of every old stream are in logs.
 func TestStoreSQLOneTablePerSource(t *testing.T) {
-	s := New(ModeLive, t0)
+	s := New(ModeLive)
 	for i, stream := range []string{"app", "app", "App", "db"} {
 		s.Add(logRecord(t, strings.Replace(sqlLine(i, "api", ""), `"schema":"app"`, `"schema":"`+stream+`"`, 1)), time.Time{})
 	}
@@ -251,7 +248,7 @@ func TestSQLTrailingTextRefused(t *testing.T) {
 // TestInstancesView: loghorn.instances through Store.SQL gives the run's key
 // for an instance that has a run attribute, and the instance's key otherwise.
 func TestInstancesView(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	s.SetRunAttrs(map[string]string{"shop": "acme.run.id"})
 	at := focusBase()

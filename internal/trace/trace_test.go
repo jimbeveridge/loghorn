@@ -20,7 +20,7 @@ const (
 
 func fixture(t *testing.T) []record.Record {
 	t.Helper()
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, []string{"../../testdata/web/trace.jsonl"}, config.Input{}); err != nil {
 		t.Fatal(err)
 	}

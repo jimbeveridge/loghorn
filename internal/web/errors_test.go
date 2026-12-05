@@ -19,7 +19,7 @@ import (
 func TestStoreErrorsAreServerErrors(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, []string{pino}, config.Input{}); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestStoreErrorsAreServerErrors(t *testing.T) {
 func TestSessionAnswersWhenCountFails(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	st := store.New(store.ModeLive, time.Now())
+	st := store.New(store.ModeLive)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir(), PID: os.Getpid(), Port: 4380,
 		Socket: "/tmp/x.sock", DataDir: "/tmp/data", Version: "v1", Started: time.Now()}))
 	defer srv.Close()
@@ -65,15 +65,14 @@ func TestSessionAnswersWhenCountFails(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	var got struct {
-		PID      int        `json:"pid"`
-		Port     int        `json:"port"`
-		Socket   string     `json:"socket"`
-		DataDir  string     `json:"dataDir"`
-		Version  string     `json:"version"`
-		Mode     string     `json:"mode"`
-		RunStart *time.Time `json:"runStart"`
-		Count    int        `json:"count"`
-		Error    string     `json:"error"`
+		PID     int    `json:"pid"`
+		Port    int    `json:"port"`
+		Socket  string `json:"socket"`
+		DataDir string `json:"dataDir"`
+		Version string `json:"version"`
+		Mode    string `json:"mode"`
+		Count   int    `json:"count"`
+		Error   string `json:"error"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
@@ -81,7 +80,7 @@ func TestSessionAnswersWhenCountFails(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || got.PID == 0 || got.Port == 0 || got.Error == "" {
 		t.Fatalf("status %d, %+v", resp.StatusCode, got)
 	}
-	if got.Socket == "" || got.DataDir == "" || got.Version == "" || got.Mode == "" || got.RunStart == nil || got.Count != 0 {
+	if got.Socket == "" || got.DataDir == "" || got.Version == "" || got.Mode == "" || got.Count != 0 {
 		t.Errorf("identity incomplete: %+v", got)
 	}
 }

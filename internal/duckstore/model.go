@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
@@ -25,22 +24,14 @@ var modelColumns = []string{"seq", "time", "app_key", "raw"}
 
 // ModelDDL is the statements that make the table model: views
 // memory.main.logs and memory.main.spans over the records and their
-// archives (one per table of tables), the schema loghorn with the view
-// loghorn.tables, and the macros loghorn.this_run_start() and
-// loghorn.this_run_id() (NULL when runID is ""). Everything is dropped and
-// made again, so a table that is gone loses its view.
-func ModelDDL(tables []ModelTable, runStart time.Time, runID string) []string {
-	id := "CAST(NULL AS VARCHAR)"
-	if runID != "" {
-		id = lit(runID)
-	}
+// archives (one per table of tables), and the schema loghorn with the views
+// loghorn.tables and loghorn.instances. Everything is dropped and made again, so a table that is gone loses its view.
+func ModelDDL(tables []ModelTable) []string {
 	ddl := []string{
 		"DROP VIEW IF EXISTS memory.main.logs",
 		"DROP VIEW IF EXISTS memory.main.spans",
 		"DROP SCHEMA IF EXISTS memory.loghorn CASCADE",
 		"CREATE SCHEMA memory.loghorn",
-		"CREATE MACRO memory.loghorn.this_run_start() AS TIMESTAMPTZ " + lit(runStart.UTC().Format("2006-01-02 15:04:05.999999")+"+00"),
-		"CREATE MACRO memory.loghorn.this_run_id() AS " + id,
 		instancesView,
 	}
 	seen := map[string]bool{}
@@ -205,19 +196,4 @@ func (e *Engine) applyModel(ctx context.Context, ddl []string) error {
 		}
 	}
 	return tx.Commit()
-}
-
-// LatestRun is the run of the newest record that has a loghorn.run.id, and
-// the time of that run's first record; ok is false when no record has one.
-func (e *Engine) LatestRun(ctx context.Context) (id string, start time.Time, ok bool) {
-	q := `WITH runs AS (SELECT json_extract_string(attributes, ` + lit(jsonPointer("loghorn.run.id")) + `) AS run, _time, _id
-		FROM ` + sessionSchema + `all_records WHERE _time IS NOT NULL)
-		SELECT run, (SELECT min(_time) FROM runs r2 WHERE r2.run = r.run) FROM runs r
-		WHERE run IS NOT NULL ORDER BY _time DESC, _id DESC LIMIT 1`
-	var run sql.NullString
-	var t sql.NullTime
-	if err := e.db.QueryRowContext(ctx, q).Scan(&run, &t); err != nil || !run.Valid || !t.Valid {
-		return "", time.Time{}, false
-	}
-	return run.String, t.Time.UTC(), true
 }

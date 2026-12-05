@@ -537,14 +537,14 @@ func TestServeSQL(t *testing.T) {
 	s := start(t, o)
 	ship(s, "api", "r1", `{"labels":{"schema":"app"},"message":"one"}`, `{"labels":{"schema":"app"},"message":"two"}`)
 	waitFor(t, "two records", func() bool { return len(records(s)) == 2 })
-	body := strings.NewReader(`{"sql":"SELECT app_key, count(*) AS n, loghorn.this_run_id() AS run FROM logs GROUP BY ALL"}`)
+	body := strings.NewReader(`{"sql":"SELECT app_key, count(*) AS n FROM logs GROUP BY ALL"}`)
 	resp, err := sock.Client(o.Socket).Post("http://loghorn/api/sql", "application/json", body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || string(b) != "app_key\tn\trun\napi\t2\tr1\n" {
+	if resp.StatusCode != 200 || string(b) != "app_key\tn\napi\t2\n" {
 		t.Fatalf("%d %q", resp.StatusCode, b)
 	}
 }

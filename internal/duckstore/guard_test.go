@@ -20,7 +20,7 @@ func TestCheckReadOnly(t *testing.T) {
 		`SELECT * FROM logs JOIN spans USING (seq)`,
 		`SELECT * FROM memory.main.logs, main.SPANS`,
 		`SELECT * FROM duckdb_columns()`,
-		`SELECT loghorn.this_run_id()`,
+		`SELECT * FROM loghorn.tables`,
 		`SELECT 1 UNION ALL SELECT 2`,
 	}
 	for _, q := range ok {

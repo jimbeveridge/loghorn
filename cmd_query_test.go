@@ -28,7 +28,7 @@ const allQuery = `{"range":{"from":"all"},"filters":[{"field":"databaseContext.m
 // cliHandler is a web handler over the pino fixture, with instance identity.
 func cliHandler(t *testing.T, pid, port int, cwd string) http.Handler {
 	t.Helper()
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, []string{cliPino}, config.Input{}); err != nil {
 		t.Fatal(err)
 	}
@@ -427,5 +427,17 @@ func TestQueryFocusFlag(t *testing.T) {
 	r := runCLI(t, opts{sql: "SELECT 1", focus: "host=laptop"}, nil, "")
 	if r.code != 2 || !strings.Contains(r.stderr, "-focus doesn't apply to -sql; filter on loghorn.instances instead") {
 		t.Errorf("-sql with -focus: exit %d %s", r.code, r.stderr)
+	}
+}
+
+// TestDecodeQDefaultAll: a URL whose query names no range reads from all to
+// now (this-run is retired).
+func TestDecodeQDefaultAll(t *testing.T) {
+	q, err := decodeQ(`{"source":"log"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Range.From != "all" || q.Range.To != "now" {
+		t.Errorf("range = %+v; want all to now", q.Range)
 	}
 }

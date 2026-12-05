@@ -250,7 +250,6 @@ func timePtr(t time.Time) *time.Time {
 
 type sessionJSON struct {
 	Mode       store.Mode `json:"mode"`
-	RunStart   *time.Time `json:"runStart"`
 	Earliest   *time.Time `json:"earliest"`
 	Latest     *time.Time `json:"latest"`
 	Count      int        `json:"count"`
@@ -278,10 +277,10 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	if err != nil {
 		msg = err.Error()
-		in = store.Info{Mode: in.Mode, RunStart: in.RunStart}
+		in = store.Info{Mode: in.Mode}
 	}
 	writeJSON(w, http.StatusOK, sessionJSON{Error: msg,
-		Mode: in.Mode, RunStart: timePtr(in.RunStart), Earliest: timePtr(in.Earliest),
+		Mode: in.Mode, Earliest: timePtr(in.Earliest),
 		Latest: timePtr(in.Latest), Count: in.Count, ConfigBase: s.o.ConfigBase,
 		PID: s.o.PID, Cwd: s.o.Cwd, Port: s.o.Port, Started: s.o.Started,
 		Version: s.o.Version, DataDir: s.o.DataDir, Socket: s.o.Socket, OTLPPort: s.o.OTLPPort,
@@ -298,7 +297,7 @@ type appCountJSON struct {
 // bad value it writes a 400 and returns false.
 func (s *server) rangeParam(w http.ResponseWriter, r *http.Request) (from, to time.Time, ok bool) {
 	rng := query.Range{From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to")}
-	from, to, err := rng.Resolve(s.o.Now(), s.o.Store.RunStart())
+	from, to, err := rng.Resolve(s.o.Now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return from, to, false
@@ -603,7 +602,7 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rng := query.Range{From: q.Get("from"), To: q.Get("to")}
-	from, to, err := rng.Resolve(s.o.Now(), s.o.Store.RunStart())
+	from, to, err := rng.Resolve(s.o.Now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

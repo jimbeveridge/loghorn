@@ -49,7 +49,7 @@ func threeWorkspaces(now time.Time) []record.Record {
 }
 
 func TestFacetPairs(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
@@ -89,7 +89,7 @@ func TestFacetPairs(t *testing.T) {
 }
 
 func TestFacetValuesUnconstrained(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
@@ -117,7 +117,7 @@ func TestFacetValuesUnconstrained(t *testing.T) {
 }
 
 func TestStoreRuns(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
@@ -131,7 +131,7 @@ func TestStoreRuns(t *testing.T) {
 }
 
 func TestDefaultFocusStore(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	if f, err := s.DefaultFocus(context.Background(), "shop"); f != nil || err != nil {
 		t.Errorf("empty store: %+v %v", f, err)
@@ -161,7 +161,7 @@ func locate(t *testing.T, s *Store, r LocateRequest) LocateResult {
 }
 
 func TestLocateRepoBranch(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
@@ -181,7 +181,7 @@ func TestLocateRepoBranch(t *testing.T) {
 }
 
 func TestLocateBranchOnly(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, []record.Record{wsRec("shop", "laptop", "", "fix-bids", "A", now.Add(-time.Minute))})
@@ -195,7 +195,7 @@ func TestLocateBranchOnly(t *testing.T) {
 	}
 	// A repo-less row of another repo's branch is not taken when the data
 	// has the repo: only NULL-repo rows match the branch step.
-	s2 := New(ModeHistorical, time.Time{})
+	s2 := New(ModeHistorical)
 	defer s2.Close()
 	addAll(s2, []record.Record{wsRec("shop", "laptop", "git@github.com:me/other.git", "fix-bids", "A", now)})
 	if res := locate(t, s2, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop"}); res.Step != "none" {
@@ -209,7 +209,7 @@ func TestLocateBranchOnly(t *testing.T) {
 }
 
 func TestLocateNoBranch(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, []record.Record{
@@ -228,7 +228,7 @@ func TestLocateNoBranch(t *testing.T) {
 }
 
 func TestLocateDetached(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	const sha = "9c01e2f0000000000000000000000000000000aa"
@@ -257,7 +257,7 @@ func TestLocateDetached(t *testing.T) {
 }
 
 func TestLocatePrefersHost(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, []record.Record{
@@ -273,7 +273,7 @@ func TestLocatePrefersHost(t *testing.T) {
 }
 
 func TestLocateNothingStore(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, threeWorkspaces(time.Now().UTC()))
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop"})

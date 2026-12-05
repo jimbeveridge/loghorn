@@ -21,8 +21,8 @@ func TestBuiltinsValidate(t *testing.T) {
 		if bi.Name == "" || bi.Query.Source == "" {
 			t.Errorf("built-in %s: name %q source %q", bi.ID, bi.Name, bi.Query.Source)
 		}
-		if bi.Query.Range.From != "this-run" || bi.Query.Range.To != "now" || len(bi.Query.Columns) != 0 {
-			t.Errorf("built-in %s: range %+v columns %v", bi.ID, bi.Query.Range, bi.Query.Columns)
+		if len(bi.Query.Columns) != 0 {
+			t.Errorf("built-in %s: columns %v", bi.ID, bi.Query.Columns)
 		}
 		if err := bi.Query.Validate(schema.Schema{Source: bi.Query.Source}); err != nil {
 			t.Errorf("built-in %s: %v", bi.ID, err)
@@ -53,6 +53,16 @@ func TestBuiltinsValidate(t *testing.T) {
 	for _, s := range []string{"the panic button pressed", "what a panic", "panic button pressed"} {
 		if re.MatchString(s) {
 			t.Errorf("StackHeader matches %q", s)
+		}
+	}
+}
+
+// TestBuiltinsRangeAll: every built-in reads from all to now (this-run is
+// retired).
+func TestBuiltinsRangeAll(t *testing.T) {
+	for _, bi := range Builtins() {
+		if bi.Query.Range.From != "all" || bi.Query.Range.To != "now" {
+			t.Errorf("built-in %s: range %+v; want all to now", bi.ID, bi.Query.Range)
 		}
 	}
 }

@@ -255,7 +255,7 @@ func (q Query) Validate(s schema.Schema) error {
 			}
 		}
 	}
-	if _, _, err := q.Range.Resolve(time.Now(), time.Time{}); err != nil {
+	if _, _, err := q.Range.Resolve(time.Now()); err != nil {
 		return err
 	}
 	return q.validateExplore(s)
@@ -427,18 +427,18 @@ func ParseAgo(s string) (time.Duration, bool) {
 // Resolve turns the range into bounds. A zero from is unbounded; a zero to is
 // unbounded above (the window ends "now", and records never arrive from the
 // future on purpose, so a clock-skewed one is kept rather than hidden).
-func (r Range) Resolve(now, runStart time.Time) (from, to time.Time, err error) {
+func (r Range) Resolve(now time.Time) (from, to time.Time, err error) {
 	switch f := strings.TrimSpace(r.From); f {
-	case "", "all":
-	case "this-run":
-		from = runStart
+	// this-run is a retired range: a saved link or favorite still holding it
+	// reads as all.
+	case "", "all", "this-run":
 	default:
 		if d, ok := ParseAgo(f); ok {
 			from = now.Add(-d)
 		} else if t, terr := time.Parse(time.RFC3339Nano, f); terr == nil {
 			from = t
 		} else {
-			return from, to, fmt.Errorf("range from %q: want this-run, all, a relative time such as 1d or 3.7h, or RFC 3339", r.From)
+			return from, to, fmt.Errorf("range from %q: want all, a relative time such as 1d or 3.7h, or RFC 3339", r.From)
 		}
 	}
 	switch t := strings.TrimSpace(r.To); t {

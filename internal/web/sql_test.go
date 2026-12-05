@@ -20,7 +20,7 @@ import (
 func sqlServer(t *testing.T, n int) (*http.Client, *store.Store) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	st := store.New(store.ModeLive, time.Date(2026, 11, 17, 17, 0, 0, 0, time.UTC))
+	st := store.New(store.ModeLive)
 	for i := 0; i < n; i++ {
 		line := `{"time":"2026-11-17T17:00:0` + string(rune('0'+i%10)) + `Z","severity":"ERROR","message":"boom","labels":{"schema":"app"}}`
 		r, ok := record.Normalize(adapter.New(config.Input{}).ParseLine([]byte(line)), config.Input{})
@@ -100,7 +100,7 @@ func TestSQLErrors(t *testing.T) {
 
 func TestSQLRefusedOverTCP(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	st := store.New(store.ModeLive, time.Time{})
+	st := store.New(store.ModeLive)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir()}))
 	defer srv.Close()
 	host := strings.TrimPrefix(srv.URL, "http://")

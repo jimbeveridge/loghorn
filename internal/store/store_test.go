@@ -24,7 +24,7 @@ func rec(t time.Time) record.Record {
 }
 
 func TestAddAssignsSeq(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	for i := 0; i < 3; i++ {
 		s.Add(rec(t0), time.Time{})
 	}
@@ -40,7 +40,7 @@ func TestAddAssignsSeq(t *testing.T) {
 }
 
 func TestInheritFromPrevious(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	s.Add(rec(t0), time.Time{})
 	s.Add(rec(time.Time{}), time.Time{})
 	recs := s.Records()
@@ -50,7 +50,7 @@ func TestInheritFromPrevious(t *testing.T) {
 }
 
 func TestInheritFromReceived(t *testing.T) {
-	s := New(ModeLive, t0)
+	s := New(ModeLive)
 	rcv := t0.Add(5 * time.Second)
 	s.Add(rec(time.Time{}), rcv)
 	recs := s.Records()
@@ -60,7 +60,7 @@ func TestInheritFromReceived(t *testing.T) {
 }
 
 func TestBackfillLeading(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	s.Add(rec(time.Time{}), time.Time{})
 	s.Add(rec(time.Time{}), time.Time{})
 	if in := mustInfo(t, s); !in.Earliest.IsZero() || !in.Latest.IsZero() {
@@ -79,20 +79,20 @@ func TestBackfillLeading(t *testing.T) {
 }
 
 func TestInfoBounds(t *testing.T) {
-	s := New(ModeLive, t0)
+	s := New(ModeLive)
 	s.Add(rec(t0.Add(2*time.Second)), time.Time{})
 	s.Add(rec(time.Time{}), time.Time{})
 	s.Add(rec(t0.Add(time.Second)), time.Time{})
 	s.Add(rec(t0.Add(9*time.Second)), time.Time{})
 	in := mustInfo(t, s)
-	if in.Mode != ModeLive || !in.RunStart.Equal(t0) || in.Count != 4 ||
+	if in.Mode != ModeLive || in.Count != 4 ||
 		!in.Earliest.Equal(t0.Add(time.Second)) || !in.Latest.Equal(t0.Add(9*time.Second)) {
 		t.Fatalf("%+v", in)
 	}
 }
 
 func TestPreloadReadsFixtures(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	if err := Preload(s, []string{"../../testdata/web/pino.log"}, config.Input{}); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestPreloadReadsFixtures(t *testing.T) {
 }
 
 func TestConcurrentAddAndRead(t *testing.T) {
-	s := New(ModeLive, t0)
+	s := New(ModeLive)
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
@@ -149,7 +149,7 @@ func svcRec(service string, t time.Time) record.Record {
 }
 
 func TestAppsRangeEdges(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	t10 := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	s.Add(svcRec("a", t10), time.Time{})
 	s.Add(svcRec("a", t10.Add(5*time.Minute)), time.Time{})
@@ -165,7 +165,7 @@ func TestAppsRangeEdges(t *testing.T) {
 }
 
 func TestAppsZeroTime(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	s.Add(svcRec("a", time.Time{}), time.Time{})
 	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); len(a) != 1 {
 		t.Fatalf("zero from should count: %v", a)
@@ -177,7 +177,7 @@ func TestAppsZeroTime(t *testing.T) {
 
 // TestAppsCountEveryKind: an app's count is its records of every kind.
 func TestAppsCountEveryKind(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	s.Add(svcRec("a", t0), time.Time{})
 	s.Add(svcRec("a", t0), time.Time{})
 	s.Add(svcRec("a", t0), time.Time{})
@@ -191,7 +191,7 @@ func TestAppsCountEveryKind(t *testing.T) {
 }
 
 func TestAppsEmpty(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
 		t.Fatalf("empty store: %#v", a)
 	}
@@ -205,7 +205,7 @@ func TestAppsBudget(t *testing.T) {
 	if raceEnabled {
 		t.Skip("wall-clock budget is not checked under the race detector")
 	}
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	const n = 200000
 	for i := 0; i < n; i++ {
 		r := record.Record{
@@ -232,7 +232,7 @@ func TestAppsBudget(t *testing.T) {
 }
 
 func TestAppsConcurrentAdd(t *testing.T) {
-	s := New(ModeLive, time.Time{})
+	s := New(ModeLive)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -259,7 +259,7 @@ func TestAppsConcurrentAdd(t *testing.T) {
 // TestReplayNeverSkips: replays and text loads wait for the writer instead
 // of skipping records when the queue is full.
 func TestReplayNeverSkips(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	s.e.SetMaxQueue(10)
 	for i := 0; i < 2000; i++ {
@@ -273,7 +273,7 @@ func TestReplayNeverSkips(t *testing.T) {
 // A request makes two reads (schema then query, span then trace). When the
 // writer is behind, only the first may wait: the second would time out too.
 func TestReadsWaitOnceWhileWriterIsBehind(t *testing.T) {
-	s := New(ModeLive, time.Now())
+	s := New(ModeLive)
 	defer s.Close()
 	waits := 0
 	s.waitFor = func(d time.Duration) bool { waits++; time.Sleep(d); return false }
@@ -317,7 +317,7 @@ func (a *afterFirst) QueryContext(ctx context.Context, q string, args ...any) (*
 // the same records, even when records are written between them: the count
 // and the rows shown agree (review §4).
 func TestQueryIsOneSnapshot(t *testing.T) {
-	s := New(ModeLive, time.Time{})
+	s := New(ModeLive)
 	defer s.Close()
 	for i := 0; i < 3; i++ {
 		s.Add(logRecord(t, logLine(i, dayNow)), dayNow)
@@ -351,7 +351,7 @@ func withDay(r record.Record, n int) record.Record {
 // a record takes the next id after the highest one given out this session,
 // and the day asks again; once the read works, ids continue after both.
 func TestSeqSurvivesMaxSeqError(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	var warns []string
 	s.warn = func(m string) { warns = append(warns, m) }
@@ -395,10 +395,9 @@ func TestSeqSurvivesMaxSeqError(t *testing.T) {
 
 // TestInfoAnswersWhileReadsWait: while the read lock can't be had (a -sql
 // query holds it and an archive waits for it), Info still answers in time
-// for sock.Probe's 2 s, with the mode and run start and an error.
+// for sock.Probe's 2 s, with the mode and an error.
 func TestInfoAnswersWhileReadsWait(t *testing.T) {
-	start := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
-	s := New(ModeLive, start)
+	s := New(ModeLive)
 	defer s.Close()
 	s.tryRead = func() (func(), bool) { return nil, false }
 	began := time.Now()
@@ -406,8 +405,8 @@ func TestInfoAnswersWhileReadsWait(t *testing.T) {
 	if took := time.Since(began); took > 1500*time.Millisecond {
 		t.Errorf("Info took %v while the lock was taken", took)
 	}
-	if !errors.Is(err, errBusy) || in.Mode != ModeLive || !in.RunStart.Equal(start) {
-		t.Errorf("Info = %+v, %v; want the mode, run start and errBusy", in, err)
+	if !errors.Is(err, errBusy) || in.Mode != ModeLive {
+		t.Errorf("Info = %+v, %v; want the mode and errBusy", in, err)
 	}
 }
 
@@ -415,7 +414,7 @@ func TestInfoAnswersWhileReadsWait(t *testing.T) {
 // stored as NULL, so it isn't passed on: the untimed record after it takes
 // the last valid time.
 func TestUntimedAfterOutOfRangeKeepsValidTime(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	s.Add(rec(t0), time.Time{})
 	s.Add(rec(time.Date(3000, 1, 1, 0, 0, 0, 0, time.UTC)), time.Time{})
@@ -433,7 +432,7 @@ func TestUntimedAfterOutOfRangeKeepsValidTime(t *testing.T) {
 // TestCountsFavoriteSpecs: Store.Counts answers each spec over the stored
 // records, a spec that does not fit the schema with its reason.
 func TestCountsFavoriteSpecs(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	s.Add(svcRec("a", t0), time.Time{})
 	s.Add(svcRec("a", t0), time.Time{})

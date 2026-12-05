@@ -54,7 +54,6 @@ func TestToSQLHeader(t *testing.T) {
 		"seq BIGINT", "time TIMESTAMPTZ", "app_key VARCHAR", "raw VARCHAR",
 		"string VARCHAR", "int BIGINT", "float DOUBLE", "duration DOUBLE\n--   (ms)", "bool BOOLEAN",
 		"time TIMESTAMPTZ", "json JSON", "loads as NULL", "not-empty",
-		"loghorn.this_run_start()", "loghorn.this_run_id()",
 	} {
 		if !strings.Contains(SQLHeader, want) {
 			t.Errorf("header lacks %q", want)
@@ -202,23 +201,6 @@ func TestToSQLRange(t *testing.T) {
 			}
 		})
 	}
-	t.Run("this-run", func(t *testing.T) {
-		body := toSQLBody(t, Query{Range: Range{From: "this-run"}}, samplesRes("message"))
-		want := thisRunNote + `SELECT "message"
-FROM logs
-WHERE
-  "time" >= loghorn.this_run_start()
-  AND ("loghorn.run.id" = loghorn.this_run_id() OR "loghorn.run.id" IS NULL)
-ORDER BY "time" DESC NULLS LAST, seq DESC
-LIMIT 100;
-`
-		if body != want {
-			t.Errorf("got\n%s\nwant\n%s", body, want)
-		}
-		if !strings.Contains(thisRunNote, "no run ID") || !strings.Contains(thisRunNote, "untagged") {
-			t.Errorf("note = %q", thisRunNote)
-		}
-	})
 	t.Run("sub-microsecond is an error", func(t *testing.T) {
 		if _, err := ToSQL(Query{Range: Range{From: "2026-11-23T10:00:00.0000001Z"}}, sqlSchema, nil); err == nil {
 			t.Error("want error")
@@ -395,5 +377,23 @@ func TestToSQLOr(t *testing.T) {
 	want := `("code" = 5 OR ("message" IS NULL OR "message" = ''))`
 	if !strings.Contains(sql, want) {
 		t.Errorf("SQL lacks %s:\n%s", want, sql)
+	}
+}
+
+// TestToSQLThisRunIsAll: the retired this-run range translates as all (no
+// condition), and the header names no run macros.
+func TestToSQLThisRunIsAll(t *testing.T) {
+	got, err := ToSQL(Query{Range: Range{From: "this-run", To: "now"}}, sqlSchema, samplesRes("message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "this_run") || strings.Contains(got, "this-run") {
+		t.Errorf("SQL still names the run:\n%s", got)
+	}
+	if strings.Contains(SQLHeader, "Macros") || strings.Contains(SQLHeader, "this_run") {
+		t.Errorf("header still lists the run macros:\n%s", SQLHeader)
+	}
+	if body := strings.TrimPrefix(got, SQLHeader); strings.Contains(body, "WHERE") {
+		t.Errorf("this-run kept a condition:\n%s", body)
 	}
 }

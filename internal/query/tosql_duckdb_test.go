@@ -88,8 +88,6 @@ func duckLoad(t *testing.T, recs []record.Record) string {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString("SET TimeZone='UTC';\nCREATE SCHEMA loghorn;\n")
-	b.WriteString("CREATE MACRO loghorn.this_run_start() AS TIMESTAMPTZ '2026-03-07 12:00:00+00';\n")
-	b.WriteString("CREATE MACRO loghorn.this_run_id() AS 'run-1';\n")
 	for _, tbl := range []struct {
 		name, src string
 		s         schema.Schema
@@ -234,7 +232,7 @@ func TestToSQLDuckDB(t *testing.T) {
 			if c.q.Source == record.SourceOtel {
 				s = duckSpanSchema
 			}
-			res, err := runSQL(t, recs, s, c.q, duckNow, time.Time{})
+			res, err := runSQL(t, recs, s, c.q, duckNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -531,7 +529,7 @@ func TestToSQLFocusDuckDB(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			c.f.App = "shop"
 			rf := Resolve(c.f, rows, hm(40, 0))
-			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0), time.Time{}, rf)
+			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0), rf)
 			if err != nil {
 				t.Fatal(err)
 			}

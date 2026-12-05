@@ -155,7 +155,7 @@ Meanwhile every record, with escape sequences removed, goes to `serve`, under a
 service name: `-service NAME`, else the command's `OTEL_SERVICE_NAME`, else the
 repository's directory name and the command (`shop-npm`). `run` also points the
 command's OpenTelemetry SDK at `serve` (`OTEL_EXPORTER_OTLP_*`, `OTEL_LOGS_EXPORTER`,
-`OTEL_TRACES_EXPORTER`, and `loghorn.run.id` in `OTEL_RESOURCE_ATTRIBUTES`), so its own
+`OTEL_TRACES_EXPORTER`, and the run id in `OTEL_RESOURCE_ATTRIBUTES`), so its own
 OTLP logs and spans arrive too. Once the command's OTLP logs arrive, its stdout lines
 that are JSON objects are no longer stored, since they are most likely the same events
 logged twice. If `serve` stops answering mid-run, the output keeps flowing and loghorn
@@ -207,7 +207,7 @@ stored as a log record: the body, attributes, `event.name`, `otel.scope.name`, `
 `span_id` and the run id are stored as fields, and `loghorn.source` is `otlp`. Spans
 are stored one JSON object per line (`trace_id`, `span_id`, `parent_span_id`, `name`,
 `kind`, `start`, `end`, `duration_ms`, `status`, `status_message`, `attributes`,
-`events`, `links`, `service.name`, `loghorn.run.id`, `otel.resource` and the
+`events`, `links`, `service.name`, the run id, `otel.resource` and the
 instrumentation scope) and appear in the web view's Spans mode.
 
 **When serve isn't running**, `run` still runs the command. What it records is your

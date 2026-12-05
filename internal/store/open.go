@@ -17,9 +17,8 @@ const KeepDays = 3
 
 // Options opens the store over a data folder.
 type Options struct {
-	Mode     Mode
-	RunStart time.Time
-	Input    config.Input
+	Mode  Mode
+	Input config.Input
 	// Dir is the data folder: loghorn.duckdb and its Parquet archive. The store owns the database file: it is opened by
 	// the one process holding the folder's lock (loghorn serve).
 	Dir  string
@@ -54,7 +53,7 @@ func fileOptions(o Options) duckstore.FileOptions {
 }
 
 func newStore(e *duckstore.Engine, o Options) *Store {
-	s := wrap(e, o.Mode, o.RunStart)
+	s := wrap(e, o.Mode)
 	s.now = o.Now
 	return s
 }

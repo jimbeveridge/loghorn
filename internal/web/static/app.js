@@ -11,7 +11,7 @@ import { initNav } from "./nav.js";
 
 const $ = (id) => document.getElementById(id);
 
-const DEFAULT_FROM = "this-run";
+const DEFAULT_FROM = "all";
 
 // state is the query, in the server's Query JSON shape.
 export const state = {
@@ -426,6 +426,12 @@ function saveURL() {
   if (location.search !== q) history.replaceState(history.state, "", q);
 }
 
+// liveFrom maps a retired From to what it now reads as: this-run (gone with
+// the run macros) is all, so an old link or favorite still opens.
+function liveFrom(from) {
+  return from === "this-run" ? "all" : from;
+}
+
 // applyQuery replaces state with q (from the URL or a favorite), filling in
 // defaults for anything missing.
 function applyQuery(q) {
@@ -439,6 +445,7 @@ function applyQuery(q) {
   delete state.service; // deliberate: keep through any service→app rename
   state.search = typeof q.search === "string" ? q.search : "";
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
+  state.range.from = liveFrom(state.range.from);
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
   state.filters = Array.isArray(q.filters) ? q.filters : [];
   state.columns = Array.isArray(q.columns) ? q.columns : [];
@@ -507,7 +514,7 @@ function syncRangeControl(which, value, presets) {
   }
 }
 
-const FROM_PRESETS = ["this-run", "15m", "1h", "24h", "all"];
+const FROM_PRESETS = ["15m", "1h", "24h", "all"];
 const TO_PRESETS = ["now"];
 
 function syncBar() {
@@ -952,7 +959,6 @@ function renderHeader() {
   if (!session) return;
   const parts = ["loghorn"];
   let mode = session.mode === "live" ? "live run" : session.mode;
-  if (session.runStart) mode += " since " + localTime(new Date(session.runStart));
   parts.push(mode);
   parts.push(session.count.toLocaleString() + " records");
   $("title").textContent = parts.join(" · ");
@@ -1309,7 +1315,7 @@ async function openFavorite(f) {
   // show, so the table matches the count the user just read; only a saved
   // range of its own replaces it.
   const r = q.range || {};
-  if ((r.from || DEFAULT_FROM) === DEFAULT_FROM && (r.to || "now") === "now") q.range = JSON.parse(prev.range);
+  if (liveFrom(r.from || DEFAULT_FROM) === DEFAULT_FROM && (r.to || "now") === "now") q.range = JSON.parse(prev.range);
   applyQuery(q);
   state.columns = Array.isArray(q.columns) ? q.columns : [];
   state.app = prev.app;
@@ -3646,11 +3652,11 @@ function savedQuery() {
 
 let favDlg = null; // {cur: the open favorite (listed) or null, orig and range: {from, to}, busy}
 
-// relativeRange reports whether r moves with the clock: From this-run, all
-// or a time ago, To now.
+// relativeRange reports whether r moves with the clock: From all or a time
+// ago, To now.
 function relativeRange(r) {
   const from = r.from || DEFAULT_FROM;
-  return (from === "this-run" || from === "all" || isAgo(from)) && (r.to || "now") === "now";
+  return (from === "all" || isAgo(from)) && (r.to || "now") === "now";
 }
 
 // resolvedTime is a result's resolved bound, "" when unbounded.

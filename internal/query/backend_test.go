@@ -86,11 +86,11 @@ func openKeptBackend(t *testing.T, recs []record.Record) keptBackend {
 }
 
 // runSQL answers q over recs on a fresh engine, closed before it returns.
-func runSQL(t *testing.T, recs []record.Record, s schema.Schema, q Query, now, runStart time.Time) (Result, error) {
+func runSQL(t *testing.T, recs []record.Record, s schema.Schema, q Query, now time.Time) (Result, error) {
 	t.Helper()
 	b := openKeptBackend(t, recs)
 	defer b.Close()
-	return RunSQL(context.Background(), b, s, q, now, runStart, nil)
+	return RunSQL(context.Background(), b, s, q, now, nil)
 }
 
 // inferred is the schema DuckDB infers for one source of recs, over every

@@ -64,7 +64,7 @@ func builtin(id, name, desc, source string, showEmpty bool, filters ...query.Fil
 			Description: desc,
 			Query: query.Query{
 				Source:  source,
-				Range:   query.Range{From: "this-run", To: "now"},
+				Range:   query.Range{From: "all", To: "now"},
 				Filters: filters,
 			},
 		},

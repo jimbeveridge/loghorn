@@ -297,7 +297,7 @@ func (s *Server) checkSocket() {
 func (s *Server) openStore() error {
 	runAttrs := s.runAttrs()
 	st, err := store.Open(store.Options{
-		Mode: store.ModeLive, RunStart: s.o.Now(), Input: s.o.Config.Input,
+		Mode: store.ModeLive, Input: s.o.Config.Input,
 		Dir: s.o.DataDir, Now: s.o.Now,
 		Warn:     func(m string) { fmt.Fprintln(s.o.Log, m) },
 		Progress: s.o.Log, ProgressLive: s.o.LogIsTerminal,
@@ -311,7 +311,7 @@ func (s *Server) openStore() error {
 		return err
 	}
 	s.logf("DuckDB: %v; records are kept in memory for this session only", err)
-	s.st = store.NewWithInput(store.ModeLive, s.o.Now(), s.o.Config.Input)
+	s.st = store.NewWithInput(store.ModeLive, s.o.Config.Input)
 	s.st.SetRunAttrs(runAttrs)
 	return nil
 }

@@ -8,7 +8,7 @@ import (
 )
 
 func TestStoreFallbackService(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	s.Add(rec(t0), time.Time{})
 	s.SetFallbackApp("shop-api")
 	s.Add(rec(t0), time.Time{})

@@ -76,7 +76,7 @@ func startView(port int, cwd string, mode store.Mode, in config.Input) *webServe
 	}
 	// Lines are rebuilt for display with the input config they were
 	// normalized with.
-	st := store.NewWithInput(mode, time.Time{}, in)
+	st := store.NewWithInput(mode, in)
 	ln, err := web.Listen(port)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "loghorn:", err)

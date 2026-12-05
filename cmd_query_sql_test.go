@@ -95,14 +95,16 @@ func TestQuerySQLErrors(t *testing.T) {
 func TestQueryUsageTeachesSQL(t *testing.T) {
 	for _, want := range []string{
 		`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
-		`"loghorn.run.id" = loghorn.this_run_id()`,
-		`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes
+		`-sql @- <<'SQL'`,              // quoting: SQL literals need single quotes
 		"a note on stderr says when rows were cut",
 		"printed in UTC",
 	} {
 		if !strings.Contains(queryUsage, want) {
 			t.Errorf("help lacks %q", want)
 		}
+	}
+	if strings.Contains(queryUsage, "this_run") || strings.Contains(queryUsage, "loghorn.run.id") {
+		t.Error("help still teaches the retired run macros or loghorn.run.id")
 	}
 	if strings.Contains(queryUsage, `logs."`) || strings.Contains(queryUsage, `spans."`) {
 		t.Error(`help still names per-stream tables (logs."<stream>"), gone since schema v2`)

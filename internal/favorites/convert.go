@@ -168,7 +168,7 @@ func (b *Book) ensure(dir, app string) error {
 				ID: uniqueID(favs, Slug(name)), Name: name, Pin: top,
 				Query: query.Query{
 					Source:  src,
-					Range:   query.Range{From: "this-run", To: "now"},
+					Range:   query.Range{From: "all", To: "now"},
 					Filters: filters,
 				},
 			})

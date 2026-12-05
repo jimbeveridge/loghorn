@@ -40,7 +40,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: demo [-port N] [-spans SPANFILE] FILE...")
 		os.Exit(2)
 	}
-	st := store.NewWithInput(store.ModeHistorical, time.Time{}, config.Default().Input)
+	st := store.NewWithInput(store.ModeHistorical, config.Default().Input)
 	if err := store.Preload(st, flag.Args(), config.Default().Input); err != nil {
 		fmt.Fprintln(os.Stderr, "demo:", err)
 		os.Exit(1)

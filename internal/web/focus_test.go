@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
@@ -211,7 +210,7 @@ func TestLocateNothing(t *testing.T) {
 
 func TestSessionHost(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir(), Host: "laptop"}))
 	defer srv.Close()
 	resp, err := srv.Client().Get(srv.URL + "/api/session")

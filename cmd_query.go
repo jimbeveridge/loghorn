@@ -36,20 +36,17 @@ a note on stderr says when rows were cut.
 Tables: logs for log records and spans for spans. Each has seq (store
 order), "time" (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
 line), then one typed column per field, named by its path. Quote dotted
-names and keywords:
-"http.route", "loghorn.run.id", "time". List every table with its columns,
-ready to paste, or one table's columns (SHOW TABLES lists internal tables
-that -sql cannot read):
+names and keywords: "http.route", "time". List every table with its
+columns, ready to paste, or one table's columns (SHOW TABLES lists
+internal tables that -sql cannot read):
   loghorn query -sql 'SELECT * FROM loghorn.tables'
   loghorn query -sql 'DESCRIBE spans'
-Records from 'loghorn run' carry their run in "loghorn.run.id";
-loghorn.this_run_id() is the latest run and loghorn.this_run_start() the
-time of its first record:
-  loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs WHERE "loghorn.run.id" = loghorn.this_run_id() GROUP BY ALL'
+Count each app's log records:
+  loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 Both tables also have identity columns, read from the resource first:
 "service.instance.id", "process.pid", "service.name",
 "deployment.environment.name", "host.name", "vcs.repository.url.full",
-"vcs.ref.head.name", "vcs.ref.head.revision" and "loghorn.run.id".
+"vcs.ref.head.name" and "vcs.ref.head.revision".
 loghorn.instances indexes them: one row per instance, process, launch or
 group, with run_key, its first and last time and its record count. A
 worktree's runs, and the spans of its latest run:
@@ -365,7 +362,7 @@ func decodeQ(s string) (query.Query, error) {
 		return q, fmt.Errorf("the URL's q is not a loghorn query: %v", err)
 	}
 	if q.Range.From == "" {
-		q.Range.From = "this-run"
+		q.Range.From = "all"
 	}
 	if q.Range.To == "" {
 		q.Range.To = "now"

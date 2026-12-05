@@ -34,7 +34,7 @@ func TestToSQLOverModel(t *testing.T) {
 	ddl := duckstore.ModelDDL([]duckstore.ModelTable{
 		{Source: record.SourceLog, Fields: duckLogSchema.Fields},
 		{Source: record.SourceOtel, Fields: duckSpanSchema.Fields},
-	}, time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC), "run-1")
+	})
 	for _, c := range append(duckCases(), duckCase{"samples by latency", Query{Range: Range{From: "all"},
 		Filters: []Filter{{Field: "code", Op: ">=", Values: []string{"404"}}}, Sort: Sort{Field: "latency", Desc: true}, Limit: 20}}) {
 		t.Run(c.name, func(t *testing.T) {
@@ -42,7 +42,7 @@ func TestToSQLOverModel(t *testing.T) {
 			if c.q.Source == record.SourceOtel {
 				s = duckSpanSchema
 			}
-			res, err := runSQL(t, recs, s, c.q, duckNow, time.Time{})
+			res, err := runSQL(t, recs, s, c.q, duckNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +146,7 @@ func TestToSQLFocusOverModel(t *testing.T) {
 	b := openKeptBackend(t, recs)
 	defer b.Close()
 	rows := instanceRows(t, b.DB())
-	ddl := duckstore.ModelDDL([]duckstore.ModelTable{{Source: record.SourceLog}}, time.Time{}, "")
+	ddl := duckstore.ModelDDL([]duckstore.ModelTable{{Source: record.SourceLog}})
 	ws := map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}
 	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
 	for name, f := range map[string]Focus{
@@ -159,7 +159,7 @@ func TestToSQLFocusOverModel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f.App = "shop"
 			rf := Resolve(f, rows, hm(40, 0))
-			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0), time.Time{}, rf)
+			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0), rf)
 			if err != nil {
 				t.Fatal(err)
 			}

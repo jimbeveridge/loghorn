@@ -34,8 +34,7 @@ var errTrailingText = errors.New("the query can't take the row cap: it must be o
 
 // SQL runs a read-only query over the table model of query.SQLHeader:
 // logs and spans, built from the stored
-// records and the schema inferred now, and the loghorn.this_run_* macros
-// for the latest run. Anything but one query over those tables is refused.
+// records and the schema inferred now. Anything but one query over those tables is refused.
 // At most max rows are read: the row cap is part of the query, and a query
 // it cannot wrap is refused.
 func (s *Store) SQL(ctx context.Context, q string, max int) (SQLResult, error) {
@@ -47,12 +46,8 @@ func (s *Store) SQL(ctx context.Context, q string, max int) (SQLResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, SQLTimeout)
 	defer cancel()
 	defer s.read()()
-	start, runID := s.runStart, ""
-	if id, t, ok := s.e.LatestRun(ctx); ok {
-		start, runID = t, id
-	}
 	var res SQLResult
-	err = s.e.WithModel(ctx, duckstore.ModelDDL(tables, start, runID), func() error {
+	err = s.e.WithModel(ctx, duckstore.ModelDDL(tables), func() error {
 		return s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 			if err := duckstore.CheckReadOnly(ctx, conn, q); err != nil {
 				return err

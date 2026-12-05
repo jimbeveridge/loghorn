@@ -41,7 +41,7 @@ func spanIDs(recs []record.Record) []string {
 // pick traces, and a picked trace comes whole (its spans in other services
 // and at other times), with a parent span from another trace.
 func TestAggregateRecordsScoped(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	from, to := t0, t0.Add(time.Hour)
 	for _, r := range []record.Record{
 		span(t, "1", "11", "", "GET /a", "a", t0.Add(10*time.Minute)),          // in scope

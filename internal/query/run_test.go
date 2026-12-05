@@ -39,7 +39,7 @@ func sch(fs ...schema.Field) schema.Schema {
 
 func run(t *testing.T, recs []record.Record, s schema.Schema, q Query) Result {
 	t.Helper()
-	res, err := runSQL(t, recs, s, q, t0, t0.Add(-time.Hour))
+	res, err := runSQL(t, recs, s, q, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,16 +177,18 @@ func TestBadValueExcluded(t *testing.T) {
 	}
 }
 
-func TestRangeThisRun(t *testing.T) {
+func TestRangeThisRunIsAll(t *testing.T) {
+	// this-run is retired: a saved link or favorite holding it reads as all.
+	from, to, err := Range{From: "this-run", To: "now"}.Resolve(t0)
+	if err != nil || !from.IsZero() || !to.IsZero() {
+		t.Fatalf("Resolve = %v %v %v; want zero bounds, no error", from, to, err)
+	}
+	if _, _, err := (Range{From: "bogus"}).Resolve(t0); err == nil || strings.Contains(err.Error(), "this-run") {
+		t.Errorf("bad from error = %v; want one that does not offer this-run", err)
+	}
 	s := sch(schema.Field{Path: "x", Type: schema.TString})
 	recs := []record.Record{rec(1, t0.Add(-2*time.Hour), ""), rec(2, t0.Add(-30*time.Minute), "")}
-	eq(t, seqs(run(t, recs, s, Query{Range: Range{From: "this-run"}})), []int{2})
-	eq(t, seqs(run(t, recs, s, Query{Range: Range{From: "all"}})), []int{2, 1})
-	// zero runStart means unbounded
-	res, err := runSQL(t, recs, s, Query{Range: Range{From: "this-run"}}, t0, time.Time{})
-	if err != nil || res.Matched != 2 {
-		t.Errorf("zero runStart: %v %d", err, res.Matched)
-	}
+	eq(t, seqs(run(t, recs, s, Query{Range: Range{From: "this-run"}})), []int{2, 1})
 }
 
 func TestRangeRelative(t *testing.T) {
@@ -227,7 +229,7 @@ func TestParseAgo(t *testing.T) {
 		}
 	}
 	// Range uses it.
-	from, _, err := Range{From: "1d"}.Resolve(t0, t0)
+	from, _, err := Range{From: "1d"}.Resolve(t0)
 	if err != nil || !from.Equal(t0.Add(-24*time.Hour)) {
 		t.Errorf("Resolve 1d = %v, %v", from, err)
 	}
@@ -415,7 +417,7 @@ func TestQuery50kUnder500ms(t *testing.T) {
 	b := openKeptBackend(t, recs)
 	defer b.Close()
 	start := time.Now()
-	res, err := RunSQL(context.Background(), b, s, q, t0, t0.Add(-time.Hour), nil)
+	res, err := RunSQL(context.Background(), b, s, q, t0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +682,7 @@ func TestWidenedFieldFilterAndSort(t *testing.T) {
 	if !slices.Contains(seqs(got), 1) {
 		t.Errorf("retries = 3 matched %v, want seq 1", seqs(got))
 	}
-	sorted, err := runSQL(t, recs, s, Query{Sort: Sort{Field: "retries"}}, t0, t0.Add(-time.Hour))
+	sorted, err := runSQL(t, recs, s, Query{Sort: Sort{Field: "retries"}}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}

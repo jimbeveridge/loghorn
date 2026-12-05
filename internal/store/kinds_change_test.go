@@ -13,7 +13,7 @@ import (
 // TestQueriesWhileKindsChange: queries keep answering while the fields they
 // read change from numbers to text in the records being written.
 func TestQueriesWhileKindsChange(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	const fields = 40
 	line := func(v string) string {

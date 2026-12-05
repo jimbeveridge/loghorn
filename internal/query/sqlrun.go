@@ -25,11 +25,11 @@ type Backend interface {
 // groups and metrics; what is shown is built from the records rebuilt from
 // their raw lines. A non-nil rf narrows every statement to its records (its
 // Cond inside the relation); the caller resolved it for q.App, a single app.
-func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now, runStart time.Time, rf *Resolved) (Result, error) {
+func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time, rf *Resolved) (Result, error) {
 	if err := q.Validate(s); err != nil {
 		return Result{}, err
 	}
-	from, to, err := q.Range.Resolve(now, runStart)
+	from, to, err := q.Range.Resolve(now)
 	if err != nil {
 		return Result{}, err
 	}

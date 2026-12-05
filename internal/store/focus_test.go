@@ -96,7 +96,7 @@ func workspaceRecs(base time.Time) []record.Record {
 }
 
 func TestQueryFocusWorkspace(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	base := focusBase()
 	ids := addAll(s, workspaceRecs(base))
@@ -125,7 +125,7 @@ func TestQueryFocusWorkspace(t *testing.T) {
 }
 
 func TestQueryFocusGroups(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	base := focusBase()
 	ids := addAll(s, []record.Record{
@@ -148,7 +148,7 @@ func TestQueryFocusGroups(t *testing.T) {
 }
 
 func TestQueryFocusEmpty(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, workspaceRecs(focusBase()))
 	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}, Run: query.RunAll}
@@ -159,7 +159,7 @@ func TestQueryFocusEmpty(t *testing.T) {
 }
 
 func TestQueryFocusAllApps(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, workspaceRecs(focusBase()))
 	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}, Run: query.RunAll}
@@ -170,7 +170,7 @@ func TestQueryFocusAllApps(t *testing.T) {
 }
 
 func TestQueryFocusManyInstances(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	base := focusBase()
 	const n = 5000
@@ -203,7 +203,7 @@ func (c countingBackend) QueryContext(ctx context.Context, q string, args ...any
 }
 
 func TestCountsFocus(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, workspaceRecs(focusBase()))
 	sch, err := s.Schema("shop", record.SourceLog)
@@ -249,7 +249,7 @@ func TestCountsFocus(t *testing.T) {
 }
 
 func TestAggregateFocus(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	base := focusBase()
 	in := func(r record.Record, branch, inst string) record.Record {

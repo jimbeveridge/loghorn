@@ -13,8 +13,6 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-var modelRunStart = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-
 func appTable() ModelTable {
 	return ModelTable{Source: record.SourceLog, Fields: []schema.Field{
 		{Path: "code", Type: schema.TInt},
@@ -34,9 +32,9 @@ func spanTable() ModelTable {
 }
 
 // withModel applies the model of tables and runs fn under it.
-func withModel(t *testing.T, g *rig, runID string, fn func(), tables ...ModelTable) {
+func withModel(t *testing.T, g *rig, fn func(), tables ...ModelTable) {
 	t.Helper()
-	err := g.e.WithModel(context.Background(), ModelDDL(tables, modelRunStart, runID), func() error { fn(); return nil })
+	err := g.e.WithModel(context.Background(), ModelDDL(tables), func() error { fn(); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +43,7 @@ func withModel(t *testing.T, g *rig, runID string, fn func(), tables ...ModelTab
 func TestModelViews(t *testing.T) {
 	g := newRig(t)
 	g.add(logRec(t, "api", "app", `,"code":200`), logRec(t, "api", "db", ``))
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		rows, err := g.e.DB().Query(`SELECT column_name, data_type FROM information_schema.columns
 			WHERE table_catalog = 'memory' AND table_schema = 'main' AND table_name = 'logs' ORDER BY ordinal_position`)
 		if err != nil {
@@ -85,7 +83,7 @@ func TestModelValues(t *testing.T) {
 		logRec(t, "web", "app", `,"code":"oops","latency":"12ms"`),
 		spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"chat","kind":"client","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"service.name":"svc"}`),
 	)
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		rows, err := g.e.DB().Query(`SELECT app_key, code, latency, "when" = TIMESTAMPTZ '2026-11-23 10:00:01+00', "http.method", raw LIKE '%oops%' FROM logs ORDER BY seq`)
 		if err != nil {
 			t.Fatal(err)
@@ -111,67 +109,30 @@ func TestModelValues(t *testing.T) {
 	}, appTable(), spanTable())
 }
 
-func TestModelMacros(t *testing.T) {
-	g := newRig(t)
-	withModel(t, g, "run-7", func() {
-		if v := g.one(`SELECT loghorn.this_run_id()`); v != "run-7" {
-			t.Fatalf("this_run_id = %v", v)
-		}
-		if v := g.one(`SELECT loghorn.this_run_start() = TIMESTAMPTZ '2026-11-23 09:00:00+00'`); v != true {
-			t.Fatalf("this_run_start = %v", v)
-		}
-	}, appTable())
-	withModel(t, g, "", func() {
-		if v := g.one(`SELECT loghorn.this_run_id() IS NULL`); v != true {
-			t.Fatalf("this_run_id with no run = %v", v)
-		}
-	}, appTable())
-}
-
 func TestModelDDLAppliedOnlyWhenChanged(t *testing.T) {
 	g := newRig(t)
-	withModel(t, g, "", func() {}, appTable())
+	withModel(t, g, func() {}, appTable())
 	if _, err := g.e.DB().Exec(`DROP VIEW memory.main.logs`); err != nil {
 		t.Fatal(err)
 	}
 	count := `SELECT count(*) FROM information_schema.tables WHERE table_catalog = 'memory' AND table_schema = 'main' AND table_name = 'logs'`
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		if v := g.one(count); v != int64(0) {
 			t.Fatalf("same DDL ran again: %v views", v)
 		}
 	}, appTable())
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		if v := g.one(count); v != int64(1) {
 			t.Fatalf("changed DDL: %v logs views, want 1", v)
 		}
 	}, ModelTable{Source: record.SourceLog})
 }
 
-func TestLatestRun(t *testing.T) {
-	g := newRig(t)
-	if _, _, ok := g.e.LatestRun(context.Background()); ok {
-		t.Fatal("a run in an empty store")
-	}
-	a := logRec(t, "api", "app", `,"loghorn.run.id":"r1"`)
-	b := logRec(t, "api", "app", `,"loghorn.run.id":"r2"`)
-	c := logRec(t, "api", "app", `,"loghorn.run.id":"r2"`)
-	d := logRec(t, "api", "app", ``)
-	a.Time = modelRunStart
-	b.Time = modelRunStart.Add(time.Minute)
-	c.Time = modelRunStart.Add(2 * time.Minute)
-	d.Time = modelRunStart.Add(3 * time.Minute)
-	g.add(a, b, c, d)
-	id, start, ok := g.e.LatestRun(context.Background())
-	if !ok || id != "r2" || !start.Equal(b.Time) {
-		t.Fatalf("LatestRun = %q %v %v", id, start, ok)
-	}
-}
-
 func str(v any) string { return fmt.Sprint(v) }
 
 func TestModelTablesView(t *testing.T) {
 	g := newRig(t)
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		rows, err := g.e.DB().Query(`SELECT name, columns FROM loghorn.tables`)
 		if err != nil {
 			t.Fatal(err)
@@ -199,7 +160,7 @@ func TestModelTablesView(t *testing.T) {
 func TestModelNameClashes(t *testing.T) {
 	g := newRig(t)
 	g.add(logRec(t, "api", "app", `,"code":200`), logRec(t, "api", "app", `,"code":300`), logRec(t, "api", "App", `,"Code":"x"`))
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		rows, err := g.e.DB().Query(`SELECT code FROM logs ORDER BY seq`)
 		if err != nil {
 			t.Fatal(err)
@@ -247,7 +208,7 @@ func TestModelIdentityColumns(t *testing.T) {
 	r2 := logRec(t, "api", "app", ``)
 	r2.Fields["host.name"] = ""
 	g.add(r1, r2)
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		var n int
 		if err := g.e.DB().QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'memory'
 			AND table_schema = 'main' AND table_name = 'spans' AND column_name IN ('service.instance.id', 'process.pid',
@@ -294,7 +255,7 @@ func TestInstancesView(t *testing.T) {
 	b.Time = a.Time.Add(time.Minute)
 	b.Fields["otel.resource.service.instance.id"] = "I2"
 	g.add(a, b)
-	withModel(t, g, "", func() {
+	withModel(t, g, func() {
 		rows, err := g.e.DB().Query(`SELECT key, run_key, CAST(timezone('UTC', first_time) AS VARCHAR), n FROM loghorn.instances ORDER BY key`)
 		if err != nil {
 			t.Fatal(err)

@@ -16,7 +16,7 @@ import (
 
 func aggFixture(t testing.TB) []record.Record {
 	t.Helper()
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, []string{"../../testdata/web/aggregate.jsonl"}, config.Input{}); err != nil {
 		t.Fatal(err)
 	}

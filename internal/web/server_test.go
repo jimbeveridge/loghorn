@@ -34,7 +34,7 @@ func newFixture(t *testing.T, files ...string) *fixture {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, files, config.Input{}); err != nil {
 		t.Fatal(err)
 	}
@@ -457,11 +457,10 @@ func TestEmptyStore(t *testing.T) {
 	var sess struct {
 		Mode       string
 		Count      int
-		RunStart   *string
 		ConfigBase string
 	}
 	f.getJSON(t, "/api/session", &sess)
-	if sess.Count != 0 || sess.Mode != "historical" || sess.RunStart != nil || sess.ConfigBase != f.base {
+	if sess.Count != 0 || sess.Mode != "historical" || sess.ConfigBase != f.base {
 		t.Fatalf("session = %+v", sess)
 	}
 }
@@ -1167,5 +1166,19 @@ func TestAggregateFocusParam(t *testing.T) {
 	wantError(t, code, 400, b)
 	if !strings.Contains(string(b), "bad focus") {
 		t.Errorf("bad focus: %s", b)
+	}
+}
+
+// TestSessionNoRunStart: /api/session no longer reports a run start (the
+// this-run range is retired).
+func TestSessionNoRunStart(t *testing.T) {
+	f := newFixture(t)
+	var sess map[string]any
+	f.getJSON(t, "/api/session", &sess)
+	if _, ok := sess["runStart"]; ok {
+		t.Errorf("session still has runStart: %v", sess)
+	}
+	if sess["mode"] != "historical" {
+		t.Errorf("session = %v", sess)
 	}
 }
