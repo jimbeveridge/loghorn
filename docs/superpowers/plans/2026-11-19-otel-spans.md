@@ -1,5 +1,7 @@
 # `-otel` Spans Implementation Plan
 
+> **Note (2026-12-05):** `LOGHORN_RUN_ID`, which this plan's e2e child reads, is deprecated and has been removed. The child now reads the run id from `loghorn.run.id` in `OTEL_RESOURCE_ATTRIBUTES`. See `../specs/2026-12-04-workspaces-and-runs-design.md` §8.
+
 > **Amendment (user decision, during Task 1):** span files are named
 > `loghorn.traces.jsonl` (today) and `loghorn-YYYY-MM-DD.traces.jsonl`
 > (archives), not `loghorn-spans.log` / `loghorn-spans-<date>.log`. The

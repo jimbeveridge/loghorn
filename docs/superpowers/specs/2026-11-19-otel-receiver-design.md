@@ -73,7 +73,7 @@ loghorn adds to the child's environment (grandchildren inherit it):
 | `OTEL_LOGS_EXPORTER` | `otlp` | always set |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:<port>` | only if unset, so traces/metrics don't fail against the default `localhost:4318` |
 | `OTEL_RESOURCE_ATTRIBUTES` | existing value + `loghorn.run.id=<id>` | run identity |
-| `LOGHORN_RUN_ID` | `<id>` | for scripts and test harnesses |
+| `LOGHORN_RUN_ID` | `<id>` | for scripts and test harnesses. **Deprecated and removed** (2026-12-05): see `2026-12-04-workspaces-and-runs-design.md` §8 |
 
 The run id is `<UTC start time, compact>-<4 random hex>`, e.g.
 `20261119T204012Z-3fa2`.
@@ -291,7 +291,7 @@ does not apply to OTLP records (they always have a time).
   contain dots.
 - Logs-specific endpoint variables always set; the generic endpoint only when
   unset.
-- Run id format and `LOGHORN_RUN_ID`.
+- Run id format and `LOGHORN_RUN_ID` (the variable has since been removed; see `2026-12-04-workspaces-and-runs-design.md` §8).
 - JSON stdout is stored until the first OTLP record arrives, and a warning
   is printed if none ever does.
 - Metrics accepted and discarded.

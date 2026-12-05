@@ -162,7 +162,7 @@ Follows the port rules already fixed in `2026-11-23-cli-subcommands-design.md`:
     plaintext would break it. *(Builder's-check call.)* Set only with
     `-grpc`, so other runs are untouched.
   - Everything else (`OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`,
-    `OTEL_RESOURCE_ATTRIBUTES`, `LOGHORN_RUN_ID`) as today.
+    `OTEL_RESOURCE_ATTRIBUTES`, `LOGHORN_RUN_ID`) as today. (`LOGHORN_RUN_ID` has since been removed; see `2026-12-04-workspaces-and-runs-design.md` §8.)
 - Without `-grpc`, `ChildEnv`'s output is byte-for-byte what it is now.
 - `run`'s own stdout/stderr lines still go to serve through the shipper
   over HTTP, with or without `-grpc`.

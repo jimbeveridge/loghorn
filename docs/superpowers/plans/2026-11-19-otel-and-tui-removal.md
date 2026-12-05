@@ -1,5 +1,7 @@
 # `-otel` Receiver and TUI Removal Implementation Plan
 
+> **Note (2026-12-05):** `LOGHORN_RUN_ID`, which this plan has `run` set for its child, is deprecated and has been removed. The run id now reaches the child only as `loghorn.run.id` in `OTEL_RESOURCE_ATTRIBUTES`. See `../specs/2026-12-04-workspaces-and-runs-design.md` §8.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: execute with the `orchestrating-plans` skill (one task-runner subagent per task, each dispatching its own fresh reviewer). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `loghorn -otel -- <cmd>` receives the child's OTLP/HTTP logs into `.loghorn/` next to its other output, and `loghorn -- <cmd>` becomes a transparent wrapper with the TUI deleted.
@@ -22,7 +24,7 @@
 - Startup ordering (CLAUDE.md): every check that can `os.Exit` — flag conflicts, the log-file lock, the `-web` listener, the `-otel` listener — happens **before** the child is launched. After launch, nothing calls `os.Exit` except `main` itself with the child's status once everything has drained.
 - After launch, a loghorn-internal failure (log file stopped, web server error, receiver error) is reported once on stderr and never changes the exit status or stops the child.
 - Stored OTLP keys are exactly: `timestamp`, `severity`, `message`, `trace_id`, `span_id`, `service.name`, `loghorn.run.id`, `otel.resource`, `otel.scope.name`, `otel.scope.version`, `labels` (an object `{"schema": <stream>}`), `loghorn.source` (`"otlp"`), plus body-map keys and record attributes.
-- Environment variables set for the child under `-otel`: `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, `OTEL_LOGS_EXPORTER`, `OTEL_EXPORTER_OTLP_ENDPOINT` (only if unset or empty), `OTEL_RESOURCE_ATTRIBUTES`, `LOGHORN_RUN_ID`.
+- Environment variables set for the child under `-otel`: `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, `OTEL_LOGS_EXPORTER`, `OTEL_EXPORTER_OTLP_ENDPOINT` (only if unset or empty), `OTEL_RESOURCE_ATTRIBUTES`, `LOGHORN_RUN_ID` (since removed; see `2026-12-04-workspaces-and-runs-design.md` §8).
 - Saved-schema stream names match `^[a-z0-9][a-z0-9._-]*$`.
 - Copy fixed by the spec, verbatim: `-otel: no OTLP logs received; stdout was recorded instead` (printed as `loghorn: -otel: no OTLP logs received; stdout was recorded instead`).
 - Builder decisions this plan makes where the spec leaves room are marked **Decided:** in the task that owns them.

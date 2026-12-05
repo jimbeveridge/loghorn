@@ -544,17 +544,18 @@ scripts and test harnesses" (`2026-11-19-otel-receiver-design.md`). Commit
 - **What replaced it.** A process that really needs the launch id (today
   only loghorn's own e2e child) reads the `loghorn.run.id` entry of
   `OTEL_RESOURCE_ATTRIBUTES`, which `run` still sets. A script that wants to
-  find "its" records should key on the workspace and instance attributes
-  this design describes, not on the launch id.
+  find "its" records should select them by focus (§4, `query -focus`,
+  `loghorn here -json`), not by the launch id.
 - **What remains of the run id.** The id itself (`otlp.NewRunID`,
   `<UTC start>-<4 hex>`), stamped as `loghorn.run.id` on the child's OTLP
   resource and on `run`'s captured lines; serve's dedupe of JSON stdout
   once OTLP arrives; adoption of lines recorded while serve was down
-  (`incoming/<id>/`, `adopt.go`); and the instance fallback
-  `launch:<id>` above. Until the rest of this design lands, the user-facing
+  (`incoming/<id>/`, `adopt.go`); linking the launch's captured lines to
+  the child's OTLP app and service (above); and the instance fallback
+  `launch:<id>`. Until the rest of this design lands, the user-facing
   pieces also remain: the `this-run` range, the
   `loghorn.this_run_id()` / `loghorn.this_run_start()` macros and
-  `runStart` in `/api/session` (§5, §6 remove them).
+  `runStart` in `/api/session` (§4–§6 remove them).
 
 ## Calls made (correct any)
 
