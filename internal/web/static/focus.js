@@ -212,12 +212,37 @@ function sameWorkspace(v) {
   return WORKSPACE.every((fc) => has(focus.constraints, fc) && focus.constraints[fc] === (v[fc] ?? null));
 }
 
-// selected is the select value the focus shows: a listed workspace's index,
-// ALL_WORKSPACES, or CURRENT for one the list lacks.
+// fits reports whether workspace v has every workspace value the focus
+// constrains; a facet the focus leaves unconstrained (a detached commit's
+// branch, a repo-less checkout's repo) takes any value.
+function fits(v) {
+  return WORKSPACE.every((fc) => !has(focus.constraints, fc) || focus.constraints[fc] === (v[fc] ?? null));
+}
+
+// selected is the select value the focus shows: a listed workspace's index
+// (the one it names, or the only one it fits), ALL_WORKSPACES, or CURRENT
+// for a focus no single listed workspace stands for.
 function selected(pairs) {
   if (!present || WORKSPACE.every((fc) => !has(focus.constraints, fc))) return ALL_WORKSPACES;
-  const i = pairs.findIndex((p) => sameWorkspace(p.values));
+  let i = pairs.findIndex((p) => sameWorkspace(p.values));
+  if (i < 0 && !WORKSPACE.every((fc) => has(focus.constraints, fc))) {
+    const fit = pairs.map((p, j) => (fits(p.values) ? j : -1)).filter((j) => j >= 0);
+    if (fit.length === 1) i = fit[0];
+  }
   return i >= 0 ? String(i) : CURRENT;
+}
+
+// currentText labels a focus no single listed workspace stands for: its
+// workspace values, "any host" / "any branch" for one it leaves
+// unconstrained, and "(nothing yet)" when no listed workspace fits it.
+function currentText(pairs) {
+  const c = focus.constraints;
+  const host = has(c, "host") ? c.host ?? "(no host)" : "any host";
+  let s;
+  if (!has(c, "branch")) s = "any branch @ " + host;
+  else if (c.branch === null) s = host + " (no branch)";
+  else s = c.branch + " @ " + host;
+  return pairs.some((p) => fits(p.values)) ? s : s + " (nothing yet)";
 }
 
 function option(text, value, title) {
@@ -251,10 +276,8 @@ export function renderWorkspaces(app, pairs) {
   shown.forEach((p, i) => sel.append(option(labels[i], String(i), p.values.repo ?? "no repo")));
   const cur = selected(shown);
   if (cur === CURRENT) {
-    const v = {};
-    for (const fc of WORKSPACE) v[fc] = has(focus.constraints, fc) ? focus.constraints[fc] : undefined;
-    const o = option(wsLabel(v, false) + " (nothing yet)", CURRENT, v.repo ?? "");
-    sel.prepend(o);
+    const repo = has(focus.constraints, "repo") ? focus.constraints.repo ?? "no repo" : "any repo";
+    sel.prepend(option(currentText(shown), CURRENT, repo));
   }
   const all = option("All workspaces", ALL_WORKSPACES);
   if (cur === ALL_WORKSPACES && shown.length) {
@@ -264,7 +287,7 @@ export function renderWorkspaces(app, pairs) {
   }
   sel.append(all);
   sel.value = cur;
-  const others = shown.filter((p, i) => p.active && String(i) !== cur).length;
+  const others = shown.filter((p, i) => p.active && String(i) !== cur && !(cur === CURRENT && fits(p.values))).length;
   note.hidden = cur === ALL_WORKSPACES || others === 0;
   note.textContent = others + (others === 1 ? " other active" : " others active");
   syncBranchBanner(app);

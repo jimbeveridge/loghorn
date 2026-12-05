@@ -467,13 +467,19 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if b := f.queryBody(); !strings.Contains(b, `"app":"shop"`) {
 		t.Errorf("no app in the URL: request %s", b)
 	}
+	if r := run(opts{url: u}, dir); !strings.Contains(r.stderr, "loghorn: focus host=laptop branch=fix-bids run=this (this checkout; -focus run=all") {
+		t.Errorf("no focus note: stderr %q", r.stderr)
+	}
+	if r := run(opts{url: u, focus: "run=all"}, dir); strings.Contains(r.stderr, "focus") {
+		t.Errorf("note with -focus: stderr %q", r.stderr)
+	}
 	if r := run(opts{url: u + "&run=all"}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
 	if r := run(opts{url: u, focus: "host=x,run=all"}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
-	if n := len(f.locates()); n != 1 {
+	if n := len(f.locates()); n != 2 {
 		t.Errorf("a given focus still located: %d requests", n)
 	}
 	// A query for another app, or All apps, gets no focus.

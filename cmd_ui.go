@@ -8,6 +8,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/browser"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
 const uiUsage = `Usage: loghorn ui [-print]
@@ -16,7 +17,9 @@ Open the running serve's web explorer in your default browser. -print only
 prints its URL. Exits 1 when serve isn't running; it never starts serve.
 
 Inside a git repo it opens the page on that checkout: its app, this machine,
-this worktree, This run.
+this worktree, This run. Before the checkout has sent anything it opens the
+app its records will most likely reach; one that sends under a new name (a
+new worktree's first run) needs ui again once its records arrive.
 `
 
 // openBrowser is browser.Open, replaceable in tests.
@@ -57,6 +60,9 @@ func runUI(printOnly bool, env cliEnv, cwd string) int {
 			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); opening the page without a focus\n", cwd, err)
 		case inGit:
 			u += strings.TrimPrefix(l.URL, "/")
+			if l.Step == store.StepNone {
+				fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s (run ui again if its records arrive under another app)\n", l.App)
+			}
 		}
 	}
 	if printOnly {

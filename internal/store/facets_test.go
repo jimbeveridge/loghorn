@@ -216,14 +216,41 @@ func TestLocateNoBranch(t *testing.T) {
 		wsRec("shop", "ci", "", "", "B", now),
 		wsRec("shop", "laptop", "", "", "A", now.Add(-time.Minute)),
 	})
-	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop"})
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"})
 	want := query.WorkspaceFocus("shop", sp("laptop"), nil, nil)
 	if res.Step != "no-branch" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
+	// run's "<dir>-<cmd>" app of the checkout is the checkout's too.
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "sho"}); res.Step != "none" {
+		t.Errorf("unrelated prefix: %+v", res)
+	}
 	// Only on the preferred host.
-	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "elsewhere"}); res.Step != "none" {
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "elsewhere", App: "shop"}); res.Step != "none" {
 		t.Errorf("other host: %+v", res)
+	}
+}
+
+// An identity-less app of another checkout, or an app that sends branches
+// (here on main), is not a new branch's no-branch workspace: step none.
+func TestLocateNoBranchUnrelated(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, []record.Record{
+		wsRec("redis", "laptop", "", "", "R", now),
+		wsRec("shop-npm", "laptop", shopRepo, "main", "M", now.Add(-time.Hour)),
+		wsRec("shop-npm", "laptop", "", "", "N", now.Add(-time.Minute)),
+	})
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "shop"})
+	want := query.WorkspaceFocus("shop-npm", sp("laptop"), sp(shopRepo), sp("new"))
+	if res.Step != "none" || res.App != "shop-npm" || res.Focus.Key() != want.Key() {
+		t.Errorf("located %+v (%s)", res, res.Focus.Key())
+	}
+	// The run prefix finds a no-branch app of the checkout.
+	addAll(s, []record.Record{wsRec("shop-web", "laptop", "", "", "W", now.Add(-2*time.Minute))})
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "shop"}); res.Step != "no-branch" || res.App != "shop-web" {
+		t.Errorf("prefix: %+v", res)
 	}
 }
 
@@ -245,9 +272,10 @@ func TestLocateDetached(t *testing.T) {
 	if _, ok := res.Focus.Constraints[query.FacetBranch]; ok {
 		t.Errorf("branch constrained: %s", res.Focus.Key())
 	}
-	// Another commit falls to the NULL-branch workspace on the host.
-	if res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "laptop"}); res.Step != "no-branch" {
-		t.Errorf("no-branch: %+v", res)
+	// Another commit has nothing yet: shop sends branches, so its detached
+	// (NULL-branch) records are not a no-branch workspace.
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "laptop", App: "shop"}); res.Step != "none" || res.App != "shop" {
+		t.Errorf("another commit: %+v", res)
 	}
 	// Nothing at that commit, nor on the host: none, with the commit and run all.
 	res = locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "elsewhere", App: "shop"})
@@ -276,12 +304,23 @@ func TestLocateNothingStore(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, threeWorkspaces(time.Now().UTC()))
-	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop"})
-	want := query.WorkspaceFocus(record.DefaultApp, sp("laptop"), sp(shopRepo), sp("new"))
-	if res.Step != "none" || res.App != record.DefaultApp || res.Focus.Key() != want.Key() {
+	// The app named like the checkout, when the index has it.
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "shop"})
+	want := query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("new"))
+	if res.Step != "none" || res.App != "shop" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
 	if len(res.Candidates) != 4 { // every app's workspaces
 		t.Errorf("candidates = %+v", res.Candidates)
+	}
+	// Else the app that last sent the repo (other, a second ago).
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "x"}); res.Step != "none" || res.App != "other" {
+		t.Errorf("by repo: %+v", res)
+	}
+	// Else the app named, or the default app with none.
+	for app, want := range map[string]string{"x": "x", "": record.DefaultApp} {
+		if res := locate(t, s, LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: app}); res.Step != "none" || res.App != want {
+			t.Errorf("app %q: %+v; want %s", app, res, want)
+		}
 	}
 }

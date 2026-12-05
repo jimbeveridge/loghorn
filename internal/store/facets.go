@@ -301,11 +301,15 @@ func eq(p *string, s string) bool { return p != nil && *p == s }
 // order: the same repo and branch; the same branch with a NULL repo (any
 // repo when r has none); a NULL-branch workspace on r.Host. Detached (no
 // branch) it tries the same repo and commit, then the commit with a NULL
-// repo (any repo when r has none), then the NULL-branch step. Within a
-// step it prefers r.Host, then the latest activity. The branch steps focus
-// on the matched workspace (host, repo, branch) with This run; the commit
-// steps on {host, repo, commit} with run all. With no match the step is
-// "none": r.App (else the default app) and r's own values.
+// repo (any repo when r has none), then the NULL-branch step. The
+// NULL-branch step takes only an app that sends no branch on r.Host and
+// belongs to the checkout (relatedApp): an unrelated identity-less app on
+// the machine is not this checkout's. Within a step it prefers r.Host,
+// then the latest activity. The branch steps focus on the matched
+// workspace (host, repo, branch) with This run; the commit steps on {host,
+// repo, commit} with run all. With no match the step is "none": the app
+// the checkout's records will most likely reach (noneApp) and r's own
+// values.
 func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, error) {
 	now := s.now()
 	all, err := s.locRows(ctx)
@@ -330,7 +334,15 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 			{StepCommit, r.Commit != "", func(l locRow) bool { return eq(l.commit, r.Commit) && repoOK(l) }},
 		}
 	}
-	steps = append(steps, step{StepNoBranch, r.Host != "", func(l locRow) bool { return l.branch == nil && eq(l.host, r.Host) }})
+	branchy := map[string]bool{} // apps that send a branch on r.Host
+	for _, l := range all {
+		if l.branch != nil && eq(l.host, r.Host) {
+			branchy[l.app] = true
+		}
+	}
+	steps = append(steps, step{StepNoBranch, r.Host != "", func(l locRow) bool {
+		return l.branch == nil && eq(l.host, r.Host) && !branchy[l.app] && relatedApp(l, r)
+	}})
 	for _, st := range steps {
 		if !st.ok {
 			continue
@@ -358,10 +370,7 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 		res.Candidates = candidates(all, best.app, best, now)
 		return res, nil
 	}
-	app := r.App
-	if app == "" {
-		app = record.DefaultApp
-	}
+	app := noneApp(all, r)
 	res := LocateResult{Step: StepNone, App: app}
 	f := query.Focus{App: app, Run: query.RunThis, Constraints: map[query.Facet]*string{}}
 	set := func(fc query.Facet, v string) {
@@ -380,6 +389,54 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 	res.Focus = f
 	res.Candidates = candidates(all, "", nil, now)
 	return res, nil
+}
+
+// relatedApp reports whether l's app belongs to r's checkout: named r.App
+// (the checkout's directory name), prefixed by it as run's "<dir>-<cmd>"
+// names are, or sending r's repo.
+func relatedApp(l locRow, r LocateRequest) bool {
+	if r.App != "" && (l.app == r.App || strings.HasPrefix(l.app, r.App+"-")) {
+		return true
+	}
+	return r.Repo != "" && eq(l.repo, r.Repo)
+}
+
+// noneApp is the app step none opens, the one the checkout's first records
+// will most likely reach: r.App when the index has it; else the app that
+// last sent r's repo (preferring r.Host); else the latest app named like
+// run's "<r.App>-<cmd>"; else r.App, or the default app with none. A new
+// worktree's first run makes a new app ("<dir>-<cmd>"), which no step can
+// foresee: its page opens on records only when ui runs again.
+func noneApp(all []locRow, r LocateRequest) string {
+	pick := func(match func(l locRow) bool) string {
+		var best *locRow
+		for i := range all {
+			if match(all[i]) && (best == nil || better(all[i], *best, r.Host)) {
+				best = &all[i]
+			}
+		}
+		if best == nil {
+			return ""
+		}
+		return best.app
+	}
+	if r.App != "" {
+		if a := pick(func(l locRow) bool { return l.app == r.App }); a != "" {
+			return a
+		}
+	}
+	if r.Repo != "" {
+		if a := pick(func(l locRow) bool { return eq(l.repo, r.Repo) }); a != "" {
+			return a
+		}
+	}
+	if r.App != "" {
+		if a := pick(func(l locRow) bool { return strings.HasPrefix(l.app, r.App+"-") }); a != "" {
+			return a
+		}
+		return r.App
+	}
+	return record.DefaultApp
 }
 
 // better reports whether a beats b within a step: on the preferred host,

@@ -21,8 +21,13 @@ func TestUIPrintInRepo(t *testing.T) {
 	dir := namedRepo(t, "shop", "fix-bids")
 	code, out, errs := uiRun(t, f.path, dir)
 	want := "http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids&run=this\n"
-	if code != 0 || out != want {
+	if code != 0 || out != want || errs != "" {
 		t.Errorf("exit %d, out %q, want %q; stderr %q", code, out, want, errs)
+	}
+	// Nothing from the checkout yet: a note names the app opened.
+	f.step = "none"
+	if code, _, errs := uiRun(t, f.path, dir); code != 0 || !strings.Contains(errs, "nothing from this checkout yet; opening shop") {
+		t.Errorf("step none: exit %d, stderr %q", code, errs)
 	}
 }
 

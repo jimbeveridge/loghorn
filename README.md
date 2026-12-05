@@ -399,7 +399,10 @@ OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vc
 ```
 
 `loghorn ui` and `loghorn query`, run inside a git checkout, open on that checkout's
-workspace. `loghorn here` shows what they will use: the git checkout, which of
+workspace; `query` names it on stderr, and `-focus run=all` reads every workspace
+instead. Before the checkout has sent anything, `ui` opens the app its records will
+most likely reach; an app that sends under a new name (a new worktree's first
+`loghorn run`) needs `loghorn ui` again once its records arrive. `loghorn here` shows what they will use: the git checkout, which of
 `serve`'s workspaces it matches, the runs This run picks, the repo's other active
 workspaces and the page's URL. `loghorn here -json` prints the same as JSON.
 

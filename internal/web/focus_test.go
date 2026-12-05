@@ -185,14 +185,15 @@ func TestLocateNothing(t *testing.T) {
 		URL        string
 	}
 	f.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=new&host=laptop&app=shop", &got)
-	if got.Step != "none" || got.App != "shop" {
+	// No app shop: run's shop-api ("<dir>-<cmd>") is where the records will go.
+	if got.Step != "none" || got.App != "shop-api" {
 		t.Errorf("located %+v", got)
 	}
 	if len(got.Focus) != 4 || *got.Focus["host"] != "laptop" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
 		*got.Focus["branch"] != "new" || *got.Focus["run"] != "this" {
 		t.Errorf("focus = %v", got.Focus)
 	}
-	const want = "/?app=shop&host=laptop&repo=git%40github.com%3Ame%2Fshop.git&branch=new&run=this"
+	const want = "/?app=shop-api&host=laptop&repo=git%40github.com%3Ame%2Fshop.git&branch=new&run=this"
 	if got.URL != want {
 		t.Errorf("url = %s; want %s", got.URL, want)
 	}
