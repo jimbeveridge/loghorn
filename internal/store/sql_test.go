@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // sqlLine is a log line (old stream app) from service svc.
@@ -243,5 +245,23 @@ func TestSQLTrailingTextRefused(t *testing.T) {
 	// What the guard allows still runs inside the wrapper.
 	for _, q := range []string{`DESCRIBE logs`, `SHOW ALL TABLES`, `SUMMARIZE logs`, `FROM logs`} {
 		sqlRows(t, s, q, 10)
+	}
+}
+
+// TestInstancesView: loghorn.instances through Store.SQL gives the run's key
+// for an instance that has a run attribute, and the instance's key otherwise.
+func TestInstancesView(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	s.SetRunAttrs(map[string]string{"shop": "acme.run.id"})
+	at := focusBase()
+	a := identRec(at, "a", "service.instance.id", "I1")
+	a.Fields["acme.run.id"] = "S1"
+	b := identRec(at.Add(time.Minute), "b", "service.instance.id", "I2")
+	addAll(s, []record.Record{a, b})
+	s.Flush()
+	res := sqlRows(t, s, `SELECT key, run_key FROM loghorn.instances ORDER BY key`, 10)
+	if got := fmt.Sprint(res.Rows); got != "[[I1 run:S1] [I2 I2]]" {
+		t.Fatalf("rows %s", got)
 	}
 }

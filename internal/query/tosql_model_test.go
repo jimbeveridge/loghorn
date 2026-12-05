@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
 // TestToSQLOverModel runs the equivalence cases against the table model as
@@ -135,4 +137,52 @@ func modelRun(t *testing.T, e *duckstore.Engine, sql string) []map[string]any {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// TestToSQLFocusOverModel: the focus SQL over the real model views (identity
+// columns read from the records, resource first) selects what RunSQL does.
+func TestToSQLFocusOverModel(t *testing.T) {
+	recs := condFixture()
+	b := openKeptBackend(t, recs)
+	defer b.Close()
+	rows := instanceRows(t, b.DB())
+	ddl := duckstore.ModelDDL([]duckstore.ModelTable{{Source: record.SourceLog}}, time.Time{}, "")
+	ws := map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}
+	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
+	for name, f := range map[string]Focus{
+		"instance":           {Run: "I1"},
+		"launch":             {Run: "launch:L1"},
+		"group":              {Constraints: map[Facet]*string{FacetEnv: sp("staging")}, Run: RunAll},
+		"workspace all":      {Constraints: ws, Run: RunAll},
+		"workspace this run": {Constraints: ws},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.App = "shop"
+			rf := Resolve(f, rows, hm(40, 0))
+			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0), time.Time{}, rf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sql, err := ToSQL(q, schema.Schema{}, &res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want []string
+			err = b.WithModel(context.Background(), ddl, func() error {
+				for _, r := range modelRun(t, b.Engine, sql) {
+					got = append(got, fmt.Sprint(r["seq"]))
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range res.Rows {
+				want = append(want, strconv.Itoa(r.Seq))
+			}
+			if len(want) == 0 || strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Fatalf("seqs\n got %v\nwant %v\nSQL:\n%s", got, want, sql)
+			}
+		})
+	}
 }

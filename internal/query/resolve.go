@@ -301,6 +301,8 @@ type Resolved struct {
 	// or when This run has no timed run).
 	Since time.Time
 	Empty bool
+	// Now is the instant the focus was resolved at (generated SQL names it).
+	Now time.Time
 }
 
 // Resolve selects the index rows of f among rows, as of f.At (else now).
@@ -313,7 +315,7 @@ type Resolved struct {
 func Resolve(f Focus, rows []InstanceRow, now time.Time) *Resolved {
 	at := f.at(now)
 	kept := matching(f, rows, at)
-	res := &Resolved{Focus: f}
+	res := &Resolved{Focus: f, Now: now}
 	switch run := f.run(); run {
 	case RunAll:
 		res.Rows = kept

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -33,6 +34,12 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   duration filter compares against its value in ms rounded the same way,
 --   so a value within rounding of a filter edge can fall on the other side.
 --   A field named seq, time, app_key or raw (in any case) has no column.
+--   Identity columns, always present, read from the resource first:
+--   service.instance.id, process.pid (BIGINT), service.name,
+--   deployment.environment.name, host.name, vcs.repository.url.full,
+--   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
+--   Table loghorn.instances indexes the instances, launches and groups of
+--   records by their identity.
 --   Macros: loghorn.this_run_start() is the start of the run that is current
 --   when the SQL executes, and loghorn.this_run_id() is its run ID.
 `
@@ -78,6 +85,9 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 		return "", err
 	}
 	var b sqlBuilder
+	if r != nil {
+		b.resolved = r.Resolved
+	}
 	from, err := b.source(q, s)
 	if err != nil {
 		return "", err
@@ -156,6 +166,8 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 // sqlBuilder collects the comment lines a translation adds.
 type sqlBuilder struct {
 	notes []string
+	// resolved is the focus, resolved, that the statement selects within.
+	resolved *Resolved
 }
 
 // note adds comment lines once.
@@ -604,6 +616,14 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 		}
 		conds = append(conds, "app_key = "+lit)
 	}
+	if b.resolved != nil {
+		fc, err := b.resolved.ModelCond()
+		if err != nil {
+			return nil, err
+		}
+		b.note(focusNote(b.resolved))
+		conds = append(conds, fc)
+	}
 	rc, err := b.rangeConds(q.Range)
 	if err != nil {
 		return nil, err
@@ -952,4 +972,26 @@ func whereClause(conds []string) string {
 		return "WHERE " + conds[0] + "\n"
 	}
 	return "WHERE\n  " + strings.Join(conds, "\n  AND ") + "\n"
+}
+
+// focusNote is the comment line naming the resolved focus a statement
+// selects within. The focus's values come from the request, so anything that
+// would end the comment is replaced.
+func focusNote(r *Resolved) string {
+	instances, groups := 0, 0
+	for _, row := range r.Rows {
+		switch row.Kind {
+		case record.IndexInstance:
+			instances++
+		case record.IndexGroup:
+			groups++
+		}
+	}
+	text := strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
+			return ' '
+		}
+		return c
+	}, r.Focus.String())
+	return fmt.Sprintf("-- focus: %s, resolved %s: %d instances, %d groups\n", text, r.Now.UTC().Format(time.RFC3339), instances, groups)
 }

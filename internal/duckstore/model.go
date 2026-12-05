@@ -3,6 +3,7 @@ package duckstore
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +41,7 @@ func ModelDDL(tables []ModelTable, runStart time.Time, runID string) []string {
 		"CREATE SCHEMA memory.loghorn",
 		"CREATE MACRO memory.loghorn.this_run_start() AS TIMESTAMPTZ " + lit(runStart.UTC().Format("2006-01-02 15:04:05.999999")+"+00"),
 		"CREATE MACRO memory.loghorn.this_run_id() AS " + id,
+		instancesView,
 	}
 	seen := map[string]bool{}
 	for _, t := range tables {
@@ -59,6 +61,41 @@ func modelTable(source string) string {
 		return "spans"
 	}
 	return "logs"
+}
+
+// instancesView is loghorn.instances: the instance index as the model shows
+// it, times as TIMESTAMPTZ and run_key the key of the instance's run (its run
+// attribute's value when it has one, else its own key).
+const instancesView = `CREATE VIEW memory.loghorn.instances AS
+SELECT kind, key, coalesce('run:' || run_value, key) AS run_key, app_key, host, repo, branch, env, service, "commit", pid, day,
+  CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
+  first_id, last_id, n
+FROM ` + sessionSchema + `all_instances`
+
+// identityColumn is the model's column for identity attribute attr: the
+// promoted column where there is one, else the attributes' value read
+// resource first, strings only, "" as NULL (record.Identity).
+func identityColumn(attr string) string {
+	if slices.Contains(record.PromotedColumns, attr) {
+		return ident(attr)
+	}
+	one := func(key string) string {
+		p := lit(jsonPointer(key))
+		return "CASE WHEN json_type(attributes, " + p + ") = 'VARCHAR' THEN nullif(json_extract_string(attributes, " + p + "), '') END"
+	}
+	return "coalesce(" + one("otel.resource."+attr) + ", " + one(attr) + ")"
+}
+
+// promotedIdentity are the identity columns read from all_records' own
+// columns, which relation passes through.
+func promotedIdentity() []string {
+	var out []string
+	for _, a := range record.IdentityColumns {
+		if slices.Contains(record.PromotedColumns, a) {
+			out = append(out, ident(a))
+		}
+	}
+	return out
 }
 
 // tablesView lists the model's tables for discovery: name, ready to paste,
@@ -88,6 +125,9 @@ func modelSelect(t ModelTable) string {
 	for _, c := range modelColumns {
 		delete(best, c)
 	}
+	for _, c := range record.IdentityColumns {
+		delete(best, strings.ToLower(c))
+	}
 	var cols []schema.Field
 	for _, f := range t.Fields {
 		if b, ok := best[strings.ToLower(f.Path)]; ok && b.Path == f.Path {
@@ -95,10 +135,13 @@ func modelSelect(t ModelTable) string {
 		}
 	}
 	out := []string{"_id AS seq", `CAST(timezone('UTC', _time) AS TIMESTAMPTZ) AS "time"`, "_app_key AS app_key", "_text AS raw"}
+	for _, a := range record.IdentityColumns {
+		out = append(out, identityColumn(a)+" AS "+ident(a))
+	}
 	for i, f := range cols {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", promotedIdentity(), lit) + ")"
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

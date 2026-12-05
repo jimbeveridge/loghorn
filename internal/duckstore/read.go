@@ -30,7 +30,7 @@ var bg = context.Background()
 // the source and app arguments.
 func (e *Engine) Relation(source, app string, cols []schema.Field, cond string, condArgs []any) (string, []any) {
 	var args []any
-	q := relation(source, app, cols, cond, func(v string) string {
+	q := relation(source, app, cols, cond, nil, func(v string) string {
 		args = append(args, v)
 		return "?"
 	})
@@ -39,9 +39,14 @@ func (e *Engine) Relation(source, app string, cols []schema.Field, cond string, 
 
 // relation is Relation with each compared value written by bind: a
 // parameter, or a literal for a view. cond's own values are already in it.
-func relation(source, app string, cols []schema.Field, cond string, bind func(string) string) string {
+// extra names all_records columns the table model reads (its identity
+// columns), passed through after _text.
+func relation(source, app string, cols []schema.Field, cond string, extra []string, bind func(string) string) string {
 	base := "_id, _time, _time_inherited, _app_key, _source, _raw, attributes"
 	text := base + ", coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
+	if len(extra) > 0 {
+		text += ", " + strings.Join(extra, ", ")
+	}
 	where := " WHERE _source = " + bind(source)
 	if app != "" && app != "*" {
 		where += " AND _app_key = " + bind(app)
@@ -53,6 +58,9 @@ func relation(source, app string, cols []schema.Field, cond string, bind func(st
 		return "SELECT " + text + " FROM " + sessionSchema + "all_records" + where
 	}
 	base += ", _text"
+	if len(extra) > 0 {
+		base += ", " + strings.Join(extra, ", ")
+	}
 	// One parse of attributes per record extracts every field that has no
 	// column of its own; a promoted field is its column, as JSON, so it
 	// converts exactly as the attribute would.

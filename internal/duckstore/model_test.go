@@ -2,6 +2,8 @@ package duckstore
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -56,7 +58,7 @@ func TestModelViews(t *testing.T) {
 			rows.Scan(&n, &ty)
 			got = append(got, n+" "+ty)
 		}
-		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|raw VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR"
+		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|raw VARCHAR|service.instance.id VARCHAR|process.pid BIGINT|service.name VARCHAR|deployment.environment.name VARCHAR|host.name VARCHAR|vcs.repository.url.full VARCHAR|vcs.ref.head.name VARCHAR|vcs.ref.head.revision VARCHAR|loghorn.run.id VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR"
 		if strings.Join(got, "|") != want {
 			t.Fatalf("logs columns\n got %s\nwant %s", strings.Join(got, "|"), want)
 		}
@@ -182,8 +184,8 @@ func TestModelTablesView(t *testing.T) {
 			got = append(got, n+" | "+c)
 		}
 		want := []string{
-			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR`,
-			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, duration_ms DOUBLE, name VARCHAR`,
+			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR`,
+			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, duration_ms DOUBLE, name VARCHAR`,
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -228,4 +230,88 @@ func TestRelationIgnoresStream(t *testing.T) {
 	if fmt.Sprint(vals) != "[1 2]" {
 		t.Fatalf("values %v, want [1 2]", vals)
 	}
+}
+
+// TestModelIdentityColumns: the nine identity columns are always there, read
+// resource first, and a field of the same path has no column of its own.
+func TestModelIdentityColumns(t *testing.T) {
+	g := newRig(t)
+	const res = "otel.resource."
+	r1 := logRec(t, "api", "app", ``)
+	r1.Fields[res+"host.name"] = "a"
+	r1.Fields["host.name"] = "b"
+	r1.Fields[res+"service.instance.id"] = "I1"
+	r1.Fields[res+"process.pid"] = json.Number("7")
+	r1.Fields["vcs.ref.head.name"] = "main"
+	r1.Fields["loghorn.run.id"] = 5 // not a string: absent
+	r2 := logRec(t, "api", "app", ``)
+	r2.Fields["host.name"] = ""
+	g.add(r1, r2)
+	withModel(t, g, "", func() {
+		var n int
+		if err := g.e.DB().QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'memory'
+			AND table_schema = 'main' AND table_name = 'spans' AND column_name IN ('service.instance.id', 'process.pid',
+			'service.name', 'deployment.environment.name', 'host.name', 'vcs.repository.url.full', 'vcs.ref.head.name',
+			'vcs.ref.head.revision', 'loghorn.run.id')`).Scan(&n); err != nil || n != 9 {
+			t.Fatalf("spans has %d identity columns (%v), want 9", n, err)
+		}
+		rows, err := g.e.DB().Query(`SELECT "host.name", "service.instance.id", "process.pid", "service.name", "vcs.ref.head.name",
+			"loghorn.run.id" FROM logs ORDER BY seq`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var h, i, s, b, run sql.NullString
+			var p sql.NullInt64
+			if err := rows.Scan(&h, &i, &p, &s, &b, &run); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, fmt.Sprint(h, i, p, s, b, run))
+		}
+		want := []string{
+			"{a true} {I1 true} {7 true} {api true} {main true} { false}",
+			"{ false} { false} {0 false} {api true} { false} { false}",
+		}
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}, ModelTable{Source: record.SourceLog, Fields: []schema.Field{
+		{Path: "host.name", Type: schema.TString}, {Path: "service.name", Type: schema.TString}}}, spanTable())
+}
+
+// TestInstancesView: loghorn.instances shows the index with a run_key, and
+// its times as TIMESTAMPTZ.
+func TestInstancesView(t *testing.T) {
+	g := newRig(t)
+	g.e.SetRunAttrs(map[string]string{"api": "acme.run.id"})
+	a := logRec(t, "api", "app", ``)
+	a.Time = time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	a.Fields["otel.resource.service.instance.id"] = "I1"
+	a.Fields["acme.run.id"] = "S1"
+	b := logRec(t, "api", "app", ``)
+	b.Time = a.Time.Add(time.Minute)
+	b.Fields["otel.resource.service.instance.id"] = "I2"
+	g.add(a, b)
+	withModel(t, g, "", func() {
+		rows, err := g.e.DB().Query(`SELECT key, run_key, CAST(timezone('UTC', first_time) AS VARCHAR), n FROM loghorn.instances ORDER BY key`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var k, rk, ft string
+			var n int64
+			if err := rows.Scan(&k, &rk, &ft, &n); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, fmt.Sprint(k, " ", rk, " ", ft, " ", n))
+		}
+		want := "I1 run:S1 2026-11-23 10:00:00 1|I2 I2 2026-11-23 10:01:00 1"
+		if strings.Join(got, "|") != want {
+			t.Fatalf("got %q\nwant %q", strings.Join(got, "|"), want)
+		}
+	}, appTable(), spanTable())
 }

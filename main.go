@@ -38,6 +38,7 @@ type opts struct {
 	limitSet bool // -limit was given
 	toSQL    bool
 	sql      string // -sql: SQL text, @file or @-
+	focus    string // -focus: a focus like host=laptop,branch=main,run=this
 
 	args []string
 }

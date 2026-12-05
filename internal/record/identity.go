@@ -14,6 +14,15 @@ const (
 	AttrCommit = "vcs.ref.head.revision"
 )
 
+// IdentityColumns are the identity attributes the table model (logs, spans)
+// has a column for, in column order: promoted ones from their own columns,
+// the others from the attributes, all read resource first. process.pid is a
+// BIGINT, the rest VARCHAR.
+var IdentityColumns = []string{
+	"service.instance.id", "process.pid", "service.name", "deployment.environment.name",
+	AttrHost, AttrRepo, AttrBranch, AttrCommit, RunIDField,
+}
+
 // Kinds of row in the store's instance index (duckstore._instances): a
 // service.instance.id, a process.pid session, a run launch with neither, and
 // a per-day group of records with no identity at all.

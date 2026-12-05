@@ -398,3 +398,34 @@ func TestQueryViaSocket(t *testing.T) {
 		t.Fatalf("serve up: exit %d %s; stdout %q", r.code, r.stderr, r.stdout)
 	}
 }
+
+// TestQueryFocusFlag: -focus and the URL's focus parameters become the
+// request's focus; -focus wins; -sql takes no focus.
+func TestQueryFocusFlag(t *testing.T) {
+	srv, rec := cliTCP(t)
+	send := func(o opts) string {
+		t.Helper()
+		runCLI(t, o, nil, "")
+		return rec.body()
+	}
+	u := qURL(srv.URL, allQuery)
+	if b := send(opts{url: u, focus: "host=laptop,branch=,run=all"}); !strings.Contains(b, `"focus":{"host":"laptop","branch":null,"run":"all"}`) {
+		t.Errorf("-focus: request %s", b)
+	}
+	if b := send(opts{url: u + "&host=laptop&run=this"}); !strings.Contains(b, `"focus":{"host":"laptop","run":"this"}`) {
+		t.Errorf("URL focus: request %s", b)
+	}
+	if b := send(opts{url: u + "&host=laptop&run=this", focus: "branch=main,run=all"}); !strings.Contains(b, `"focus":{"branch":"main","run":"all"}`) {
+		t.Errorf("both: request %s", b)
+	}
+	if b := send(opts{url: u}); strings.Contains(b, `"focus"`) {
+		t.Errorf("no focus: request %s", b)
+	}
+	if r := runCLI(t, opts{url: u, focus: "bogus"}, nil, ""); r.code != 2 {
+		t.Errorf("bad -focus: exit %d %s", r.code, r.stderr)
+	}
+	r := runCLI(t, opts{sql: "SELECT 1", focus: "host=laptop"}, nil, "")
+	if r.code != 2 || !strings.Contains(r.stderr, "-focus doesn't apply to -sql; filter on loghorn.instances instead") {
+		t.Errorf("-sql with -focus: exit %d %s", r.code, r.stderr)
+	}
+}

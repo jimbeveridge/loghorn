@@ -177,6 +177,9 @@ DuckDB's agent mode changes the `-json` output (see
 `0.95` is a DECIMAL; cast it to DOUBLE wherever the SQL must match Go's
 float64 math.
 
+- Generated SQL holds a **resolved** focus: literal index keys and bounds,
+  over the model views' identity columns. There is no SQL form of This run to
+  keep equal to `query.Resolve`.
 - Generated SQL re-evaluates an expression at every use: `trim(x,
   schema.Space)` costs about 90 ms per million rows per use, and binding it
   through a one-element list lambda is slower still. Put a cheap test on the

@@ -2,6 +2,7 @@ package query
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -444,5 +445,113 @@ func duckCheckHeatmap(t *testing.T, res Result, rows []map[string]any, sql strin
 	}
 	if t.Failed() {
 		t.Logf("SQL:\n%s\nrows: %v", sql, rows)
+	}
+}
+
+// duckFocusLoad writes the table model of recs with its identity columns,
+// read resource first, for the focus cases: table logs only.
+func duckFocusLoad(t *testing.T, recs []record.Record) string {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("SET TimeZone='UTC';\nCREATE SCHEMA loghorn;\n")
+	cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "raw VARCHAR"}
+	for _, a := range record.IdentityColumns {
+		typ := "VARCHAR"
+		if a == "process.pid" {
+			typ = "BIGINT"
+		}
+		cols = append(cols, `"`+a+`" `+typ)
+	}
+	b.WriteString("CREATE TABLE logs (" + strings.Join(cols, ", ") + ");\n")
+	var rows []string
+	for _, r := range recs {
+		tm := "NULL"
+		if !r.Time.IsZero() {
+			tm, _ = timestampLit(r.Time)
+		}
+		vals := []string{strconv.Itoa(r.Seq), tm, "'" + r.AppKey + "'", "'m'"}
+		for _, a := range record.IdentityColumns {
+			v := "NULL"
+			if a == "process.pid" {
+				if p := record.PromotedOf(r).ProcessPID; p != nil {
+					v = strconv.FormatInt(*p, 10)
+				}
+			} else if s := record.Identity(r.Fields, a); s != "" {
+				v, _ = quoteString(s)
+			}
+			vals = append(vals, v)
+		}
+		rows = append(rows, "("+strings.Join(vals, ", ")+")")
+	}
+	b.WriteString("INSERT INTO logs VALUES\n" + strings.Join(rows, ",\n") + ";\n")
+	p := filepath.Join(t.TempDir(), "load.sql")
+	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestToSQLFocusDuckDB: the SQL of a resolved focus, run by the duckdb CLI
+// over a hand-loaded model, selects the seqs RunSQL selects with the same
+// Resolved.
+func TestToSQLFocusDuckDB(t *testing.T) {
+	duck, err := exec.LookPath("duckdb")
+	if err != nil {
+		t.Skip("duckdb not on PATH")
+	}
+	recs := condFixture()
+	load := duckFocusLoad(t, recs)
+	b := openKeptBackend(t, recs)
+	defer b.Close()
+	rows := instanceRows(t, b.DB())
+	keyOf := func(kind, host string) string {
+		for _, r := range rows {
+			if r.Kind == kind && r.Host != nil && *r.Host == host {
+				return r.Key
+			}
+		}
+		t.Fatalf("no %s row on %q", kind, host)
+		return ""
+	}
+	ws := map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}
+	cases := []struct {
+		name string
+		f    Focus
+	}{
+		{"instance", Focus{Run: "I1"}},
+		{"pid", Focus{Run: keyOf(record.IndexPid, "laptop")}},
+		{"launch", Focus{Run: "launch:L1"}},
+		{"group", Focus{Constraints: map[Facet]*string{FacetEnv: sp("staging")}, Run: RunAll}},
+		{"workspace all", Focus{Constraints: ws, Run: RunAll}},
+		{"workspace this run", Focus{Constraints: ws}},
+		{"nothing", Focus{Constraints: map[Facet]*string{FacetHost: sp("no'where\n-- x")}, Run: RunAll}},
+	}
+	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.f.App = "shop"
+			rf := Resolve(c.f, rows, hm(40, 0))
+			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0), time.Time{}, rf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sql, err := ToSQL(q, schema.Schema{}, &res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want, got []string
+			for _, r := range res.Rows {
+				want = append(want, strconv.Itoa(r.Seq))
+			}
+			for _, r := range duckRun(t, duck, load, sql) {
+				got = append(got, fmt.Sprint(r["seq"]))
+			}
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Fatalf("seqs\n got %v\nwant %v\nSQL:\n%s", got, want, sql)
+			}
+			if c.name != "nothing" && len(want) == 0 {
+				t.Fatalf("the case selects nothing: a vacuous check\nSQL:\n%s", sql)
+			}
+		})
 	}
 }

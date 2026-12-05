@@ -46,6 +46,20 @@ Records from 'loghorn run' carry their run in "loghorn.run.id";
 loghorn.this_run_id() is the latest run and loghorn.this_run_start() the
 time of its first record:
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs WHERE "loghorn.run.id" = loghorn.this_run_id() GROUP BY ALL'
+Both tables also have identity columns, read from the resource first:
+"service.instance.id", "process.pid", "service.name",
+"deployment.environment.name", "host.name", "vcs.repository.url.full",
+"vcs.ref.head.name", "vcs.ref.head.revision" and "loghorn.run.id".
+loghorn.instances indexes them: one row per instance, process, launch or
+group, with run_key, its first and last time and its record count. A
+worktree's runs, and the spans of its latest run:
+  loghorn query -sql 'SELECT run_key, service, "commit", min(first_time) AS started, sum(n) AS n FROM loghorn.instances WHERE branch = '\''fix-bids'\'' GROUP BY ALL ORDER BY started DESC'
+  loghorn query -sql @- <<'SQL'
+  SELECT s.seq, s."time", s.raw FROM spans s
+  WHERE s."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' ORDER BY last_time DESC LIMIT 1)
+  SQL
+The join covers instance rows only; 'loghorn query -focus … -to-sql URL' prints
+the exact filter for a focus.
 SQL string literals take single quotes, so pass such SQL on stdin:
   loghorn query -sql @- <<'SQL'
   SELECT "time", message FROM logs WHERE level = 'error' ORDER BY seq DESC LIMIT 20
@@ -59,6 +73,7 @@ func cmdQuery(args []string, env cliEnv) int {
 	fs.StringVar(&o.format, "format", "", "output format: csv, tsv, md, json, jsonl, yaml, toon or sql (default tsv, or -o's extension)")
 	fs.IntVar(&o.limit, "limit", 0, "rows: overrides the URL's limit (samples) or top (table, graph)")
 	fs.BoolVar(&o.toSQL, "to-sql", false, "print the DuckDB SQL of the URL's query instead of its data")
+	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. host=laptop,branch=main,run=this (wins over the URL's own focus)")
 	fs.StringVar(&o.sql, "sql", "", "run this read-only DuckDB query (or @file, @-) over serve's records instead of a URL")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
@@ -166,6 +181,21 @@ func runQuery(o opts, env queryEnv) int {
 	q, err := decodeQ(params.Get("q"))
 	if err != nil {
 		return usage("%v", err)
+	}
+	if o.focus != "" {
+		f, err := query.ParseFocusFlag(o.focus)
+		if err != nil {
+			return usage("%v", err)
+		}
+		q.Focus = &f
+	} else {
+		f, err := query.FocusFromValues(params)
+		if err != nil {
+			return usage("%v", err)
+		}
+		if f != nil {
+			q.Focus = f
+		}
 	}
 
 	f, err := queryFormat(o)
@@ -276,6 +306,8 @@ func runSQL(o opts, env queryEnv) int {
 		return usage("-sql takes no URL; run 'loghorn help query'")
 	case o.toSQL:
 		return usage("-to-sql prints a URL's SQL; it can't be combined with -sql")
+	case o.focus != "":
+		return usage("-focus doesn't apply to -sql; filter on loghorn.instances instead")
 	case o.limitSet && o.limit < 1:
 		return usage("-limit must be at least 1")
 	case o.limitSet && o.limit > web.MaxSQLLimit:

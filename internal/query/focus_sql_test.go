@@ -143,7 +143,9 @@ func instanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 	return out
 }
 
-func TestCondSelects(t *testing.T) {
+// condFixture is the records of TestCondSelects: instances, pids, a launch
+// and groups of app shop.
+func condFixture() []record.Record {
 	const res = "otel.resource."
 	ws := []any{res + "host.name", "laptop", res + "vcs.ref.head.name", "main"}
 	with := func(kv ...any) []any { return append(append([]any{}, ws...), kv...) }
@@ -163,6 +165,11 @@ func TestCondSelects(t *testing.T) {
 		condRec(10, 34, 0, with(res+"deployment.environment.name", "staging")...),
 		condRec(11, -1, 0, with(res+"deployment.environment.name", "staging")...), // untimed
 	}
+	return recs
+}
+
+func TestCondSelects(t *testing.T) {
+	recs := condFixture()
 	b := newBackend(t, recs)
 	rows := instanceRows(t, b.DB())
 	keyOf := func(kind, host string) string {
