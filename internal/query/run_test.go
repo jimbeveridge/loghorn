@@ -415,7 +415,7 @@ func TestQuery50kUnder500ms(t *testing.T) {
 	b := openKeptBackend(t, recs)
 	defer b.Close()
 	start := time.Now()
-	res, err := RunSQL(context.Background(), b, s, q, t0, t0.Add(-time.Hour))
+	res, err := RunSQL(context.Background(), b, s, q, t0, t0.Add(-time.Hour), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

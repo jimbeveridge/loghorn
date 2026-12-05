@@ -53,7 +53,7 @@ func TestCounts(t *testing.T) {
 		{Filters: []Filter{{Field: "a", Op: "not-empty", Or: []Filter{{Field: "b", Op: "not-empty"}}}}},
 		{App: "mail-worker", Search: "nothing like this"},
 	}
-	got, err := Counts(context.Background(), cb, s, "log", specs, time.Time{}, time.Time{})
+	got, err := Counts(context.Background(), cb, s, "log", specs, time.Time{}, time.Time{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestCounts(t *testing.T) {
 		t.Errorf("%d statements, want 1", cb.queries)
 	}
 	// The range is in the WHERE: nothing is at or after an hour from t0.
-	got, err = Counts(context.Background(), cb, s, "log", specs[:2], t0.Add(time.Hour), time.Time{})
+	got, err = Counts(context.Background(), cb, s, "log", specs[:2], t0.Add(time.Hour), time.Time{}, nil)
 	if err != nil || got[0].N != 0 || got[1].N != 0 {
 		t.Errorf("after the records: %+v, %v", got, err)
 	}
@@ -81,7 +81,7 @@ func TestCountsBadSpec(t *testing.T) {
 		{App: "shop-api"},
 		{Filters: []Filter{{Field: "a", Op: "regex", Values: []string{"("}}}},
 	}
-	got, err := Counts(context.Background(), cb, s, "log", specs, time.Time{}, time.Time{})
+	got, err := Counts(context.Background(), cb, s, "log", specs, time.Time{}, time.Time{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestCountsBadSpec(t *testing.T) {
 	}
 	// Every spec bad: nothing to ask.
 	cb.queries = 0
-	got, err = Counts(context.Background(), cb, s, "log", specs[:1], time.Time{}, time.Time{})
+	got, err = Counts(context.Background(), cb, s, "log", specs[:1], time.Time{}, time.Time{}, nil)
 	if err != nil || got[0].Err == "" || cb.queries != 0 {
 		t.Errorf("all bad: %+v, %v, %d statements", got, err, cb.queries)
 	}
@@ -105,7 +105,7 @@ func TestCountsBadSpec(t *testing.T) {
 func TestCountsEmpty(t *testing.T) {
 	recs, s := countRecs()
 	cb := &countingBackend{Backend: newBackend(t, recs)}
-	got, err := Counts(context.Background(), cb, s, "log", nil, time.Time{}, time.Time{})
+	got, err := Counts(context.Background(), cb, s, "log", nil, time.Time{}, time.Time{}, nil)
 	if err != nil || got == nil || len(got) != 0 || cb.queries != 0 {
 		t.Errorf("got %#v, %v, %d statements; want [] and no query", got, err, cb.queries)
 	}

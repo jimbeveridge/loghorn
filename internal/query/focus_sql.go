@@ -71,6 +71,20 @@ func (r *Resolved) Cond(bind func(v any) string) string {
 	return s
 }
 
+// bound is r's Cond with its parameters, for a relation; "" and no
+// arguments for a nil r (no focus).
+func (r *Resolved) bound() (string, []any) {
+	if r == nil {
+		return "", nil
+	}
+	var args []any
+	c := r.Cond(func(v any) string {
+		args = append(args, v)
+		return "?"
+	})
+	return c, args
+}
+
 // ModelCond is Cond over the model views (logs, spans), whose identity
 // columns are read resource first, with literal values, for generated SQL.
 // It fails only on a value no DuckDB literal can hold.

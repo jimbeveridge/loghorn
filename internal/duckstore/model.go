@@ -98,7 +98,7 @@ func modelSelect(t ModelTable) string {
 	for i, f := range cols {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", lit) + ")"
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

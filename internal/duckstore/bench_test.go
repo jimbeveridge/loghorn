@@ -156,7 +156,7 @@ func BenchmarkFavoriteCounts(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		start := time.Now()
-		got, err := query.Counts(ctx, e, sch, record.SourceOtel, specs, time.Time{}, time.Time{})
+		got, err := query.Counts(ctx, e, sch, record.SourceOtel, specs, time.Time{}, time.Time{}, nil)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -196,7 +196,7 @@ func benchSamples(b *testing.B, search string) {
 	b.ResetTimer()
 	for range b.N {
 		start := time.Now()
-		res, err := query.RunSQL(ctx, e, sch, q, now, time.Time{})
+		res, err := query.RunSQL(ctx, e, sch, q, now, time.Time{}, nil)
 		if err != nil {
 			b.Fatal(err)
 		}

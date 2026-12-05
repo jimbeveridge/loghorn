@@ -408,21 +408,39 @@ func (s *Store) Schema(app, source string) (schema.Schema, error) {
 // Query answers q over the store with the effective schema sch.
 // Its statements (counts, then the page or groups) run in one read-only
 // transaction, so records written meanwhile don't make them disagree.
+// q.Focus narrows them when q.App is a single app: it is resolved through
+// the index in the same transaction, as of now (see focusOf).
 func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now time.Time) (res query.Result, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
-		res, err = query.RunSQL(ctx, queryBackend(onConn{s.e, conn}), sch, q, now, s.runStart)
+		var rf *query.Resolved
+		if f, ok := focusOf(q.Focus, q.App); ok {
+			if rf, err = resolveFocus(ctx, conn, f, now); err != nil {
+				return err
+			}
+			q.Focus = &f
+		}
+		res, err = query.RunSQL(ctx, queryBackend(onConn{s.e, conn}), sch, q, now, s.runStart, rf)
 		return err
 	})
 	return res, err
 }
 
 // Counts answers query.Counts over the store with the effective schema sch:
-// one statement, in a read-only transaction like Query's.
-func (s *Store) Counts(ctx context.Context, sch schema.Schema, source string, specs []query.CountSpec, from, to time.Time) (res []query.CountResult, err error) {
+// one statement, in a read-only transaction like Query's. f, when its App
+// is a single app, narrows every spec to its focus.
+func (s *Store) Counts(ctx context.Context, sch schema.Schema, source string, specs []query.CountSpec, from, to time.Time, f *query.Focus) (res []query.CountResult, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
-		res, err = query.Counts(ctx, queryBackend(onConn{s.e, conn}), sch, source, specs, from, to)
+		var rf *query.Resolved
+		if f != nil {
+			if ff, ok := focusOf(f, f.App); ok {
+				if rf, err = resolveFocus(ctx, conn, ff, s.now()); err != nil {
+					return err
+				}
+			}
+		}
+		res, err = query.Counts(ctx, queryBackend(onConn{s.e, conn}), sch, source, specs, from, to, rf)
 		return err
 	})
 	return res, err
@@ -475,13 +493,26 @@ func (s *Store) TraceRecords(traceID string) ([]record.Record, error) {
 // with the same service ("" or "*": every service) and from/to (zero: open,
 // both inclusive): the spans of every trace holding a candidate root (a span
 // with that name, in service and range), and the spans those candidates name
-// as parents. Only the candidates are scoped; their traces come whole.
-func (s *Store) AggregateRecords(name, service string, from, to time.Time) ([]record.Record, error) {
+// as parents. Only the candidates are scoped; their traces come whole. f,
+// when service is a single app, narrows the candidates to its focus too.
+func (s *Store) AggregateRecords(name, service string, from, to time.Time, f *query.Focus) ([]record.Record, error) {
+	defer s.read()()
 	cand := "_source = 'otel' AND message = ?"
 	args := []any{name}
 	if service != "" && service != "*" {
 		cand += " AND _app_key = ?"
 		args = append(args, service)
+	}
+	if ff, ok := focusOf(f, service); ok {
+		rf, err := resolveFocus(context.Background(), s.e, ff, s.now())
+		if err != nil {
+			return nil, err
+		}
+		cond := rf.Cond(func(v any) string {
+			args = append(args, v)
+			return "?"
+		})
+		cand += " AND (" + cond + ")"
 	}
 	if !from.IsZero() {
 		cand += " AND _time >= make_timestamp_ns(CAST(? AS BIGINT))"
@@ -491,7 +522,6 @@ func (s *Store) AggregateRecords(name, service string, from, to time.Time) ([]re
 		cand += " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))"
 		args = append(args, to.UnixNano())
 	}
-	defer s.read()()
 	return s.e.Records(context.Background(),
 		"_source = 'otel' AND (trace_id IN (SELECT trace_id FROM all_records WHERE "+cand+" AND span_id IS NOT NULL AND trace_id IS NOT NULL)"+
 			" OR span_id IN (SELECT parent_span_id FROM all_records WHERE "+cand+" AND parent_span_id IS NOT NULL))", append(args, args...)...)

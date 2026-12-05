@@ -448,7 +448,7 @@ func TestCountsFavoriteSpecs(t *testing.T) {
 		{App: "b", Filters: []query.Filter{{Field: "k", Op: "=", Values: []string{"v"}}}},
 		{Filters: []query.Filter{{Field: "k", Op: "regex", Values: []string{"("}}}},
 	}
-	got, err := s.Counts(context.Background(), sch, "otel", specs, time.Time{}, time.Time{})
+	got, err := s.Counts(context.Background(), sch, "otel", specs, time.Time{}, time.Time{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

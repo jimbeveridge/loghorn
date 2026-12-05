@@ -23,23 +23,31 @@ var bg = context.Background()
 // but not convertible ("bad"). Values are read from the attributes JSON, or
 // for a field in record.PromotedColumns from its own column, and converted
 // per record as schema.Convert converts them.
-func (e *Engine) Relation(source, app string, cols []schema.Field) (string, []any) {
+//
+// A non-empty cond (a resolved focus's query.Resolved.Cond, over
+// all_records' columns) is ANDed into the innermost WHERE, beside the
+// source and app, before any field is read; its arguments condArgs follow
+// the source and app arguments.
+func (e *Engine) Relation(source, app string, cols []schema.Field, cond string, condArgs []any) (string, []any) {
 	var args []any
-	q := relation(source, app, cols, func(v string) string {
+	q := relation(source, app, cols, cond, func(v string) string {
 		args = append(args, v)
 		return "?"
 	})
-	return q, args
+	return q, append(args, condArgs...)
 }
 
 // relation is Relation with each compared value written by bind: a
-// parameter, or a literal for a view.
-func relation(source, app string, cols []schema.Field, bind func(string) string) string {
+// parameter, or a literal for a view. cond's own values are already in it.
+func relation(source, app string, cols []schema.Field, cond string, bind func(string) string) string {
 	base := "_id, _time, _time_inherited, _app_key, _source, _raw, attributes"
 	text := base + ", coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
 	where := " WHERE _source = " + bind(source)
 	if app != "" && app != "*" {
 		where += " AND _app_key = " + bind(app)
+	}
+	if cond != "" {
+		where += " AND (" + cond + ")"
 	}
 	if len(cols) == 0 {
 		return "SELECT " + text + " FROM " + sessionSchema + "all_records" + where

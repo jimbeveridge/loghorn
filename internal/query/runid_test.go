@@ -29,7 +29,7 @@ func TestSamplesShowStoredRunID(t *testing.T) {
 	b := newBackend(t, recs)
 	sch := b.schema(t, "*", record.SourceLog)
 	q := Query{Source: record.SourceLog, Columns: []string{record.RunIDField}, Limit: 2}
-	res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{})
+	res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

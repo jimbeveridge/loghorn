@@ -27,9 +27,10 @@ type CountResult struct {
 
 // Counts counts how many records of source in [from, to] match each spec,
 // in one statement over one relation: the union of every valid spec's
-// fields, the range in the WHERE and one count(*) FILTER per spec. The error
-// return is for engine failures only.
-func Counts(ctx context.Context, b Backend, s schema.Schema, source string, specs []CountSpec, from, to time.Time) ([]CountResult, error) {
+// fields, the range in the WHERE and one count(*) FILTER per spec. A non-nil
+// rf narrows the relation, and so every spec, to its focus (whose App is a
+// single app). The error return is for engine failures only.
+func Counts(ctx context.Context, b Backend, s schema.Schema, source string, specs []CountSpec, from, to time.Time, rf *Resolved) ([]CountResult, error) {
 	out := make([]CountResult, len(specs))
 	if len(specs) == 0 {
 		return out, nil
@@ -74,7 +75,14 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 	if rc := x.rangeConds(from, to); len(rc) > 0 {
 		where = " WHERE " + strings.Join(rc, " AND ")
 	}
-	rel, relArgs := b.Relation(src, "*", x.cols)
+	// A focus belongs to one app; its condition has no app cut on
+	// instance ids, so the relation keeps that app.
+	app := "*"
+	if rf != nil {
+		app = rf.Focus.App
+	}
+	cond, condArgs := rf.bound()
+	rel, relArgs := b.Relation(src, app, x.cols, cond, condArgs)
 	// `?` arguments bind in the order they appear in the SQL text, so the
 	// relation goes first in a WITH clause and its arguments lead; selecting
 	// FROM (rel) after the count list would put them out of order.

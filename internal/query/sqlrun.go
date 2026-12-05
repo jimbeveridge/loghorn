@@ -16,15 +16,16 @@ import (
 // Backend is the SQL store RunSQL reads. Relation and Rebuild are described
 // by duckstore.Engine.
 type Backend interface {
-	Relation(source, app string, cols []schema.Field) (string, []any)
+	Relation(source, app string, cols []schema.Field, cond string, condArgs []any) (string, []any)
 	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
 	Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record
 }
 
 // RunSQL answers q, with SQL deciding which records match, their order,
 // groups and metrics; what is shown is built from the records rebuilt from
-// their raw lines.
-func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now, runStart time.Time) (Result, error) {
+// their raw lines. A non-nil rf narrows every statement to its records (its
+// Cond inside the relation); the caller resolved it for q.App, a single app.
+func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now, runStart time.Time, rf *Resolved) (Result, error) {
 	if err := q.Validate(s); err != nil {
 		return Result{}, err
 	}
@@ -57,11 +58,12 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now, runSt
 			x.sort = x.need(sf)
 		}
 	}
-	rel, args := b.Relation(src, q.App, x.cols)
+	cond, condArgs := rf.bound()
+	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "
 	x.args = append(args, x.args...)
 
-	res := Result{From: from, To: to, View: view}
+	res := Result{From: from, To: to, View: view, Focus: rf.Info(), Resolved: rf}
 	if to.IsZero() {
 		res.To = now
 	}

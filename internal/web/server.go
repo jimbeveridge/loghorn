@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -417,11 +418,47 @@ func saveStatus(err error) int {
 	return http.StatusBadRequest
 }
 
+// focusError is the 400 text for a focus that doesn't parse or validate.
+func focusError(err error) string {
+	return "bad focus: " + strings.TrimPrefix(err.Error(), "focus: ")
+}
+
+// focusParam reads ?focus=<focus JSON> (nil when absent). A focus that
+// doesn't parse or validate writes a 400 and returns false. Its App is app;
+// the store applies it only when app is a single app.
+func focusParam(w http.ResponseWriter, r *http.Request, app string) (*query.Focus, bool) {
+	v := r.URL.Query().Get("focus")
+	if v == "" {
+		return nil, true
+	}
+	var f query.Focus
+	err := json.Unmarshal([]byte(v), &f)
+	if err == nil {
+		err = f.Validate()
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, focusError(err))
+		return nil, false
+	}
+	f.App = app
+	return &f, true
+}
+
 func (s *server) query(w http.ResponseWriter, r *http.Request) {
 	var q query.Query
 	if err := decode(r, &q); err != nil {
-		writeError(w, http.StatusBadRequest, "bad query: "+err.Error())
+		msg := "bad query: " + err.Error()
+		if strings.HasPrefix(err.Error(), "focus: ") {
+			msg = focusError(err)
+		}
+		writeError(w, http.StatusBadRequest, msg)
 		return
+	}
+	if q.Focus != nil {
+		if err := q.Focus.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, focusError(err))
+			return
+		}
 	}
 	var format export.Format
 	if q.Format != "" {
@@ -541,7 +578,7 @@ func (s *server) trace(w http.ResponseWriter, r *http.Request) {
 // aggregate answers GET /api/aggregate?name=&app=&from=&to=: the merge of
 // the traces whose operation root span is named name. app ("" or "*": all;
 // the old ?service= is read too) restricts the roots only; from/to are query
-// range values.
+// range values. ?focus=<focus JSON> narrows the roots too, for a single app.
 func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	name := q.Get("name")
@@ -560,7 +597,11 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := rawAppParam(r)
-	recs, err := s.o.Store.AggregateRecords(name, app, from, to)
+	focus, ok := focusParam(w, r, app)
+	if !ok {
+		return
+	}
+	recs, err := s.o.Store.AggregateRecords(name, app, from, to, focus)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -648,7 +689,8 @@ type listedJSON struct {
 
 // listFavorites lists the favorites of ?source= for ?app= (every app's for
 // allApps), each counted within ?from=&to= by one Store.Counts call over the
-// app's effective schema. Hidden built-ins are listed and not counted.
+// app's effective schema, narrowed by ?focus=<focus JSON> for a single app.
+// Hidden built-ins are listed and not counted.
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
 	if !ok {
@@ -659,6 +701,10 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := appParam(r)
+	focus, ok := focusParam(w, r, app)
+	if !ok {
+		return
+	}
 	ls, err := s.book.List(app)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -687,7 +733,7 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		specs = append(specs, sp)
 		at = append(at, len(out)-1)
 	}
-	counts, err := s.o.Store.Counts(r.Context(), sch, src, specs, from, to)
+	counts, err := s.o.Store.Counts(r.Context(), sch, src, specs, from, to, focus)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

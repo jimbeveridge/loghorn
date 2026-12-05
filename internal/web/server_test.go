@@ -1080,3 +1080,85 @@ func TestAppParamAlias(t *testing.T) {
 		}
 	}
 }
+
+// focusSpanLine is a shop-api span on host laptop, in a checkout of branch,
+// from instance inst.
+func focusSpanLine(trace, span, parent, name, kind, at, branch, inst string) string {
+	return fmt.Sprintf(`{"trace_id":"%032s","span_id":"%016s","parent_span_id":%q,"name":%q,"kind":%q,"start":"2026-11-17T16:00:%s.000Z","end":"2026-11-17T16:00:%s.005Z","duration_ms":5,"attributes":{},"service.name":"shop-api","otel.resource.host.name":"laptop","otel.resource.vcs.ref.head.name":%q,"otel.resource.service.instance.id":%q}`,
+		trace, span, parent, name, kind, at, at, branch, inst)
+}
+
+// newFocusFixture serves three GET /a traces of shop-api: traces 1 and 3
+// rooted in branch main's instance, trace 2 in fix-bids'. Trace 1's client
+// child runs in fix-bids.
+func newFocusFixture(t *testing.T) *fixture {
+	t.Helper()
+	lines := []string{
+		focusSpanLine("1", "11", "", "GET /a", "server", "01", "main", "I1"),
+		focusSpanLine("1", "12", "0000000000000011", "db", "client", "02", "fix-bids", "I2"),
+		focusSpanLine("2", "21", "", "GET /a", "server", "03", "fix-bids", "I2"),
+		focusSpanLine("3", "31", "", "GET /a", "server", "04", "main", "I1"),
+	}
+	p := filepath.Join(t.TempDir(), "focus.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return newFixture(t, p)
+}
+
+const mainFocus = `{"branch":"main","run":"all"}`
+
+func TestQueryEndpointFocus(t *testing.T) {
+	f := newFocusFixture(t)
+	type result struct {
+		Matched int
+		Focus   *struct{ Empty bool }
+	}
+	run := func(focus string) result {
+		t.Helper()
+		body := `{"source":"otel","app":"shop-api","range":{"from":"all"}` + focus + `}`
+		code, b := f.do(t, http.MethodPost, "/api/query", body, "")
+		var res result
+		if code != 200 || json.Unmarshal(b, &res) != nil {
+			t.Fatalf("query %s = %d %s", body, code, b)
+		}
+		return res
+	}
+	if r := run(""); r.Matched != 4 || r.Focus != nil {
+		t.Errorf("no focus: %+v", r)
+	}
+	if r := run(`,"focus":` + mainFocus); r.Matched != 2 || r.Focus == nil || r.Focus.Empty {
+		t.Errorf("main: %+v", r)
+	}
+	if r := run(`,"focus":{"branch":"nope","run":"all"}`); r.Matched != 0 || r.Focus == nil || !r.Focus.Empty {
+		t.Errorf("nope: %+v", r)
+	}
+	for _, bad := range []string{`{"bogus":1}`, `{"run":" this"}`, `{"branch":1}`} {
+		code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"otel","app":"shop-api","focus":`+bad+`}`, "")
+		wantError(t, code, 400, b)
+		if !strings.Contains(string(b), "bad focus") {
+			t.Errorf("focus %s: %s", bad, b)
+		}
+	}
+}
+
+func TestAggregateFocusParam(t *testing.T) {
+	f := newFocusFixture(t)
+	traces := func(q string) int {
+		t.Helper()
+		var got struct{ Traces int }
+		f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all"+q, &got)
+		return got.Traces
+	}
+	if n := traces(""); n != 3 {
+		t.Errorf("no focus: %d traces; want 3", n)
+	}
+	if n := traces("&focus=" + url.QueryEscape(mainFocus)); n != 2 {
+		t.Errorf("main: %d traces; want 2", n)
+	}
+	code, b := f.do(t, http.MethodGet, "/api/aggregate?name=GET%20%2Fa&app=shop-api&focus="+url.QueryEscape(`{"bogus":1}`), "", "")
+	wantError(t, code, 400, b)
+	if !strings.Contains(string(b), "bad focus") {
+		t.Errorf("bad focus: %s", b)
+	}
+}

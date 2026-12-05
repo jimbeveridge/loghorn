@@ -37,7 +37,7 @@ func BenchmarkRunSQLSmall(b *testing.B) {
 	} {
 		b.Run(q.View, func(b *testing.B) {
 			for b.Loop() {
-				if _, err := RunSQL(context.Background(), be, sch, q, now, time.Time{}); err != nil {
+				if _, err := RunSQL(context.Background(), be, sch, q, now, time.Time{}, nil); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -105,7 +105,7 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 		sch := schema.Effective(b.schema(t, "*", "log"), []schema.Field{{Path: "receiveTimestamp", Type: schema.TTimestamp, Unit: c.unit}})
 		ask := func(q Query) Result {
 			t.Helper()
-			res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{})
+			res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{}, nil)
 			if err != nil {
 				t.Fatalf("unit %q: %v", c.unit, err)
 			}
@@ -155,7 +155,7 @@ func TestErrorRateTrimsLikeGo(t *testing.T) {
 	sch := b.schema(t, "*", "log")
 	q := Query{Source: "log", View: "table", Aggregates: []Aggregate{{Op: "error_rate"}}}
 	now := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
-	res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{})
+	res, err := RunSQL(context.Background(), b, sch, q, now, time.Time{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestSearchFoldsUnicodeCase(t *testing.T) {
 				want++
 			}
 		}
-		res, err := RunSQL(context.Background(), b, sch, Query{Source: "log", Search: search, Limit: 1000}, now, time.Time{})
+		res, err := RunSQL(context.Background(), b, sch, Query{Source: "log", Search: search, Limit: 1000}, now, time.Time{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

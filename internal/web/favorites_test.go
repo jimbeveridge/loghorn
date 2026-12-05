@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -364,5 +365,30 @@ func TestConvertLogged(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "queries.toml"))
 	if err != nil || !strings.Contains(string(data), "format = 2") {
 		t.Fatalf("queries.toml after: %v\n%s", err, data)
+	}
+}
+
+func TestFavoritesFocusParam(t *testing.T) {
+	f := newFocusFixture(t)
+	server := func(q string) int {
+		t.Helper()
+		var got struct{ Favorites []listedResp }
+		f.getJSON(t, "/api/favorites?app=shop-api&source=otel&from=all"+q, &got)
+		l, ok := find(got.Favorites, "global", "", "kind_server")
+		if !ok || l.Count == nil {
+			t.Fatalf("kind_server = %+v", l)
+		}
+		return *l.Count
+	}
+	if n := server(""); n != 3 {
+		t.Errorf("no focus: %d; want 3", n)
+	}
+	if n := server("&focus=" + url.QueryEscape(`{"branch":"fix-bids","run":"all"}`)); n != 1 {
+		t.Errorf("fix-bids: %d; want 1", n)
+	}
+	code, b := f.do(t, http.MethodGet, "/api/favorites?app=shop-api&source=otel&focus=%7Bbad", "", "")
+	wantError(t, code, 400, b)
+	if !strings.Contains(string(b), "bad focus") {
+		t.Errorf("bad focus: %s", b)
 	}
 }

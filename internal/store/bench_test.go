@@ -114,7 +114,7 @@ func TestSpeedAtScale(t *testing.T) {
 		measure(label+" trace", func() error { s.TraceRecords(fmt.Sprintf("%032x", 1000)); return nil })
 		agg := func(name, service string, from, to time.Time) {
 			measure(label+" "+name, func() error {
-				recs, err := s.AggregateRecords("op0", service, from, to)
+				recs, err := s.AggregateRecords("op0", service, from, to, nil)
 				if err != nil {
 					return err
 				}
@@ -176,3 +176,61 @@ func logRecordOK(line string) (record.Record, bool) {
 }
 
 var parser = adapter.New(config.Input{})
+
+// BenchmarkQueryFocus times a samples query with a workspace focus and
+// This run (ResolveFocus included) over 1,000,000 log records of 40
+// instances in 4 workspaces (10 restarts each), half of them archived to
+// Parquet. The target is under 500 ms per query.
+func BenchmarkQueryFocus(b *testing.B) {
+	const n = 1_000_000
+	dir := b.TempDir()
+	start := time.Date(2026, 11, 23, 0, 0, 0, 0, time.Local)
+	open := func(now time.Time) *Store {
+		s, err := Open(Options{Mode: ModeLive, Dir: dir, Input: config.Input{}, Now: func() time.Time { return now }, Warn: func(m string) { b.Log(m) }})
+		if err != nil {
+			b.Fatal(err)
+		}
+		return s
+	}
+	write := func(s *Store, from, to int, day0 time.Time) {
+		for i := from; i < to; i++ {
+			w, k := i%4, i*10/n
+			at := day0.Add(time.Duration(i-from) * 100 * time.Millisecond)
+			s.Add(identRec(at, "request "+strconv.Itoa(i),
+				ws("b"+strconv.Itoa(w), "service.name", "shop-api", "service.instance.id", fmt.Sprintf("w%d-i%d", w, k))...), at)
+			if i%50_000 == 0 {
+				s.Flush()
+			}
+		}
+		s.Flush()
+	}
+	s := open(start.Add(20 * time.Hour))
+	write(s, 0, n/2, start)
+	s.Close()
+	s = open(start.Add(30 * time.Hour)) // the next day: archives the first half
+	defer s.Close()
+	write(s, n/2, n, start.Add(24*time.Hour))
+	if m, _ := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "*.parquet")); len(m) == 0 {
+		b.Fatal("the first day was not archived")
+	}
+	if got := mustInfo(b, s).Count; got != n {
+		b.Fatalf("stored %d, want %d", got, n)
+	}
+	sch, err := s.Schema("shop", record.SourceLog)
+	if err != nil {
+		b.Fatal(err)
+	}
+	sch = schema.Effective(sch, nil)
+	f := query.WorkspaceFocus("shop", sp("laptop"), sp("git@github.com:me/shop.git"), sp("b2"))
+	q := query.Query{Source: record.SourceLog, App: "shop", Range: query.Range{From: "all"}, Focus: &f}
+	now := start.Add(47 * time.Hour)
+	for b.Loop() {
+		r, err := s.Query(context.Background(), sch, q, now)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if r.Matched != n/40 || r.Focus == nil || r.Focus.Since == nil {
+			b.Fatalf("matched %d, focus %+v; want %d", r.Matched, r.Focus, n/40)
+		}
+	}
+}

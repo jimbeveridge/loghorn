@@ -57,7 +57,7 @@ func TestAggregateRecordsScoped(t *testing.T) {
 		s.Add(r, time.Time{})
 	}
 
-	got, err := s.AggregateRecords("GET /a", "a", from, to)
+	got, err := s.AggregateRecords("GET /a", "a", from, to, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestAggregateRecordsScoped(t *testing.T) {
 	}
 
 	for _, svc := range []string{"", "*"} {
-		got, err = s.AggregateRecords("GET /a", svc, time.Time{}, time.Time{})
+		got, err = s.AggregateRecords("GET /a", svc, time.Time{}, time.Time{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +79,7 @@ func TestAggregateRecordsScoped(t *testing.T) {
 		}
 	}
 
-	if got, err = s.AggregateRecords("GET /a", "a", time.Time{}, t0.Add(-time.Second)); err != nil || !reflect.DeepEqual(spanIDs(got), []string{"31"}) {
+	if got, err = s.AggregateRecords("GET /a", "a", time.Time{}, t0.Add(-time.Second), nil); err != nil || !reflect.DeepEqual(spanIDs(got), []string{"31"}) {
 		t.Fatalf("to only: spans %v, err %v", spanIDs(got), err)
 	}
 }

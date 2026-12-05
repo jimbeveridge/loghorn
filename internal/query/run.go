@@ -55,6 +55,10 @@ type Result struct {
 	Truncated   bool      `json:"truncated"`
 	From        time.Time `json:"from"`
 	To          time.Time `json:"to"`
+	// Focus says what the request's focus resolved to (nil without one);
+	// Resolved is the resolution itself, for the server's own use.
+	Focus    *FocusInfo `json:"focus,omitempty"`
+	Resolved *Resolved  `json:"-"`
 }
 
 // maxExactInt is the largest magnitude a browser number holds exactly.
