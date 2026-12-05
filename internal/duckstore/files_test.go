@@ -181,38 +181,13 @@ func TestBadRowSkipsOnlyItself(t *testing.T) {
 	}
 }
 
-func marked(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, ImportedFile))
-	return err == nil
-}
-
-// TestImportedMark: a clean Close of complete files marks them, beside the
-// database file; records kept out of the file this run (a full queue, a
-// failed write) leave them unmarked, and TakeImported clears the mark
-// (review §1.3).
-func TestImportedMark(t *testing.T) {
+// TestSkippedRecordsAreLost: records kept out of the file this run (a full
+// queue, a failed write) are lost, as the warnings say: nothing reads them
+// back from text any more.
+func TestSkippedRecordsAreLost(t *testing.T) {
 	dir := t.TempDir()
-	e := openFiles(t, dir, nil)
-	e.Close()
-	if marked(dir) {
-		t.Error("files never marked complete were marked at Close")
-	}
-	e = openFiles(t, dir, nil)
-	e.MarkComplete()
-	e.Close()
-	if !marked(dir) {
-		t.Fatal("a clean Close of complete files left no mark")
-	}
-	if !TakeImported(dir) || marked(dir) {
-		t.Fatal("TakeImported didn't report and clear the mark")
-	}
-	if TakeImported(dir) {
-		t.Error("TakeImported reported a mark it had cleared")
-	}
-
 	var warns []string
-	e = openFiles(t, dir, func(m string) { warns = append(warns, m) })
-	e.MarkComplete()
+	e := openFiles(t, dir, func(m string) { warns = append(warns, m) })
 	e.SetMaxQueue(1)
 	e.wmu.Lock() // the writer stalls, as during a long archive
 	for i := 1; i <= 3; i++ {
@@ -220,22 +195,29 @@ func TestImportedMark(t *testing.T) {
 	}
 	e.wmu.Unlock()
 	e.Close()
-	if marked(dir) {
-		t.Error("files with skipped records were marked complete")
-	}
-	if !strings.Contains(strings.Join(warns, "\n"), "skipped") {
-		t.Errorf("warnings %q", warns)
-	}
 
-	e = openFiles(t, dir, func(string) {})
-	e.MarkComplete()
+	e = openFiles(t, dir, func(m string) { warns = append(warns, m) })
 	e.wmu.Lock()
 	e.failWrites = true
 	e.wmu.Unlock()
 	addSync(t, e, withSeq(logRec(t, "api", "s", ``), 9))
 	e.Close()
-	if marked(dir) {
-		t.Error("files whose write failed were marked complete")
+
+	all := strings.Join(warns, "\n")
+	for _, want := range []string{"writer is behind", "records this run; they are lost", "write failed"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no warning with %q in %q", want, warns)
+		}
+	}
+	for _, w := range warns {
+		if strings.Contains(w, "skip") || strings.Contains(w, "failed") {
+			if !strings.Contains(w, "lost") || strings.Contains(w, "text") {
+				t.Errorf("warning %q: want it to say lost, never text", w)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, FileName+".imported")); err == nil {
+		t.Error("Close wrote the old import mark")
 	}
 }
 

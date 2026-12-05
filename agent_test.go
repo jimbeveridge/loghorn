@@ -89,11 +89,12 @@ func TestRunServeNoTerminalDoesNotWait(t *testing.T) {
 	if r.code != 4 || !strings.Contains(r.stderr, "no terminal") {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
-	if !strings.Contains(readFile(t, e.data+"/loghorn.log"), `"message":"no-tty"`) {
-		t.Fatal("the run was not recorded")
-	}
 	if _, err := os.Lstat(e.socket); err == nil {
 		t.Fatal("serve still has its socket")
+	}
+	e.startServe(t)
+	if !strings.Contains(e.stored(t), `"message":"no-tty"`) {
+		t.Fatal("the run was not recorded")
 	}
 }
 

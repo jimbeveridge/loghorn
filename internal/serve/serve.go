@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
-	"github.com/jimbeveridge/loghorn/internal/ingest"
 	"github.com/jimbeveridge/loghorn/internal/logfile"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -83,13 +82,10 @@ func (e *PortError) Unwrap() error { return e.Err }
 // Server is a running serve.
 type Server struct {
 	o       Options
-	logs    *logfile.Writer
-	spans   *logfile.Writer // nil when the span file couldn't open
+	release func() error // releases the data folder's lock (logfile.LockDir)
 	st      *store.Store
 	rcv     *otlp.Receiver
 	router  *router
-	sink    func(rec []byte)  // appends a record to loghorn.log
-	spanFn  func(line []byte) // appends a span and stores it
 	handler http.Handler
 	webSrv  *http.Server
 	session sock.Session
@@ -127,40 +123,24 @@ func Start(o Options) (*Server, error) {
 
 	// Lock and open storage first: the lock is what makes this the only serve
 	// on the folder. Everything after it is undone on failure.
-	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
-		return nil, err
-	}
-	logs, err := logfile.Open(o.DataDir, o.Now, time.Local)
+	release, err := logfile.LockDir(o.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	s.logs = logs
+	s.release = release
 
-	// Open the store before binding anything: a first start, or one after
-	// a crash, imports days of text (about 20 s for 770k records). Until
-	// then nothing is bound, so run and status find serve not running at
-	// once, rather than a socket that accepts and never answers.
-	if w, err := logs.Companion(logfile.SpansBase, logfile.SpansSuffix); err != nil {
-		s.logf("span file: %v; spans are kept in memory only", err)
-	} else {
-		s.spans = w
-	}
+	// Open the store before binding anything: an upgrade of the stored files
+	// (a schema migration, or the one-time import of old text logs) can take
+	// a while. Until then nothing is bound, so run and status find serve not
+	// running at once, rather than a socket that accepts and never answers.
 	if err := s.openStore(); err != nil {
-		if s.spans != nil {
-			s.spans.Close()
-		}
-		logs.Close()
+		release()
 		return nil, err
 	}
 	if o.storeOpened != nil {
 		o.storeOpened()
 	}
-	undo := func() {
-		if s.spans != nil {
-			s.spans.Close()
-		}
-		closeOwned(s.st, logs)
-	}
+	undo := func() { closeOwned(s.st, release) }
 
 	sockLn, err := sock.Listen(o.Socket)
 	if err != nil {
@@ -191,9 +171,8 @@ func Start(o Options) (*Server, error) {
 		return nil, &PortError{Addr: addr(o.OTLPGRPCPort), Which: "otlp-grpc", Err: err}
 	}
 
-	s.sink, s.spanFn = s.logSink(), s.spanSink()
-	s.router = newRouter(s.sink, s.st, o.Config.Input, o.Now)
-	s.rcv = otlp.NewReceiver(s.router.otlpLog, func(l []byte) { s.router.otlpSpan(l); s.spanFn(l) }, o.Now)
+	s.router = newRouter(s.st, o.Config.Input, o.Now)
+	s.rcv = otlp.NewReceiver(s.router.otlpLog, func(l []byte) { s.router.otlpSpan(l); s.addSpan(l) }, o.Now)
 	host := o.Host
 	if host == "" {
 		host, _ = os.Hostname()
@@ -252,20 +231,17 @@ func (s *Server) Close() error {
 			srv.Close() // closing the listener unlinks the socket file
 		}
 		s.sockMu.Unlock()
-		if s.spans != nil {
-			s.spans.Close()
-		}
-		s.closeErr = closeOwned(s.st, s.logs)
+		s.closeErr = closeOwned(s.st, s.release)
 	})
 	return s.closeErr
 }
 
-// closeOwned closes the store, then the log writer. The writer holds the
-// data folder's lock, so it goes last: the store drains its queue and
-// checkpoints loghorn.duckdb while no other serve can take the folder.
-func closeOwned(st, logs io.Closer) error {
+// closeOwned closes the store, then releases the data folder's lock. The
+// lock goes last: the store drains its queue and checkpoints loghorn.duckdb
+// while no other serve can take the folder.
+func closeOwned(st io.Closer, release func() error) error {
 	err := st.Close()
-	return errors.Join(err, logs.Close())
+	return errors.Join(err, release())
 }
 
 func (s *Server) serveSocket(ln net.Listener) {
@@ -312,13 +288,12 @@ func (s *Server) checkSocket() {
 }
 
 // openStore opens the DuckDB files in the data folder: serve is their one
-// writer. The open first upgrades them to the current schema (reporting
-// progress on serve's log); the first open fills them from the stored days'
-// text; later opens read what they hold. A file from a newer loghorn or a
-// failed upgrade is returned, failing the start: a store in memory would
-// hide it, and the next start resumes the upgrade. If the files can't be
-// opened for any other reason, the stored days are loaded into a store in
-// memory instead.
+// writer, and they (with their Parquet archive) are the only copy of the
+// records. The open first upgrades them (reporting progress on serve's
+// log). A file from a newer loghorn or a failed upgrade is returned, failing
+// the start: a store in memory would hide it, and the next start resumes the
+// upgrade. If the files can't be opened for any other reason, records are
+// kept in an empty store in memory for this session only.
 func (s *Server) openStore() error {
 	runAttrs := s.runAttrs()
 	st, err := store.Open(store.Options{
@@ -335,10 +310,9 @@ func (s *Server) openStore() error {
 	if store.SchemaFailure(err) {
 		return err
 	}
-	s.logf("DuckDB: %v; records are kept in memory only", err)
+	s.logf("DuckDB: %v; records are kept in memory for this session only", err)
 	s.st = store.NewWithInput(store.ModeLive, s.o.Now(), s.o.Config.Input)
 	s.st.SetRunAttrs(runAttrs)
-	s.preload()
 	return nil
 }
 
@@ -355,43 +329,10 @@ func (s *Server) runAttrs() map[string]string {
 	return m
 }
 
-// preload loads the stored days, then the stored spans, into the store.
-func (s *Server) preload() {
-	if paths, err := logfile.HistoricalFiles(s.o.DataDir); err == nil {
-		if err := store.Preload(s.st, paths, s.o.Config.Input); err != nil {
-			s.logf("preload: %v", err)
-		}
-	}
-	if paths, err := logfile.HistoricalSpanFiles(s.o.DataDir); err == nil {
-		if err := store.Preload(s.st, paths, s.o.Config.Input); err != nil {
-			s.logf("preload spans: %v", err)
-		}
-	}
-}
-
-// logSink appends a record to loghorn.log, one record per line. The writer
-// reports only its first failure; that is logged once.
-func (s *Server) logSink() func(rec []byte) {
-	var once sync.Once
-	return func(rec []byte) {
-		if err := s.logs.Write(ingest.CompactRecord(rec)); err != nil {
-			once.Do(func() { s.logf("log file stopped: %v", err) })
-		}
-	}
-}
-
-// spanSink appends a span line to the span file and adds it to the store.
-func (s *Server) spanSink() func(line []byte) {
-	var once sync.Once
-	return func(line []byte) {
-		if s.spans != nil {
-			if err := s.spans.Write(line); err != nil {
-				once.Do(func() { s.logf("span file stopped: %v", err) })
-			}
-		}
-		if r, ok := record.NormalizeSpan(line); ok {
-			s.st.Add(r, s.o.Now())
-		}
+// addSpan adds a span line to the store.
+func (s *Server) addSpan(line []byte) {
+	if r, ok := record.NormalizeSpan(line); ok {
+		s.st.Add(r, s.o.Now())
 	}
 }
 

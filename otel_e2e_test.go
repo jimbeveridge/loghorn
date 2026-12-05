@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,8 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
 // runHelper is the body of a child the run tests start: the test binary itself
@@ -88,18 +91,24 @@ func childRunID() string {
 // or in this run's incoming folder when serve is down), so its OTLP record
 // cannot overtake them.
 func waitStdoutStored() {
-	data := os.Getenv("LOGHORN_DATA_DIR")
-	logs := []string{
-		filepath.Join(data, "loghorn.log"),
-		filepath.Join(data, "incoming", childRunID(), "loghorn.log"),
+	spooled := filepath.Join(os.Getenv("LOGHORN_DATA_DIR"), "incoming", childRunID(), "loghorn.log")
+	served := func() bool {
+		body := strings.NewReader(`{"sql":"SELECT raw FROM logs"}`)
+		resp, err := sock.Client(os.Getenv("LOGHORN_SOCKET")).Post("http://loghorn/api/sql", "application/json", body)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return strings.Contains(string(b), "plain before")
 	}
 	deadline := time.Now().Add(5 * time.Second)
-wait:
 	for time.Now().Before(deadline) {
-		for _, p := range logs {
-			if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "plain before") {
-				break wait
-			}
+		if b, err := os.ReadFile(spooled); err == nil && strings.Contains(string(b), "plain before") {
+			return
+		}
+		if served() {
+			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

@@ -49,10 +49,11 @@ const RunIDField = "loghorn.run.id"
 // Rejection used to keep stray lines out of the store: a line with no stream
 // label (no labels.schema, not an OTLP log, no httpRequest) was skipped. Now
 // test runner noise, stack traces and any other line of a run's output are
-// records, which is the point. Callers: the recorder, store.Preload and
-// store.openWriter's text import (stored text files hold every line, so lines
-// once skipped are now imported), and duckstore's rebuild of a stored _raw
-// (every stored row already normalized, so the same row normalizes again).
+// records, which is the point. Callers: the recorder, store.Preload, the
+// store's one-time import of old text logs (upgradeText; text files hold
+// every line, so lines once skipped are imported), and duckstore's rebuild
+// of a stored _raw (every stored row already normalized, so the same row
+// normalizes again).
 // -filter and alerts are unaffected: they work on entries, not records. No
 // caller relied on rejection for correctness.
 func Normalize(e entry.Entry, in config.Input) (Record, bool) {

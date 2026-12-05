@@ -23,7 +23,6 @@ const idleRun = 10 * time.Minute
 // wrapper had: once OTLP with its run id arrives, its JSON stdout lines are no
 // longer stored.
 type router struct {
-	sink    func([]byte)
 	st      *store.Store
 	input   config.Input
 	now     func() time.Time
@@ -58,18 +57,17 @@ type learnedID struct {
 	at                 time.Time
 }
 
-func newRouter(sink func([]byte), st *store.Store, in config.Input, now func() time.Time) *router {
+func newRouter(st *store.Store, in config.Input, now func() time.Time) *router {
 	return &router{
-		sink: sink, st: st, input: in, now: now,
-		general: recorder.New(recorder.Options{Sink: sink, Store: st, Input: in, Live: true, Now: now}),
+		st: st, input: in, now: now,
+		general: recorder.New(recorder.Options{Store: st, Input: in, Live: true, Now: now}),
 		runs:    map[string]*runRec{},
 		marked:  map[string]time.Time{},
 		learned: map[string]*learnedID{},
 	}
 }
 
-// runLine records a run's line tagged with its service, run and identity, as
-// loghorn.log keeps it, so the stored record is the one a restart reads back.
+// runLine records a run's line tagged with its service, run and identity.
 func (r *router) runLine(l otlp.RunLine) {
 	rr := r.recorderFor(l)
 	id := rr.id.Load()
@@ -95,14 +93,8 @@ func (r *router) recorderFor(l otlp.RunLine) *runRec {
 	}
 	rr := &runRec{last: now}
 	rr.id.Store(&runIdent{service: l.Service, attrs: l.Attrs})
-	// The sink reads the run's current identity, so lines kept after the
-	// child's OTLP arrives carry what the stored ones do.
-	sink := func(rec []byte) {
-		id := rr.id.Load()
-		r.sink(tagRecord(rec, id.service, l.RunID, id.attrs))
-	}
 	rr.rec = recorder.New(recorder.Options{
-		Sink: sink, Store: r.st, Input: in, Live: true, Now: r.now,
+		Store: r.st, Input: in, Live: true, Now: r.now,
 		DedupeAfterOTLP: true, App: l.Service, RunID: l.RunID, Attrs: l.Attrs,
 	})
 	if _, ok := r.marked[l.RunID]; ok {

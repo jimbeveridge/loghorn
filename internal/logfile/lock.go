@@ -103,3 +103,26 @@ func readPID(f *os.File) int {
 	}
 	return pid
 }
+
+// LockDir prepares dir as a data folder and takes its lock, without opening
+// any log file: it refuses a dir inside loghorn's own source tree
+// (*SourceTreeError) before anything is created there, creates dir (0o700,
+// owner-only: it holds records that can carry a dev server's tokens and auth
+// headers), writes its self-ignoring .gitignore, and locks it (*LockedError
+// when another loghorn holds it). The lock is held until release is called.
+func LockDir(dir string) (release func() error, err error) {
+	if root, ok := SourceTree(dir); ok {
+		return nil, &SourceTreeError{Root: root}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := writeGitignore(dir); err != nil {
+		return nil, err
+	}
+	f, err := acquire(dir)
+	if err != nil {
+		return nil, err
+	}
+	return f.Close, nil
+}

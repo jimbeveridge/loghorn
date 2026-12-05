@@ -108,13 +108,14 @@ func records(s *Server) []record.Record {
 	return recs
 }
 
-func logFile(t *testing.T, dir string) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, "loghorn.log"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
+// stored is the stored records' lines, one per line, in order.
+func stored(s *Server) string {
+	var b strings.Builder
+	for _, r := range records(s) {
+		b.Write(r.Raw)
+		b.WriteByte('\n')
 	}
-	return string(b)
+	return b.String()
 }
 
 func ship(s *Server, svc, run string, lines ...string) {
@@ -160,7 +161,7 @@ func TestRunLinesUseRunInputAndService(t *testing.T) {
 	s := start(t, o)
 	ship(s, "api", "r1", `{"labels":{"schema":"web"},"message":"a1"}`, "plain a2")
 	ship(s, "web", "r2", `{"labels":{"schema":"web"},"message":"b1"}`, "plain b2")
-	waitFor(t, "4 lines in loghorn.log", func() bool { return strings.Count(logFile(t, o.DataDir), "\n") == 4 })
+	waitFor(t, "4 records", func() bool { return len(records(s)) == 4 })
 	got := map[string]string{}
 	for _, r := range records(s) {
 		got[fmt.Sprint(r.Fields["message"])] = r.AppKey
@@ -168,10 +169,10 @@ func TestRunLinesUseRunInputAndService(t *testing.T) {
 	if got["a1"] != "api" || got["b1"] != "web" {
 		t.Fatalf("services = %v", got)
 	}
-	log := logFile(t, o.DataDir)
+	log := stored(s)
 	for _, l := range []string{"plain a2", "plain b2", `"a1"`, `"b1"`} {
 		if !strings.Contains(log, l) {
-			t.Fatalf("loghorn.log lacks %q:\n%s", l, log)
+			t.Fatalf("the stored lines lack %q:\n%s", l, log)
 		}
 	}
 }
@@ -229,7 +230,7 @@ func TestServeBindsGRPCPort(t *testing.T) {
 	if err := grpcExport(p1, "", "over grpc"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the gRPC record in loghorn.log", func() bool { return strings.Contains(logFile(t, o1.DataDir), "over grpc") })
+	waitFor(t, "the gRPC record", func() bool { return strings.Contains(stored(s1), "over grpc") })
 }
 
 func TestGRPCPortInUse(t *testing.T) {
@@ -269,18 +270,20 @@ func TestOTLPDedupePerRun(t *testing.T) {
 	postOTLPLog(t, s, "r1", "from otlp")
 	ship(s, "api", "r1", `{"labels":{"schema":"web"},"message":"dup"}`)
 	ship(s, "web", "r2", `{"labels":{"schema":"web"},"message":"kept"}`)
-	waitFor(t, "two lines in loghorn.log", func() bool { return strings.Count(logFile(t, o.DataDir), "\n") >= 2 })
+	waitFor(t, "two records", func() bool { return len(records(s)) >= 2 })
 	time.Sleep(100 * time.Millisecond)
-	log := logFile(t, o.DataDir)
+	log := stored(s)
 	if strings.Contains(log, `"dup"`) {
 		t.Fatalf("run r1's JSON line was stored after its OTLP:\n%s", log)
 	}
 	if !strings.Contains(log, `"kept"`) || !strings.Contains(log, "from otlp") {
-		t.Fatalf("loghorn.log = %s", log)
+		t.Fatalf("stored = %s", log)
 	}
 }
 
-func TestSecondServeFailsOnLock(t *testing.T) {
+// TestServeLockStillRefusesSecondServe: with no log file open, serve still
+// holds the data folder's lock (logfile.LockDir): a second Start on it fails.
+func TestServeLockStillRefusesSecondServe(t *testing.T) {
 	o := testOpts(t)
 	start(t, o)
 	o2 := o
@@ -359,8 +362,8 @@ func TestCloseRemovesSocketAndFlushes(t *testing.T) {
 		t.Fatalf("lock not released: %v", err)
 	}
 	release()
-	if log := logFile(t, o.DataDir); !strings.Contains(log, "one\ntwo\n") {
-		t.Fatalf("loghorn.log = %q", log)
+	if log := stored(start(t, o)); !strings.Contains(log, "one\ntwo\n") {
+		t.Fatalf("stored after a restart = %q", log)
 	}
 }
 
@@ -385,7 +388,7 @@ func TestStartFromRoot(t *testing.T) {
 	t.Cleanup(func() { os.Chdir(wd) })
 	s := start(t, o)
 	ship(s, "api", "r1", "x")
-	waitFor(t, "the line in loghorn.log", func() bool { return strings.Contains(logFile(t, o.DataDir), "x\n") })
+	waitFor(t, "the record", func() bool { return strings.Contains(stored(s), "x\n") })
 	if _, err := os.Stat("/.loghorn"); err == nil {
 		t.Fatal("serve wrote /.loghorn")
 	}
@@ -427,9 +430,9 @@ func TestServeAdoptsIncoming(t *testing.T) {
 	if _, ok := got["from rc"]; ok {
 		t.Fatal("a run still held was adopted")
 	}
-	log := logFile(t, o.DataDir)
+	log := stored(s)
 	if !strings.Contains(log, "from ra") || !strings.Contains(log, "from rb") {
-		t.Fatalf("loghorn.log = %s", log)
+		t.Fatalf("stored = %s", log)
 	}
 	if !strings.Contains(o.Log.(*syncBuf).String(), "adopted run ra (a, 1 records)") {
 		t.Fatalf("serve log = %s", o.Log.(*syncBuf).String())
@@ -459,7 +462,7 @@ func TestRunServiceSurvivesRestart(t *testing.T) {
 	l.Write([]byte(`{"labels":{"schema":"app"},"message":"adopted"}`))
 	sp.Close()
 	l.Close()
-	waitFor(t, "the adoption", func() bool { return strings.Contains(logFile(t, o.DataDir), "adopted") })
+	waitFor(t, "the adoption", func() bool { return strings.Contains(stored(s), "adopted") })
 	s.Close()
 
 	s2 := start(t, o)
@@ -475,7 +478,7 @@ func TestRunServiceSurvivesRestart(t *testing.T) {
 }
 
 // TestServeKeepsRecordsInDuckDB: serve writes the DuckDB files in the data
-// folder, and a restart reads the records from them, not from the text.
+// folder, and a restart reads the records from them.
 func TestServeKeepsRecordsInDuckDB(t *testing.T) {
 	o := testOpts(t)
 	s, err := Start(o)
@@ -483,21 +486,49 @@ func TestServeKeepsRecordsInDuckDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	ship(s, "api", "r1", `{"labels":{"schema":"app"},"message":"kept"}`)
-	waitFor(t, "the line in loghorn.log", func() bool { return strings.Contains(logFile(t, o.DataDir), "kept") })
+	waitFor(t, "the record", func() bool { return strings.Contains(stored(s), "kept") })
 	s.Close()
 	if _, err := os.Stat(filepath.Join(o.DataDir, "loghorn.duckdb")); err != nil {
 		t.Fatalf("no database file: %v", err)
 	}
-	logs, _ := filepath.Glob(filepath.Join(o.DataDir, "loghorn*.log"))
-	for _, p := range logs {
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
-	}
 	s2 := start(t, o)
 	recs := records(s2)
 	if len(recs) != 1 || recs[0].Fields["message"] != "kept" || recs[0].AppKey != "api" {
-		t.Fatalf("after restart without text: %+v", recs)
+		t.Fatalf("after restart: %+v", recs)
+	}
+}
+
+// TestServeWritesNoTextLogs: a log and a span over OTLP/HTTP go to the
+// store only: no text log or span file appears in the data folder, and a
+// restarted serve reads both back.
+func TestServeWritesNoTextLogs(t *testing.T) {
+	o := testOpts(t)
+	s, err := Start(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postOTLPLog(t, s, "", "a log")
+	postOTLPSpanFrom(t, s, "", "api", "")
+	waitFor(t, "both records", func() bool { return len(records(s)) == 2 })
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(o.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if n := e.Name(); strings.HasSuffix(n, ".log") || strings.HasSuffix(n, ".jsonl") {
+			t.Errorf("serve wrote %s", n)
+		}
+	}
+	log, span := false, false
+	for _, r := range records(start(t, o)) {
+		log = log || strings.Contains(string(r.Raw), "a log")
+		span = span || r.Fields["name"] == "GET /"
+	}
+	if !log || !span {
+		t.Errorf("after a restart: log %v, span %v; want both", log, span)
 	}
 }
 
@@ -530,8 +561,8 @@ func (c orderCloser) Close() error { *c.order = append(*c.order, c.name); return
 // can't take the folder and find loghorn.duckdb still open (review §1.2).
 func TestStoreClosesBeforeTheFolderLock(t *testing.T) {
 	var order []string
-	closeOwned(orderCloser{"store", &order}, orderCloser{"logs", &order})
-	if strings.Join(order, ",") != "store,logs" {
+	closeOwned(orderCloser{"store", &order}, orderCloser{"lock", &order}.Close)
+	if strings.Join(order, ",") != "store,lock" {
 		t.Fatalf("close order %v, want the store first", order)
 	}
 }
@@ -554,8 +585,8 @@ func TestFallbackStoreUsesTheInputConfig(t *testing.T) {
 	}
 }
 
-// TestNothingBoundWhileTheStoreOpens: opening the store can import days of
-// text (about 20 s for 770k records). Meanwhile the socket and ports are
+// TestNothingBoundWhileTheStoreOpens: opening the store can upgrade the
+// stored files, which takes a while. Meanwhile the socket and ports are
 // not bound, so a probe finds serve not running at once instead of hanging
 // on a bound socket nobody serves (review §4, silent ports).
 func TestNothingBoundWhileTheStoreOpens(t *testing.T) {
@@ -584,8 +615,7 @@ func TestNothingBoundWhileTheStoreOpens(t *testing.T) {
 }
 
 // TestFailedStartClosesTheStore: a port that can't be bound undoes the
-// store too: its files are closed cleanly, which marks them imported, so the
-// next serve needn't import the text again.
+// store and the folder's lock too, so the next serve starts on the folder.
 func TestFailedStartClosesTheStore(t *testing.T) {
 	o := testOpts(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -597,9 +627,8 @@ func TestFailedStartClosesTheStore(t *testing.T) {
 	if _, err := Start(o); err == nil {
 		t.Fatal("Start bound a port in use")
 	}
-	if _, err := os.Stat(filepath.Join(o.DataDir, duckstore.ImportedFile)); err != nil {
-		t.Errorf("the store wasn't closed cleanly: %v", err)
-	}
+	o.OTLPPort = 0
+	start(t, o)
 }
 
 // TestStartFailsOnNewerSchema: a stored file from a newer loghorn fails the
@@ -688,8 +717,8 @@ func TestAdoptKeepsAttrs(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Fatalf("adopted = %v, want %v", got, want)
 	}
-	if log := logFile(t, o.DataDir); !strings.Contains(log, `"host.name":"laptop"`) {
-		t.Fatalf("loghorn.log lacks the attrs: %s", log)
+	if log := stored(s); !strings.Contains(log, `"host.name":"laptop"`) {
+		t.Fatalf("the stored lines lack the attrs: %s", log)
 	}
 }
 

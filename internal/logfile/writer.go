@@ -46,34 +46,23 @@ type Writer struct {
 	loc    *time.Location
 
 	mu         sync.Mutex
-	lock       *os.File  // holds the flock for the Writer's lifetime; nil for a companion
-	f          *os.File  // <base><suffix>; nil before a companion's first write, and once closed or stopped
-	closed     bool      // closed or stopped: Write does nothing
-	shut       bool      // Close was called
-	companions []*Writer // closed with this Writer, before the lock is released
-	day        time.Time // local midnight starting the day f covers
-	next       time.Time // the local midnight after day
-	buf        []byte    // reused so a record and its newline go out in one write
+	lock       func() error // releases the folder lock (LockDir); nil for a companion
+	f          *os.File     // <base><suffix>; nil before a companion's first write, and once closed or stopped
+	closed     bool         // closed or stopped: Write does nothing
+	shut       bool         // Close was called
+	companions []*Writer    // closed with this Writer, before the lock is released
+	day        time.Time    // local midnight starting the day f covers
+	next       time.Time    // the local midnight after day
+	buf        []byte       // reused so a record and its newline go out in one write
 }
 
-// Open creates dir if needed, locks it, archives a loghorn.log left from an
-// earlier day, prunes old archives, and opens today's file. Another loghorn
+// Open creates dir if needed, locks it (LockDir), archives a loghorn.log left
+// from an earlier day, prunes old archives, and opens today's file. Another loghorn
 // holding dir is reported as *LockedError. clock and loc decide every date, so
 // tests need not wait for midnight. A dir inside loghorn's own source tree is
 // refused with *SourceTreeError before anything is created or written there.
 func Open(dir string, clock func() time.Time, loc *time.Location) (*Writer, error) {
-	if root, ok := SourceTree(dir); ok {
-		return nil, &SourceTreeError{Root: root}
-	}
-	// 0o700, owner-only, like every file this package creates: dir holds a log
-	// that can carry a dev server's tokens and auth headers.
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	if err := writeGitignore(dir); err != nil {
-		return nil, err
-	}
-	lock, err := acquire(dir)
+	lock, err := LockDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +249,7 @@ func (w *Writer) Close() error {
 		// The lock file's own close error is ignored: there is nothing to
 		// act on, and the kernel releases the flock when the descriptor
 		// closes regardless of whether Close itself reports an error.
-		w.lock.Close()
+		w.lock()
 		w.lock = nil
 	}
 	return err

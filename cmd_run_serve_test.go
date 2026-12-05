@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
@@ -230,9 +229,9 @@ func TestRunWarnsOnOtherRunsOneShot(t *testing.T) {
 }
 
 // v1Data writes e's data folder as schema 1 left it: a record of today in
-// loghorn.duckdb and one of yesterday's in an archive, marked imported when
-// imported is set. It returns the archive's path.
-func (e serveEnv) v1Data(t *testing.T, imported bool) string {
+// loghorn.duckdb and one of yesterday's in an archive. It returns the
+// archive's path.
+func (e serveEnv) v1Data(t *testing.T) string {
 	t.Helper()
 	now, y := time.Now(), time.Now().AddDate(0, 0, -1)
 	row := func(at time.Time) duckstoretest.V1Row {
@@ -242,11 +241,6 @@ func (e serveEnv) v1Data(t *testing.T, imported bool) string {
 	if err := duckstoretest.WriteV1(e.data, []duckstoretest.V1Row{row(now)}, map[time.Time][]duckstoretest.V1Row{y: {row(y)}}); err != nil {
 		t.Fatal(err)
 	}
-	if imported {
-		if err := os.WriteFile(filepath.Join(e.data, duckstore.ImportedFile), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return duckstoretest.ArchivePath(e.data, y)
 }
 
@@ -255,7 +249,7 @@ func (e serveEnv) v1Data(t *testing.T, imported bool) string {
 func TestRunServeMigratesBeforeChild(t *testing.T) {
 	e := newServeEnv(t)
 	e.userPorts(t, freePort(t), freePort(t), freePort(t))
-	e.v1Data(t, true)
+	e.v1Data(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := e.cmd(t, ctx, "run", "-serve", "--", "sh", "-c", "echo child-started")
@@ -281,7 +275,7 @@ func TestRunServeMigratesBeforeChild(t *testing.T) {
 func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
 	e := newServeEnv(t)
 	e.userPorts(t, freePort(t), freePort(t), freePort(t))
-	arch := e.v1Data(t, true)
+	arch := e.v1Data(t)
 	if err := duckstoretest.StampArchive(arch, 3); err != nil {
 		t.Fatal(err)
 	}

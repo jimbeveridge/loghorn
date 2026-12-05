@@ -95,9 +95,9 @@ or has not yet answered.
 - **Consequences:** `serve` can take the same layout over later. Queries
   spanning days read several files.
 
-## D-007 Text files stay the source of truth; no ingestion changes
+## D-007 Text files stay the source of truth; no ingestion changes (superseded by D-036)
 
-- **Date:** 2026-11-23 · **Status:** Accepted (provisional) · **Decided by:** Claude
+- **Date:** 2026-11-23 · **Status:** Superseded by D-036 (serve writes no text logs); was Accepted (provisional) · **Decided by:** Claude
 - **Decision:** `loghorn.log` and `loghorn.traces.jsonl` keep being
   written. Records enter DuckDB where they enter the in-memory store today
   (`store.Add`), not in the OTLP receiver. DuckDB can be rebuilt from the
@@ -361,9 +361,9 @@ or has not yet answered.
 - **Would supersede:** D-006. The default stays in `.loghorn/` until the
   user-local location is decided (spec open question).
 
-## D-027 v2: the files hold the records after a one-time import (adopted under D-030)
+## D-027 v2: the files hold the records after a one-time import (adopted under D-030; superseded by D-036)
 
-- **Date:** 2026-11-24, mark updated 2026-11-27 · **Status:** Accepted: adopted with D-030 on this branch (2026-11-25), for Jim's review. Was Proposed (v2) · **Decided by:** Claude
+- **Date:** 2026-11-24, mark updated 2026-11-27 · **Status:** Superseded by D-036 (no text to import; the mark is retired by a one-time upgrade). Was Accepted: adopted with D-030 on this branch (2026-11-25), for Jim's review. Was Proposed (v2) · **Decided by:** Claude
 - **Decision:** When `loghorn serve` opens files that lack the `imported`
   mark, it clears them (and the archive), imports the retained days'
   text, and marks them. After that the files are read, never rebuilt.
@@ -577,6 +577,33 @@ or has not yet answered.
   13 built-ins over 900,000 spans, under the 500 ms target. The page opens
   on every record of the mode with nothing selected; the URL names the open
   favorite as `fav=<scope>:<id>`. An old link's `stream` is ignored.
+
+## D-036 serve writes no text logs; DuckDB and Parquet hold the records
+
+- **Date:** 2026-12-05 · **Status:** Accepted · **Decided by:** Jim, in
+  the archive retention design (`docs/superpowers/specs/2026-12-05-archive-retention-design.md`)
+- **Decision:** serve stops writing `loghorn.log` and
+  `loghorn.traces.jsonl`: every record goes to the store only. serve still
+  takes the data folder's lock, refuses a folder in loghorn's source tree
+  and writes its `.gitignore` (`logfile.LockDir`). Every `store.Open` runs
+  `duckstore.Migrate` (a no-op on current files), then opens, archives and
+  indexes; there is no text import and no import mark. A folder an earlier
+  serve left text logs in is upgraded once (`store.upgradeText`): marked
+  imported, the text is deleted; unmarked, it is imported one last time
+  into a fresh store, then deleted. Records skipped past the writer's
+  queue, or kept in memory after a failed write, are lost, and the
+  warnings say so. When DuckDB can't open, serve keeps records in an empty
+  memory store for the session.
+- **Why:** The text logs doubled the disk use and their 3-day retention
+  capped how long the archive could matter; since D-027 the files, not the
+  text, are what serve reads. Archive retention (keep-days, a size cap)
+  needs one copy of the records to manage.
+- **Supersedes:** D-007, D-027.
+- **Consequences:** A crash loses the records still in the writer's queue
+  (not yet in DuckDB), where before the next start re-imported them from
+  text. The upgrade code lives in one file and can go one release later.
+  `loghorn run`'s incoming spool (serve down) still writes text, which
+  serve adopts into the store.
 
 ---
 

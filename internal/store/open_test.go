@@ -82,6 +82,7 @@ func TestFirstOpenImportsTextOnce(t *testing.T) {
 	}
 	ids := seqs(w.s)
 	w.s.Close()
+	noText(t, dir)
 	again := openStore(t, dir, ModeLive)
 	defer again.s.Close()
 	if n := total(again.s); n != 6 {
@@ -104,9 +105,33 @@ func seqs(s *Store) []int {
 	return out
 }
 
-// TestInterruptedImportIsRedone: files without the imported mark hold a
-// partial import, which is thrown away and done again.
-func TestInterruptedImportIsRedone(t *testing.T) {
+// noText fails unless dir holds no text logs and no import mark.
+func noText(t *testing.T, dir string) {
+	t.Helper()
+	for _, n := range []string{"loghorn.log", "loghorn-2026-11-22.log", "loghorn-2026-11-21.log", "loghorn.traces.jsonl", importedMark} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			t.Errorf("%s is still there", n)
+		}
+	}
+}
+
+// messages counts each record's message.
+func messages(s *Store) map[string]int {
+	m := map[string]int{}
+	for _, r := range s.Records() {
+		msg, ok := r.Fields["message"]
+		if !ok {
+			msg = r.Fields["name"] // a span
+		}
+		m[fmt.Sprint(msg)]++
+	}
+	return m
+}
+
+// TestUpgradeTextUnmarked: files without the imported mark hold a partial
+// import, which is thrown away and done again from the text one last time;
+// then the text goes.
+func TestUpgradeTextUnmarked(t *testing.T) {
 	dir := textDir(t)
 	e, err := duckstore.OpenFiles(config.Input{}, nil, duckstore.FileOptions{Dir: dir})
 	if err != nil {
@@ -116,8 +141,56 @@ func TestInterruptedImportIsRedone(t *testing.T) {
 	e.Close()
 	w := openStore(t, dir, ModeLive)
 	defer w.s.Close()
-	if n := total(w.s); n != 6 {
-		t.Errorf("records = %d, want the 6 in the text", n)
+	want := map[string]int{"m1": 1, "m2": 1, "m3": 1, "m4": 1, "m5": 1, "q": 1}
+	if got := messages(w.s); !reflect.DeepEqual(got, want) {
+		t.Errorf("records = %v, want the text's, each once: %v", got, want)
+	}
+	noText(t, dir)
+}
+
+// TestUpgradeTextMarked: files marked imported already hold the text's
+// records: the text is deleted, nothing is imported again, and the mark goes.
+func TestUpgradeTextMarked(t *testing.T) {
+	dir := textDir(t)
+	openStore(t, dir, ModeLive).s.Close() // imports the text, deletes it
+	textAgain := textDir(t)
+	entries, _ := os.ReadDir(textAgain)
+	for _, en := range entries {
+		b, err := os.ReadFile(filepath.Join(textAgain, en.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, _ := en.Info()
+		writeText(t, dir, en.Name(), fi.ModTime(), strings.TrimSuffix(string(b), "\n"))
+	}
+	markImported(t, dir)
+	w := openStore(t, dir, ModeLive)
+	defer w.s.Close()
+	want := map[string]int{"m1": 1, "m2": 1, "m3": 1, "m4": 1, "m5": 1, "q": 1}
+	if got := messages(w.s); !reflect.DeepEqual(got, want) {
+		t.Errorf("records = %v, want %v", got, want)
+	}
+	noText(t, dir)
+}
+
+// TestOpenNoTextImport: with no text logs, an open leaves the stored
+// records alone, though nothing marks them imported.
+func TestOpenNoTextImport(t *testing.T) {
+	dir := t.TempDir()
+	e, err := duckstore.OpenFiles(config.Input{}, nil, duckstore.FileOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := logRecord(t, logLine(1, dayNow))
+	r.Seq = DayNumber(dayNow)<<32 + 1
+	e.Add(r)
+	e.Close()
+	for range 2 {
+		w := openStore(t, dir, ModeLive)
+		if got := messages(w.s); !reflect.DeepEqual(got, map[string]int{"m1": 1}) {
+			t.Errorf("records = %v, want the stored m1", got)
+		}
+		w.s.Close()
 	}
 }
 
@@ -196,18 +269,24 @@ func TestWriterArchivesClosedDays(t *testing.T) {
 	}
 }
 
-// TestPartialImportIsNotMarked: a day whose text can't be read leaves the
-// files unmarked, so the next writer imports again (review: Important 3).
+// TestPartialImportIsNotMarked: a day whose text can't be read fails the
+// open and keeps the text, unmarked, so the next writer imports again
+// (review: Important 3).
 func TestPartialImportIsNotMarked(t *testing.T) {
 	dir := textDir(t)
 	y := filepath.Join(dir, "loghorn-2026-11-22.log")
 	if err := os.Chmod(y, 0); err != nil {
 		t.Fatal(err)
 	}
-	w := openStore(t, dir, ModeLive)
-	w.s.Close()
-	if _, err := os.Stat(filepath.Join(dir, duckstore.ImportedFile)); err == nil {
+	if s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}}); err == nil {
+		s.Close()
+		t.Fatal("a partial import opened")
+	}
+	if _, err := os.Stat(filepath.Join(dir, importedMark)); err == nil {
 		t.Error("a partial import was marked complete")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "loghorn.log")); err != nil {
+		t.Errorf("a partial import deleted the text: %v", err)
 	}
 	os.Chmod(y, 0o600)
 	again := openStore(t, dir, ModeLive)
@@ -215,42 +294,7 @@ func TestPartialImportIsNotMarked(t *testing.T) {
 	if n := total(again.s); n != 6 {
 		t.Errorf("after the retry: %d records, want 6", n)
 	}
-}
-
-// TestImportedMarkClearedWhileOpen: the mark is cleared when the files are
-// opened and set again only by a clean Close. A crash leaves it cleared,
-// and so does an open that fails, after which serve keeps that session's
-// records in memory and text only: the next open imports them from the
-// text (review §1.3).
-func TestImportedMarkClearedWhileOpen(t *testing.T) {
-	dir := textDir(t)
-	mark := filepath.Join(dir, duckstore.ImportedFile)
-	w := openStore(t, dir, ModeLive)
-	if _, err := os.Stat(mark); err == nil {
-		t.Error("files marked complete while open")
-	}
-	w.s.Close()
-	if _, err := os.Stat(mark); err != nil {
-		t.Fatalf("a clean close left no mark: %v", err)
-	}
-	db := filepath.Join(dir, duckstore.FileName)
-	if err := os.Chmod(db, 0); err != nil {
-		t.Fatal(err)
-	}
-	if s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}}); err == nil {
-		s.Close()
-		t.Fatal("opened an unreadable database file")
-	}
-	if _, err := os.Stat(mark); err == nil {
-		t.Error("a failed open left the mark")
-	}
-	os.Chmod(db, 0o600)
-	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Minute), logLine(6, dayNow)) // written during the session in memory
-	again := openStore(t, dir, ModeLive)
-	defer again.s.Close()
-	if n := total(again.s); n != 7 {
-		t.Errorf("after the failed open: %d records, want the 7 in the text", n)
-	}
+	noText(t, dir)
 }
 
 // TestIDsAfterTheClockStepsBack: records stored for a later day while the
@@ -297,17 +341,16 @@ func v1Folder(t *testing.T, dir string) {
 
 func markImported(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, duckstore.ImportedFile), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, importedMark), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// TestOpenMigratesImportedFiles: files marked imported are migrated, not
-// thrown away, before they are opened; Progress gets the upgrade's lines.
-func TestOpenMigratesImportedFiles(t *testing.T) {
+// TestOpenMigratesStoredFiles: stored files are migrated, not thrown away,
+// before they are opened; Progress gets the upgrade's lines.
+func TestOpenMigratesStoredFiles(t *testing.T) {
 	dir := t.TempDir()
 	v1Folder(t, dir)
-	markImported(t, dir)
 	var progress strings.Builder
 	s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow },
 		Warn: func(string) {}, Progress: &progress})
@@ -359,19 +402,19 @@ func TestOpenClearsStaleUnimported(t *testing.T) {
 	}
 }
 
-// TestOpenRefusesNewer: a file from a newer loghorn fails the open, marked
-// imported or not, and nothing is removed.
+// TestOpenRefusesNewer: a file from a newer loghorn fails the open, with
+// unimported text logs beside it or not, and nothing is removed.
 func TestOpenRefusesNewer(t *testing.T) {
-	for _, marked := range []bool{true, false} {
-		t.Run(fmt.Sprint("marked=", marked), func(t *testing.T) {
+	for _, text := range []bool{true, false} {
+		t.Run(fmt.Sprint("text=", text), func(t *testing.T) {
 			dir := t.TempDir()
+			if text {
+				dir = textDir(t)
+			}
 			v1Folder(t, dir)
 			arch := duckstoretest.ArchivePath(dir, dayNow.AddDate(0, 0, -1))
 			if err := duckstoretest.StampArchive(arch, 3); err != nil {
 				t.Fatal(err)
-			}
-			if marked {
-				markImported(t, dir)
 			}
 			_, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}})
 			var ne *duckstore.NewerSchemaError
@@ -379,8 +422,8 @@ func TestOpenRefusesNewer(t *testing.T) {
 				t.Fatalf("err = %v, want a *NewerSchemaError", err)
 			}
 			paths := []string{arch, filepath.Join(dir, duckstore.FileName)}
-			if marked {
-				paths = append(paths, filepath.Join(dir, duckstore.ImportedFile))
+			if text {
+				paths = append(paths, filepath.Join(dir, "loghorn.log"))
 			}
 			for _, p := range paths {
 				if _, err := os.Stat(p); err != nil {

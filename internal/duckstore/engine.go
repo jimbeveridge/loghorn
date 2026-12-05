@@ -25,7 +25,7 @@ import (
 
 const (
 	// MaxQueue bounds the records waiting to be written; past it, live
-	// records are skipped for DuckDB (their text log keeps them).
+	// records are skipped, and lost.
 	MaxQueue = 200_000
 	// maxBatch caps the records written in one batch.
 	maxBatch = 20_000
@@ -64,17 +64,16 @@ type Engine struct {
 	wdone     chan struct{}
 	maxQueue  int  // MaxQueue, unless SetMaxQueue changed it
 	overflow  bool // the queue overflowed (warned once)
-	skipped   int  // records skipped for DuckDB this run
+	skipped   int  // records skipped for DuckDB this run, and lost
 
 	// Writer state: touched with wmu held (the writer goroutine, Archive,
-	// MarkComplete, Failed), or before the writer starts and after it stops.
-	wmu      sync.Mutex
-	parts    []*part      // every records table: memory, then the file's
-	dest     *part        // the table new records go to
-	mem      *part        // the in-memory table
-	files    *FileOptions // nil: memory only
-	failed   bool         // a file write failed: the rest goes to memory
-	complete bool         // the files hold every record from text (MarkComplete)
+	// Failed), or before the writer starts and after it stops.
+	wmu    sync.Mutex
+	parts  []*part      // every records table: memory, then the file's
+	dest   *part        // the table new records go to
+	mem    *part        // the in-memory table
+	files  *FileOptions // nil: memory only
+	failed bool         // a file write failed: the rest goes to memory
 	// failWrites and failArchive make file writes and archive checks fail
 	// (tests).
 	failWrites, failArchive bool
@@ -222,12 +221,13 @@ func (e *Engine) QueryContext(ctx context.Context, q string, args ...any) (*sql.
 func (e *Engine) Version() uint64 { return e.version.Load() }
 
 // Add queues r for writing; r.Seq is its _id. It never blocks on DuckDB:
-// past the queue bound the record is skipped for DuckDB (live input, whose
-// text log keeps it) and counted (see closeFiles).
+// past the queue bound the record is skipped, and so lost, and counted (see
+// closeFiles).
 func (e *Engine) Add(r record.Record) { e.add(r, false) }
 
-// AddWait is Add for input with no text log behind it (replays, loading
-// text): when the queue is full it waits for room instead of skipping.
+// AddWait is Add for input that must not be lost (replays, the one-time
+// import of old text logs): when the queue is full it waits for room instead
+// of skipping.
 func (e *Engine) AddWait(r record.Record) { e.add(r, true) }
 
 func (e *Engine) add(r record.Record, wait bool) {
@@ -246,7 +246,7 @@ func (e *Engine) add(r record.Record, wait bool) {
 		e.skipped++
 		if !e.overflow {
 			e.overflow = true
-			e.warn("loghorn: DuckDB writer is behind; skipping records for DuckDB (the text log keeps them)")
+			e.warn("loghorn: DuckDB writer is behind; records past its queue are skipped and lost")
 		}
 		return
 	}

@@ -137,7 +137,7 @@ func (s *Store) Add(r record.Record, received time.Time) {
 const liveDay = -1
 
 // add is Add with the id's day given; wait makes it wait for room in the
-// writer's queue rather than skip (input with no text log behind it).
+// writer's queue rather than skip (input that must not be lost: replays, the text upgrade).
 func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 	put := s.e.Add
 	if wait {

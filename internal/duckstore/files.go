@@ -140,42 +140,9 @@ func (e *Engine) createTables(p *part) error {
 	return err
 }
 
-// ImportedFile, beside the database file, marks files that hold every
-// record the retained days' text holds. It is a file of its own, not a row
-// in loghorn.duckdb, so it can be cleared when that file can't be written.
-const ImportedFile = FileName + ".imported"
-
-// Imported reports whether dir's files are marked as holding every record,
-// leaving the mark (see TakeImported).
-func Imported(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, ImportedFile))
-	return err == nil
-}
-
-// TakeImported reports whether dir's files are marked as holding every
-// record, and clears the mark. Until a clean Close sets it again, a crash,
-// a failed write or a session kept in memory leaves it cleared, so the next
-// open imports the text again. A mark that can't be cleared counts as unset.
-func TakeImported(dir string) bool {
-	path := filepath.Join(dir, ImportedFile)
-	if _, err := os.Stat(path); err != nil {
-		return false
-	}
-	return os.Remove(path) == nil
-}
-
-// MarkComplete says the files hold every record from text, so a clean Close
-// marks them (see TakeImported).
-func (e *Engine) MarkComplete() {
-	e.wmu.Lock()
-	e.complete = true
-	e.wmu.Unlock()
-}
-
 // closeFiles checkpoints the database file at Close, so the next open
-// needn't replay its write-ahead log, and marks complete files as imported.
-// Records this run kept out of the file (a full queue, a failed write)
-// leave them unmarked, so the next open imports them again from text.
+// needn't replay its write-ahead log, and reports the records this run
+// skipped (a full queue, DuckDB failing): they are lost.
 func (e *Engine) closeFiles() error {
 	if e.files == nil {
 		return nil
@@ -185,15 +152,12 @@ func (e *Engine) closeFiles() error {
 	skipped := e.skipped
 	e.mu.Unlock()
 	if skipped > 0 {
-		e.warn(fmt.Sprintf("loghorn: DuckDB skipped %d records this run; loghorn serve imports them again from the text logs when it next starts", skipped))
+		e.warn(fmt.Sprintf("loghorn: DuckDB skipped %d records this run; they are lost", skipped))
 	}
 	for _, p := range e.parts {
 		if p.file {
 			errs = append(errs, e.exec("CHECKPOINT "+ident(p.alias)))
 		}
-	}
-	if e.complete && skipped == 0 && !e.failed && errors.Join(errs...) == nil {
-		errs = append(errs, os.WriteFile(filepath.Join(e.files.Dir, ImportedFile), nil, 0o600))
 	}
 	return errors.Join(errs...)
 }

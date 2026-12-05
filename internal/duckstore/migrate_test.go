@@ -481,54 +481,6 @@ func TestReadMigrating(t *testing.T) {
 	}
 }
 
-func TestClearStale(t *testing.T) {
-	stored := func(dir string) []string {
-		var out []string
-		for p := range snapshot(t, dir) {
-			out = append(out, filepath.Base(p))
-		}
-		slices.Sort(out)
-		return out
-	}
-	t.Run("stale", func(t *testing.T) {
-		dir := t.TempDir()
-		writeV1Folder(t, dir)
-		os.WriteFile(filepath.Join(dir, ImportedFile), nil, 0o600)
-		os.WriteFile(filepath.Join(dir, FileName+".wal"), nil, 0o600)
-		os.WriteFile(filepath.Join(dir, "keep.jsonl"), nil, 0o600)
-		if err := clearStale(dir, toV); err != nil {
-			t.Fatal(err)
-		}
-		if got := stored(dir); !slices.Equal(got, []string{"keep.jsonl"}) {
-			t.Errorf("left %v", got)
-		}
-	})
-	t.Run("newer", func(t *testing.T) {
-		dir := t.TempDir()
-		archives := writeV1Folder(t, dir)
-		setArchiveVersion(t, archives[2], toV+1)
-		before := stored(dir)
-		var ne *NewerSchemaError
-		if err := clearStale(dir, toV); !errors.As(err, &ne) || ne.File != archives[2] {
-			t.Errorf("error %v, want a NewerSchemaError", err)
-		}
-		if got := stored(dir); !slices.Equal(got, before) {
-			t.Errorf("left %v, want %v", got, before)
-		}
-	})
-	t.Run("current", func(t *testing.T) {
-		dir := t.TempDir()
-		writeV1Folder(t, dir)
-		before := stored(dir)
-		if err := ClearStale(dir); err != nil {
-			t.Fatal(err)
-		}
-		if got := stored(dir); !slices.Equal(got, before) {
-			t.Errorf("left %v, want %v", got, before)
-		}
-	})
-}
-
 // A crash while the store created its DuckDB file leaves a file without
 // tables. It holds nothing, so it is never migrated, and the next open
 // creates its tables and stamps it.
@@ -547,9 +499,6 @@ func TestMigrateSkipsFileWithoutTables(t *testing.T) {
 	var out bytes.Buffer
 	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, &out)); err != nil || out.Len() > 0 {
 		t.Fatalf("migrate: %v, %q", err, out.String())
-	}
-	if err := clearStale(dir, toV); err != nil {
-		t.Fatal(err)
 	}
 	openFiles(t, dir, nil).Close()
 	if v := versions(t, dir)[FileName]; v != SchemaVersion {

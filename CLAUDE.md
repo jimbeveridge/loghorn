@@ -7,18 +7,19 @@
   receiver) **before** launching the child command. `os.Exit` skips deferred
   cleanup, and the child runs in its own process group, so an exit after
   launch leaves it running.
-- `serve` (`internal/serve`): take the data folder's lock, then open the
-  store (which may import the text files first), then bind the socket and
-  both ports, and only then serve. Consequence: serve is unreachable while
-  the import runs, so clients see no socket until it ends.
-- `store.Open` brings the stored files to the current schema before the
-  engine opens them: files marked imported are migrated
-  (`duckstore.Migrate`, progress on serve's log); unmarked ones, about to be
-  rebuilt from text, are removed when stale (`duckstore.ClearStale`). A
-  newer-schema file or a failed migration (`store.SchemaFailure`) fails
-  serve's start and keeps the import mark, so the next start resumes; any
-  other store failure keeps the memory fallback. In `run -serve` this all
-  happens in `startOneShot`, before the child.
+- `serve` (`internal/serve`): take the data folder's lock
+  (`logfile.LockDir`; serve writes no text logs), then open the store, then
+  bind the socket and both ports, and only then serve. Consequence: serve
+  is unreachable while the store opens (an upgrade can take a while), so
+  clients see no socket until it ends.
+- `store.Open` (`openWriter`): `upgradeText` (one-time: deletes text logs
+  an earlier serve left, importing them first when the store isn't marked
+  imported) → `duckstore.Migrate` (always; progress on serve's log) →
+  `OpenFiles` → `Archive` → `ensureInstances` → `ready`. A newer-schema file
+  or a failed migration (`store.SchemaFailure`) fails serve's start, so the
+  next start resumes; any other store failure keeps the memory fallback (an
+  empty store, for that session only). In `run -serve` this all happens in
+  `startOneShot`, before the child.
 - While a migration runs, `loghorn.migrating` in the data folder (fresh for
   two minutes, `duckstore.ReadMigrating`) is how clients that find no socket
   tell "upgrading" from "not running" (`downMessage` in `cmd_run.go`).
@@ -138,8 +139,8 @@
   must use `navState(crumb, push)` for the state and call `syncNav()` after
   any show, hide or URL write, or the breadcrumb, back labels and sidebar
   lock go stale. Close through `nav.back()`, never `history.back()` directly.
-- The demo loads spans with `-spans FILE` (lines as in serve's
-  `loghorn.traces.jsonl`).
+- The demo loads spans with `-spans FILE` (one span JSON per line, as
+  `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the
   group key's text: a timestamp group sorts by its RFC 3339 string, not by
   time.

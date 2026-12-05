@@ -72,10 +72,46 @@ func waitFile(t *testing.T, path string, want ...string) string {
 	}
 }
 
-// waitLog waits for serve's loghorn.log to contain every want.
+// stored is what the running serve has stored: the raw lines of its logs,
+// then of its spans, one per line, as /api/sql answers them.
+func (e serveEnv) stored(t *testing.T) string {
+	t.Helper()
+	var out strings.Builder
+	for _, q := range []string{"SELECT raw FROM logs ORDER BY seq", "SELECT raw FROM spans ORDER BY seq"} {
+		body, _ := json.Marshal(map[string]any{"sql": q, "limit": 10000})
+		resp, err := sock.Client(e.socket).Post("http://loghorn/api/sql", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("/api/sql %q: %d %s", q, resp.StatusCode, b)
+		}
+		out.Write(b)
+	}
+	return out.String()
+}
+
+// waitLog waits up to 5 s for what serve stored to contain every want, and
+// returns it.
 func (e serveEnv) waitLog(t *testing.T, want ...string) string {
 	t.Helper()
-	return waitFile(t, filepath.Join(e.data, "loghorn.log"), want...)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s := e.stored(t)
+		ok := true
+		for _, w := range want {
+			ok = ok && strings.Contains(s, w)
+		}
+		if ok {
+			return s
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve's records lack some of %q:\n%s", want, s)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func TestRunRecordsToServe(t *testing.T) {
@@ -100,10 +136,9 @@ func TestRunChildOTLPReachesServe(t *testing.T) {
 	if r.code != 3 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
-	log := e.waitLog(t, "hello otel", "plain before", "plain after", `"message":"before"`)
-	waitFile(t, filepath.Join(e.data, "loghorn.traces.jsonl"), "e2e.span")
+	log := e.waitLog(t, "hello otel", "plain before", "plain after", `"message":"before"`, "e2e.span")
 	time.Sleep(300 * time.Millisecond)
-	if log = readFile(t, filepath.Join(e.data, "loghorn.log")); strings.Contains(log, `"message":"after"`) {
+	if log = e.stored(t); strings.Contains(log, `"message":"after"`) {
 		t.Fatalf("a JSON stdout line was stored after the child's own OTLP arrived:\n%s", log)
 	}
 }
@@ -115,10 +150,9 @@ func TestRunGRPCChildOTLPReachesServe(t *testing.T) {
 	if r.code != 3 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
-	log := e.waitLog(t, "hello otel", "plain before", "plain after", `"message":"before"`)
-	waitFile(t, filepath.Join(e.data, "loghorn.traces.jsonl"), "e2e.span")
+	log := e.waitLog(t, "hello otel", "plain before", "plain after", `"message":"before"`, "e2e.span")
 	time.Sleep(300 * time.Millisecond)
-	if log = readFile(t, filepath.Join(e.data, "loghorn.log")); strings.Contains(log, `"message":"after"`) {
+	if log = e.stored(t); strings.Contains(log, `"message":"after"`) {
 		t.Fatalf("a JSON stdout line was stored after the child's own OTLP arrived:\n%s", log)
 	}
 }
