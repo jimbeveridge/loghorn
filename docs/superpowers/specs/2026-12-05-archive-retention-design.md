@@ -61,16 +61,23 @@ were settled in conversation).
   (`loghorn.log`, `loghorn-*.log`, `loghorn.traces.jsonl`,
   `loghorn-*.traces.jsonl`):
   - marked imported: the store has them; delete the text files.
-  - not marked: run the old path one last time (remove the store and
-    archive, import the text days, mark), then delete the text files.
+  - not marked: run the old path one last time, then delete the text
+    files. As built, it keeps the archive days the text no longer holds
+    (the text keeps 3 days, the archive up to keep-days): Migrate, archive
+    the closed days, remove the DuckDB file and only the archives of the
+    days the text holds, import those days, mark. The DuckDB file's
+    `_fields` tallies of the older days go with it.
   Keep this upgrade code in one file (`internal/store/upgrade_text.go`) with a
   comment that it can go after one release. It is the only remaining user of
   the text importer in `store`.
 - **Skipped records are lost.** Past the queue bound a live record is still
   skipped, now counted as lost: the warnings in `engine.go`/`closeFiles` say
-  "lost" and no longer mention importing from text.
+  "lost" and no longer mention importing from text. A spooled run being
+  adopted is not live: its records wait for room (`Store.AddWait`), since
+  its folder is deleted once adopted.
 - **DuckDB can't open** (not a schema failure): serve keeps records in memory
-  for this session, with no preload (`preload` goes), and says so.
+  for this session, with no preload (`preload` goes), and says so. It adopts
+  no spooled run then: the folders stay for the next serve.
 - `store.KeepDays` goes; `logfile.keepDays` (3) stays and now governs only
   spool folders' own files.
 - README: the data-folder paragraph loses the text files and gains
@@ -105,7 +112,14 @@ records-<first>[_<last>][.<producer>].g<gen>.parquet
 Every change to the archive is a **commit**: a set N of new files (maybe
 empty) that replaces a set R of existing files (maybe empty) and, for an
 export, the day's hot rows. Each file in N carries kv metadata
-`loghorn.commit` = `{"gen":g,"files":[N names],"replaces":[R names]}`.
+`loghorn.commit` = `{"gen":g,"files":[N names],"replaces":[R names]}`, as
+provenance only: recovery reads the journal below, and nothing else reads
+the kv except Migrate, which copies it when it rewrites a file.
+
+The commit's **journal** `duckdb-archive/commit-<gen>.json` holds the same
+meta plus `Published`. It is written (tmp, rename) before step 2, rewritten
+with `Published` true once every file of N is renamed, and removed after
+step 4 only when every file of R is gone and the dir fsync succeeded.
 
 The writer, holding `wmu`:
 
@@ -118,13 +132,20 @@ The writer, holding `wmu`:
 Readers only see the archive through the views, which change only in step 3,
 so a query sees either R (+ hot rows) or N, never both.
 
-**Recovery** (`listArchives` on the writer, at open): `.tmp` files are
-removed, as now. Files are grouped by their commit gen:
+**Recovery** (`recoverCommits`, at open): `.tmp` files are removed, as
+now. Then each journal left behind:
 
-- **incomplete** commit (a member of its `files` missing): its present
-  members are deleted. R is still whole, because R is deleted only after
-  every member of N is published.
-- **complete** commit whose `replaces` files still exist: those are deleted.
+- **unpublished** (not every file of N was renamed) and a member of N
+  missing: the commit is undone: its present members are deleted. R is
+  still whole, because R is deleted only after every member of N is
+  published.
+- **published**, or unpublished with every member of N present: the
+  commit is finished: its `replaces` files that still exist are deleted.
+
+Then the journal is removed (kept when a delete fails; an unreadable
+journal fails the open, with its path, rather than guess). Completeness is
+never judged from which files exist: a file of a complete commit can later
+be replaced by a merge or evicted by the cap.
 
 Then the hot overlap rule applies as today: archive rows whose `_id` is
 still in a hot table are left out of the view (`archiveSelects`), and the
@@ -182,7 +203,7 @@ After merge, in `archive()`, if `ArchiveCap > 0` and the archive's total
 - Per producer: its producer files, oldest first; its newest is protected.
 - Loop: pick the producer with the most producer-file bytes that still has
   an unprotected file; evict its oldest (commit, N empty). Ties: by producer
-  name.
+  key (the name's 12 hex), which is deterministic.
 - No producer file evictable: evict the oldest shared file that is not the
   newest shared file.
 - Nothing evictable and still over: `warnOnce` "archive is N over its cap;
