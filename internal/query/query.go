@@ -94,6 +94,10 @@ type Query struct {
 	// Cell narrows any view to one heatmap cell, after the range, filters
 	// and search. It is not saved with a favorite.
 	Cell *HeatCell `json:"cell,omitempty" toml:"-"`
+	// Focus narrows the records to an app's instances and runs (see
+	// Resolve). It travels with a request and is not saved with a favorite;
+	// its App comes from the query's.
+	Focus *Focus `json:"focus,omitempty" toml:"-"`
 	// Format asks /api/query for an export format (csv, tsv, md, json,
 	// jsonl, yaml, toon, sql) instead of the page's JSON; "" means the
 	// page's JSON. It is not saved with a favorite.
@@ -304,6 +308,11 @@ func (q Query) validateExplore(s schema.Schema) error {
 	}
 	if q.Cell != nil {
 		if err := q.Cell.validate(); err != nil {
+			return err
+		}
+	}
+	if q.Focus != nil {
+		if err := q.Focus.Validate(); err != nil {
 			return err
 		}
 	}

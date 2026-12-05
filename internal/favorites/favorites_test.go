@@ -453,3 +453,40 @@ func TestWriteFormat(t *testing.T) {
 		t.Fatalf("app dir holds %v; want only queries.toml", ents)
 	}
 }
+
+func TestFavoriteDropsFocus(t *testing.T) {
+	b := newBook(t)
+	host := "laptop"
+	f := fav("Slow")
+	f.Query.Focus = &query.Focus{Constraints: map[query.Facet]*string{query.FacetHost: &host}, Run: query.RunAll}
+	l := mustCreate(t, b, "shop-api", ScopeApp, f)
+	if l.Query.Focus != nil {
+		t.Errorf("Create: Listed.Query.Focus = %+v; want nil", l.Query.Focus)
+	}
+	u, err := b.Update("shop-api", ScopeApp, l.ID, ScopeApp, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Query.Focus != nil {
+		t.Errorf("Update: Listed.Query.Focus = %+v; want nil", u.Query.Focus)
+	}
+	if f.Query.Focus == nil {
+		t.Error("Create cleared the caller's focus")
+	}
+	err = filepath.Walk(b.Base, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), "focus") || strings.Contains(string(data), "laptop") {
+			t.Errorf("%s keeps the focus:\n%s", p, data)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

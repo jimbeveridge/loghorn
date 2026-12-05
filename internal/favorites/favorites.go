@@ -381,6 +381,7 @@ func (b *Book) Create(app string, scope Scope, f Favorite) (Listed, error) {
 	}
 	f.ID = uniqueID(favs, Slug(f.Name))
 	f.Pin, f.Hidden = 0, false
+	f.Query.Focus = nil // a favorite never keeps a focus
 	if err := save(path, append(favs, f)); err != nil {
 		return Listed{}, err
 	}
@@ -418,6 +419,7 @@ func (b *Book) Update(app string, scope Scope, id string, to Scope, f Favorite) 
 		return Listed{}, ErrBuiltin // an override lives in the global file
 	}
 	next := Favorite{ID: id, Name: f.Name, Description: f.Description, Query: f.Query}
+	next.Query.Focus = nil // a favorite never keeps a focus
 	if i >= 0 {
 		next.Pin, next.Hidden = favs[i].Pin, favs[i].Hidden
 	}
