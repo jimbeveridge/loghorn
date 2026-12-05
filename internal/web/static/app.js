@@ -436,7 +436,7 @@ function applyQuery(q) {
   // An old link names the app "service" (read for one release); saveURL
   // then writes it back as app.
   state.app = typeof q.app === "string" ? q.app : typeof q.service === "string" ? q.service : "";
-  delete state.service;
+  delete state.service; // deliberate: keep through any service→app rename
   state.search = typeof q.search === "string" ? q.search : "";
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
@@ -1296,6 +1296,10 @@ async function deleteFav(f, confirmIt) {
 // openFavorite applies f's query: its mode, range, filters and saved
 // columns (else the columns follow the interval). The view stays unless f
 // names one. Under All an app favorite switches to its app.
+//
+// A stored favorite comes from Go, whose zero values (an empty sort field,
+// the default range) arrive as real values, and applyQuery takes them
+// literally. Treat each default here as unset before applying.
 async function openFavorite(f) {
   const q = JSON.parse(JSON.stringify(f.query || {}));
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range) };

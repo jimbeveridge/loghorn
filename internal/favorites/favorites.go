@@ -162,7 +162,8 @@ func indexOf(favs []Favorite, id string) int {
 // nameTaken reports whether a user favorite other than skipID has the
 // name, ignoring case. Built-in overrides don't count: built-in names may
 // repeat (Logs "Errors" and Spans "Errors"), and only global entries can
-// have a built-in's id (uniqueID never gives one out).
+// have a built-in's id (uniqueID never gives one out). Every write path
+// that checks names must go through here, so it skips built-in ids too.
 func nameTaken(favs []Favorite, name, skipID string) bool {
 	for _, f := range favs {
 		if _, bi := builtinByID(f.ID); bi {

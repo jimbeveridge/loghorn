@@ -75,6 +75,9 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 		where = " WHERE " + strings.Join(rc, " AND ")
 	}
 	rel, relArgs := b.Relation(src, "*", x.cols)
+	// `?` arguments bind in the order they appear in the SQL text, so the
+	// relation goes first in a WITH clause and its arguments lead; selecting
+	// FROM (rel) after the count list would put them out of order.
 	args := append(relArgs, x.args...)
 	rows, err := b.QueryContext(ctx, "WITH r AS ("+rel+") SELECT "+strings.Join(sel, ", ")+" FROM r"+where, args...)
 	if err != nil {

@@ -103,6 +103,11 @@ type Query struct {
 // UnmarshalJSON reads a Query, taking the old "service" key for App when
 // "app" is absent. The alias is kept for one release, for old links and
 // clients; Marshal writes only "app".
+//
+// Because Query has this method, a struct that embeds Query anonymously
+// promotes it: json.Unmarshal of the outer struct calls it, fills only the
+// Query, and drops the outer struct's own fields. Give an embedded Query a
+// field name, or decode the outer fields separately.
 func (q *Query) UnmarshalJSON(b []byte) error {
 	type plain Query
 	aux := struct {

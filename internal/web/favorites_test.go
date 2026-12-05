@@ -64,7 +64,9 @@ func find(ls []listedResp, scope, app, id string) (listedResp, bool) {
 	return listedResp{}, false
 }
 
-// send does a write and decodes a 200 answer into v (nil skips it).
+// send does a write and decodes a 200 answer into v (nil skips it). Pass a
+// fresh value each time: json.Unmarshal keeps fields the answer omits, so a
+// reused struct still shows the previous answer's values.
 func (f *fixture) send(t *testing.T, method, path, body string, v any) {
 	t.Helper()
 	code, b := f.do(t, method, path, body, "")

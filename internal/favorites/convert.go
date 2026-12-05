@@ -51,6 +51,10 @@ type v1Pins struct {
 // ensure converts the v1 favorites and pins in dir (the folder of app) if
 // they haven't been, and finishes a conversion that stopped before the
 // rename of pins.toml. The caller holds b.mu.
+//
+// list and Mark call ensure, so code here must use listRaw and the other
+// unlocked helpers, never list or Mark: those would recurse (and take b.mu
+// again).
 func (b *Book) ensure(dir, app string) error {
 	qPath := filepath.Join(dir, "queries.toml")
 	pPath := filepath.Join(dir, "pins.toml")
