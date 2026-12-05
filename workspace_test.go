@@ -1,14 +1,21 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/otlp"
+	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
 // gitRepo makes a git repository with one commit in a temp dir, on branch,
@@ -118,5 +125,193 @@ func TestRunIdentity(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("user identity: runIdentity = %+v\nwant %+v", got, want)
+	}
+}
+
+// fakeServe is a serve on a /tmp socket that answers /api/session (host
+// "laptop") and /api/focus/locate (echoing its parameters as the focus) and
+// records the locate requests' queries and the last /api/query body.
+type fakeServe struct {
+	path string
+	mu   sync.Mutex
+	loc  []url.Values
+	body string
+	// locateStatus, when not zero, is what locate answers instead.
+	locateStatus int
+}
+
+func newFakeServe(t *testing.T) *fakeServe {
+	t.Helper()
+	f := &fakeServe{path: sockPath(t)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(sock.Session{PID: 1, Port: 4380, OTLPPort: 4318, Host: "laptop"})
+	})
+	mux.HandleFunc("GET /api/focus/locate", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		f.mu.Lock()
+		f.loc = append(f.loc, q)
+		status := f.locateStatus
+		f.mu.Unlock()
+		if status != 0 {
+			http.Error(w, "no such endpoint", status)
+			return
+		}
+		focus := map[string]any{"host": q.Get("host"), "run": "this"}
+		u := "/?app=" + url.QueryEscape(q.Get("app")) + "&host=" + url.QueryEscape(q.Get("host"))
+		for _, k := range []string{"repo", "branch", "commit"} {
+			if q.Has(k) {
+				focus[k] = q.Get(k)
+				u += "&" + k + "=" + url.QueryEscape(q.Get(k))
+			}
+		}
+		u += "&run=this"
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"step": "branch", "app": q.Get("app"), "focus": focus, "candidates": []any{}, "url": u,
+		})
+	})
+	mux.HandleFunc("POST /api/query", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.body = string(b)
+		f.mu.Unlock()
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	ln, err := sock.Listen(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	return f
+}
+
+func (f *fakeServe) locates() []url.Values {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.loc)
+}
+
+func (f *fakeServe) queryBody() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.body
+}
+
+// namedRepo is gitRepo in a directory called name.
+func namedRepo(t *testing.T, name, branch string) string {
+	t.Helper()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(parent, name)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	gitIn(t, dir, "init", "-q", "-b", branch)
+	gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "first")
+	return dir
+}
+
+func repoFocusOf(t *testing.T, f *fakeServe, cwd string) (located, gitInfo, bool) {
+	t.Helper()
+	sess, err := sock.Probe(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, g, ok, err := repoFocus(sock.Client(f.path), "http://loghorn", sess, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l, g, ok
+}
+
+func TestRepoFocusBranch(t *testing.T) {
+	f := newFakeServe(t)
+	dir := namedRepo(t, "shop", "fix-bids")
+	gitIn(t, dir, "remote", "add", "origin", "https://user:secret@example.com/acme/shop.git")
+	l, _, ok := repoFocusOf(t, f, dir)
+	if !ok {
+		t.Fatal("not in git")
+	}
+	got := f.locates()
+	if len(got) != 1 {
+		t.Fatalf("locate requests: %v", got)
+	}
+	q := got[0]
+	if q.Get("repo") != "https://example.com/acme/shop.git" || q.Get("branch") != "fix-bids" || q.Get("host") != "laptop" || q.Get("app") != "shop" || q.Has("commit") {
+		t.Errorf("locate query %v", q)
+	}
+	if l.App != "shop" || l.Focus.App != "shop" || l.Step != "branch" || !strings.Contains(l.URL, "branch=fix-bids") {
+		t.Errorf("located %+v", l)
+	}
+}
+
+func TestRepoFocusNoOrigin(t *testing.T) {
+	f := newFakeServe(t)
+	repoFocusOf(t, f, namedRepo(t, "shop", "main"))
+	if q := f.locates()[0]; q.Has("repo") || q.Get("branch") != "main" {
+		t.Errorf("locate query %v", q)
+	}
+}
+
+func TestRepoFocusDetached(t *testing.T) {
+	f := newFakeServe(t)
+	dir := namedRepo(t, "shop", "main")
+	gitIn(t, dir, "checkout", "-q", "--detach")
+	_, g, _ := repoFocusOf(t, f, dir)
+	if q := f.locates()[0]; q.Has("branch") || q.Get("commit") != g.Commit || g.Commit == "" {
+		t.Errorf("locate query %v, commit %q", q, g.Commit)
+	}
+}
+
+func TestRepoFocusWorktree(t *testing.T) {
+	f := newFakeServe(t)
+	dir := namedRepo(t, "shop", "main")
+	wt := filepath.Join(filepath.Dir(dir), "shop-fix")
+	gitIn(t, dir, "worktree", "add", "-q", "-b", "fix-bids", wt)
+	_, g, _ := repoFocusOf(t, f, wt)
+	q := f.locates()[0]
+	if q.Get("branch") != "fix-bids" || q.Get("app") != "shop-fix" {
+		t.Errorf("locate query %v", q)
+	}
+	// The app is the service-prefix rule's name for that directory.
+	if q.Get("app") != filepath.Base(repoRoot(wt)) || g.Root != wt {
+		t.Errorf("app %q, repoRoot %q, toplevel %q", q.Get("app"), repoRoot(wt), g.Root)
+	}
+}
+
+func TestRepoFocusSubdir(t *testing.T) {
+	f := newFakeServe(t)
+	dir := namedRepo(t, "shop", "fix-bids")
+	sub := filepath.Join(dir, "sub", "dir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoFocusOf(t, f, dir)
+	repoFocusOf(t, f, sub)
+	got := f.locates()
+	if len(got) != 2 || got[0].Encode() != got[1].Encode() {
+		t.Errorf("locate queries differ: %v", got)
+	}
+}
+
+func TestRepoFocusOutsideGit(t *testing.T) {
+	f := newFakeServe(t)
+	dir, err := os.MkdirTemp("/tmp", "nogit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if _, _, ok := repoFocusOf(t, f, dir); ok {
+		t.Error("outside git: ok")
+	}
+	if n := len(f.locates()); n != 0 {
+		t.Errorf("%d locate requests", n)
 	}
 }

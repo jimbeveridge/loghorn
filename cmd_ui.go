@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/jimbeveridge/loghorn/internal/browser"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -12,6 +14,9 @@ const uiUsage = `Usage: loghorn ui [-print]
 
 Open the running serve's web explorer in your default browser. -print only
 prints its URL. Exits 1 when serve isn't running; it never starts serve.
+
+Inside a git repo it opens the page on that checkout: its app, this machine,
+this worktree, This run.
 `
 
 // openBrowser is browser.Open, replaceable in tests.
@@ -27,6 +32,13 @@ func cmdUI(args []string, env cliEnv) int {
 	if len(pos) > 0 {
 		return usageError(env, "ui takes no arguments")
 	}
+	cwd, _ := os.Getwd()
+	return runUI(*printOnly, env, cwd)
+}
+
+// runUI opens (or prints) the page for serve's socket. cwd is where the
+// command ran; "" skips the repo lookup.
+func runUI(printOnly bool, env cliEnv, cwd string) int {
 	path := sock.DefaultPath()
 	sess, err := sock.Probe(path)
 	if err != nil {
@@ -38,7 +50,16 @@ func cmdUI(args []string, env cliEnv) int {
 		return 1
 	}
 	u := sess.WebURL()
-	if *printOnly {
+	if cwd != "" {
+		l, _, inGit, err := repoFocus(sock.Client(path), "http://loghorn", sess, cwd)
+		switch {
+		case err != nil:
+			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); opening the page without a focus\n", cwd, err)
+		case inGit:
+			u += strings.TrimPrefix(l.URL, "/")
+		}
+	}
+	if printOnly {
 		fmt.Fprintln(env.stdout, u)
 		return 0
 	}

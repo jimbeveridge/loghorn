@@ -136,6 +136,7 @@ func TestStatusEnvUp(t *testing.T) {
 
 func TestUI(t *testing.T) {
 	s := inProcessServe(t)
+	t.Chdir(t.TempDir()) // outside git: no repo focus in the URL
 	var opened []string
 	old := openBrowser
 	t.Cleanup(func() { openBrowser = old })

@@ -1,0 +1,51 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+// uiRun runs ui -print against serve's socket at path, from cwd.
+func uiRun(t *testing.T, path, cwd string) (int, string, string) {
+	t.Helper()
+	t.Setenv("LOGHORN_SOCKET", path)
+	var out, errb bytes.Buffer
+	code := runUI(true, cliEnv{stdout: &out, stderr: &errb}, cwd)
+	return code, out.String(), errb.String()
+}
+
+func TestUIPrintInRepo(t *testing.T) {
+	f := newFakeServe(t)
+	dir := namedRepo(t, "shop", "fix-bids")
+	code, out, errs := uiRun(t, f.path, dir)
+	want := "http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids&run=this\n"
+	if code != 0 || out != want {
+		t.Errorf("exit %d, out %q, want %q; stderr %q", code, out, want, errs)
+	}
+}
+
+func TestUIPrintOutsideRepo(t *testing.T) {
+	f := newFakeServe(t)
+	code, out, _ := uiRun(t, f.path, t.TempDir()+"/../nogit-not-created")
+	if code != 0 || out != "http://127.0.0.1:4380/\n" || len(f.locates()) != 0 {
+		t.Errorf("exit %d, out %q, locates %v", code, out, f.locates())
+	}
+}
+
+func TestUILocateFailureFallsBack(t *testing.T) {
+	f := newFakeServe(t)
+	f.locateStatus = 404
+	code, out, errs := uiRun(t, f.path, namedRepo(t, "shop", "main"))
+	if code != 0 || out != "http://127.0.0.1:4380/\n" || !strings.Contains(errs, "without a focus") {
+		t.Errorf("exit %d, out %q, stderr %q", code, out, errs)
+	}
+}
+
+func TestUIServeDownInRepo(t *testing.T) {
+	path := noSocket()
+	code, out, errs := uiRun(t, path, namedRepo(t, "shop", "main"))
+	if code != 1 || out != "" || !strings.Contains(errs, downMessage(path)) {
+		t.Errorf("exit %d, out %q, stderr %q", code, out, errs)
+	}
+}

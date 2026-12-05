@@ -90,7 +90,8 @@ func cmdQuery(args []string, env cliEnv) int {
 	default:
 		o.url = pos[0]
 	}
-	return runQuery(o, queryEnv{stdin: env.stdin, stdout: env.stdout, stderr: env.stderr, socket: sock.DefaultPath()})
+	cwd, _ := os.Getwd()
+	return runQuery(o, queryEnv{stdin: env.stdin, stdout: env.stdout, stderr: env.stderr, socket: sock.DefaultPath(), cwd: cwd})
 }
 
 // queryEnv is what query reads and writes, injectable for tests. stdin is read
@@ -99,6 +100,8 @@ type queryEnv struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	socket         string
+	// cwd is where the command ran; "" never locates a focus.
+	cwd string
 }
 
 // maxURLArg bounds what @- and @file read.
@@ -213,20 +216,18 @@ func runQuery(o opts, env queryEnv) int {
 			q.Limit = o.limit
 		}
 	}
-	body, err := json.Marshal(q)
-	if err != nil {
-		return fail("%v", err)
-	}
 
-	client, endpoint, where := (*http.Client)(nil), "", ""
+	client, endpoint, where, base := (*http.Client)(nil), "", "", ""
+	var sess sock.Session
 	if viaSocket {
-		if _, err := sock.Probe(env.socket); err != nil {
+		sess, err = sock.Probe(env.socket)
+		if err != nil {
 			if errors.Is(err, sock.ErrNotRunning) {
 				return fail("%s", downMessage(env.socket))
 			}
 			return fail("%v", err)
 		}
-		client, endpoint, where = sock.Client(env.socket), "http://loghorn/api/query", "serve on "+env.socket
+		client, base, where = sock.Client(env.socket), "http://loghorn", "serve on "+env.socket
 	} else {
 		client = &http.Client{Transport: &http.Transport{
 			Proxy:                 nil,
@@ -234,7 +235,24 @@ func runQuery(o opts, env queryEnv) int {
 			DisableKeepAlives:     true,
 			ResponseHeaderTimeout: sock.ResponseTimeout,
 		}}
-		endpoint, where = "http://"+u.Host+"/api/query", u.Host
+		base, where = "http://"+u.Host, u.Host
+	}
+	endpoint = base + "/api/query"
+
+	// No focus from the URL or -focus: inside a git repo, open on that
+	// checkout's workspace, as ui does.
+	if q.Focus == nil && env.cwd != "" {
+		l, _, inGit, err := repoFocus(client, base, sess, env.cwd)
+		switch {
+		case err != nil:
+			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); querying without a focus\n", env.cwd, err)
+		case inGit:
+			q.Focus = &l.Focus
+		}
+	}
+	body, err := json.Marshal(q)
+	if err != nil {
+		return fail("%v", err)
 	}
 
 	return post(o, env, client, endpoint, where, body)

@@ -441,3 +441,39 @@ func TestDecodeQDefaultAll(t *testing.T) {
 		t.Errorf("range = %+v; want all to now", q.Range)
 	}
 }
+
+// TestQueryUsesRepoFocus: with no focus in the URL and no -focus, a query run
+// inside a repo carries the located focus; any given focus skips the lookup.
+func TestQueryUsesRepoFocus(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	f := newFakeServe(t)
+	dir := namedRepo(t, "shop", "fix-bids")
+	run := func(o opts, cwd string) cliResult {
+		t.Helper()
+		var out, errb bytes.Buffer
+		code := runQuery(o, queryEnv{stdin: strings.NewReader(""), stdout: &out, stderr: &errb, socket: f.path, cwd: cwd})
+		return cliResult{code, out.String(), errb.String()}
+	}
+	u := "/?q=" + url.QueryEscape(allQuery)
+	if r := run(opts{url: u}, dir); r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	if b := f.queryBody(); !strings.Contains(b, `"focus":{"host":"laptop","branch":"fix-bids","run":"this"}`) {
+		t.Errorf("located: request %s", b)
+	}
+	if n := len(f.locates()); n != 1 {
+		t.Fatalf("%d locate requests", n)
+	}
+	if r := run(opts{url: u + "&run=all"}, dir); r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	if r := run(opts{url: u, focus: "host=x,run=all"}, dir); r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	if n := len(f.locates()); n != 1 {
+		t.Errorf("a given focus still located: %d requests", n)
+	}
+	if r := run(opts{url: u}, ""); r.code != 0 || strings.Contains(f.queryBody(), `"focus"`) {
+		t.Errorf("no cwd: exit %d, request %s", r.code, f.queryBody())
+	}
+}
