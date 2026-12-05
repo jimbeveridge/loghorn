@@ -189,7 +189,8 @@ After merge, in `archive()`, if `ArchiveCap > 0` and the archive's total
   raise [serve] archive-cap".
 - An evicted producer file also deletes that producer's `_instances` rows
   with `app_key = app`, `service IS NOT DISTINCT FROM nullif(service, '')`
-  and `last_id < (last + 1) << 32`. `_fields` tallies stay (they are per app
+  `first_id >= first << 32` and `last_id < (last + 1) << 32` (a row reaching an
+  earlier day stays: its earlier records may be in a kept shared file). `_fields` tallies stay (they are per app
   and source, not per service; a field may stay listed with no rows left).
 - Each eviction logs once per producer per day on serve's log:
   `loghorn: archive over its cap: dropped <app>/<service> <day>`.

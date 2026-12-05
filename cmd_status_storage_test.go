@@ -53,7 +53,7 @@ func TestStatusPrintsStorage(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d stderr %q", code, errOut)
 	}
-	want := "storage: 2.1 GiB of 10 GiB, 60 days\n  shop/api: since 2026-12-03 (cap)\n\n"
+	want := "storage: 2.1 GiB of 10 GiB, 60 days\n  shop/api: since 2026-12-03 (cap)\n"
 	if !strings.Contains(out, want) || strings.Contains(out, "shop/web") {
 		t.Errorf("status output:\n%s\nwant it to hold:\n%s", out, want)
 	}

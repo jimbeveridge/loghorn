@@ -142,9 +142,10 @@ func ParseSize(s string) (int64, error) {
 func FormatSize(n int64) string {
 	for i := len(sizeUnits) - 1; i >= 0; i-- {
 		u := sizeUnits[i]
-		if n >= 1<<u.shift {
-			s := strconv.FormatFloat(float64(n)/float64(int64(1)<<u.shift), 'f', 1, 64)
-			return strings.TrimSuffix(s, ".0") + " " + u.suffix
+		// Rounded first, so 1 MiB − 1 is "1 MiB", not "1024 KiB".
+		v := math.Round(float64(n)/float64(int64(1)<<u.shift)*10) / 10
+		if v >= 1 {
+			return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0") + " " + u.suffix
 		}
 	}
 	return strconv.FormatInt(n, 10) + " B"

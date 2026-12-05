@@ -5,8 +5,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // capRig is a files engine with HeavyRows 10, so producers with 10 rows a
@@ -64,18 +66,28 @@ func (r *capRig) archive(t *testing.T) {
 var capDays = []int{archDay - 4, archDay - 3, archDay - 2, archDay - 1}
 
 // twoProducers archives a/x with 2000 rows and b/y with 20 a day over
-// capDays, with no cap, and returns the rig.
-func twoProducers(t *testing.T) *capRig {
+// capDays, with extra, with no cap, and returns the rig.
+func twoProducers(t *testing.T, extra ...record.Record) *capRig {
 	t.Helper()
 	r := &capRig{dir: t.TempDir()}
 	r.open(t, 0, false)
 	for i, d := range capDays {
-		addSync(t, r.e, producerRows(t, d, 1+i*10000, 2000, "a", "x")...)
-		addSync(t, r.e, producerRows(t, d, 5000+i*10000, 20, "b", "y")...)
+		addSync(t, r.e, dated(producerRows(t, d, 1+i*10000, 2000, "a", "x"))...)
+		addSync(t, r.e, dated(producerRows(t, d, 5000+i*10000, 20, "b", "y"))...)
 	}
+	addSync(t, r.e, extra...)
 	addSync(t, r.e, withSeq(logRec(t, "s", "api", `,"n":0`), archDay<<32+1))
 	r.archive(t)
 	return r
+}
+
+// dated sets each record's time to 10:00 of its arrival day, so the index
+// groups it by that day.
+func dated(rs []record.Record) []record.Record {
+	for i := range rs {
+		rs[i].Time = time.Unix(int64(dayOf(rs[i].Seq))*86400+36000, 0).UTC()
+	}
+	return rs
 }
 
 // filesOf are the listed archives of producer key p ("" for shared), by
@@ -191,26 +203,48 @@ func TestCapNothingEvictable(t *testing.T) {
 }
 
 func TestCapDropsInstancesOfEvicted(t *testing.T) {
-	r := twoProducers(t)
+	// a was light the day before capDays: its 3 rows went to the shared file,
+	// which the cap keeps, so their index rows must stay.
 	const ix = "loghorn_db.main._instances"
+	light := capDays[0] - 1
+	r := twoProducers(t, dated(producerRows(t, light, 9000, 3, "a", "x"))...)
+	if len(filesOf(r.e, "")) != 1 {
+		t.Fatalf("archives %v, want a shared file of the light day", fileNames(r.e))
+	}
+	lightRows := len(ixRows(t, r.e, ix, "app_key = 'a' AND last_id < ?", int64(light+1)<<32))
+	if lightRows == 0 {
+		t.Fatal("no _instances rows of a's light day")
+	}
 	rowsOf := func(app string) []ixRow { return ixRows(t, r.e, ix, "app_key = ?", app) }
 	if len(rowsOf("a")) == 0 || len(rowsOf("b")) == 0 {
 		t.Fatalf("no _instances rows: a %v, b %v", rowsOf("a"), rowsOf("b"))
 	}
 	bBefore := len(rowsOf("b"))
+	evicted := func() (n int) {
+		for _, row := range rowsOf("a") {
+			if dayOf(int(row.firstID)) == capDays[0] && dayOf(int(row.lastID)) == capDays[0] {
+				n++
+			}
+		}
+		return n
+	}
+	if evicted() == 0 {
+		t.Fatal("no _instances rows of a's first heavy day")
+	}
 	fa := filesOf(r.e, producerKey("a", "x"))
 	r.open(t, totalBytes(r.e)-fa[capDays[0]].bytes, false)
 	r.archive(t)
 	if len(filesOf(r.e, producerKey("a", "x"))) != 3 {
 		t.Fatalf("archives %v, want a's oldest evicted", fileNames(r.e))
 	}
-	for _, row := range rowsOf("a") {
-		if dayOf(int(row.lastID)) <= capDays[0] {
-			t.Errorf("a's row of the evicted day stayed: %+v", row)
-		}
+	if n := evicted(); n != 0 {
+		t.Errorf("%d rows of a's evicted day stayed", n)
 	}
 	if len(rowsOf("a")) == 0 {
 		t.Error("a's rows of later days went too")
+	}
+	if got := len(ixRows(t, r.e, ix, "app_key = 'a' AND last_id < ?", int64(light+1)<<32)); got != lightRows {
+		t.Errorf("a's rows of its light day %d, want %d kept", got, lightRows)
 	}
 	if got := len(rowsOf("b")); got != bBefore {
 		t.Errorf("b's rows %d, want %d", got, bBefore)
@@ -248,5 +282,34 @@ func TestArchiveUsage(t *testing.T) {
 	defer m.Close()
 	if u := m.ArchiveUsage(); u.KeepDays != 0 || u.Bytes != 0 {
 		t.Errorf("memory usage %+v, want zero", u)
+	}
+}
+
+func TestCapVictimTies(t *testing.T) {
+	f := func(first, last int, producer string, gen int, bytes int64) archiveFile {
+		return archiveFile{first: first, last: last, producer: producer, gen: gen, bytes: bytes,
+			path: archiveName(first, last, producer, gen)}
+	}
+	p, q := producerKey("a", "x"), producerKey("b", "y")
+	lo, hi := min(p, q), max(p, q)
+	for _, c := range []struct {
+		name  string
+		files []archiveFile
+		want  string // the victim's path; "" for none
+	}{
+		{"equal bytes: the smaller key", []archiveFile{f(1, 1, hi, 1, 10), f(1, 1, lo, 1, 10), f(2, 2, hi, 2, 10), f(2, 2, lo, 2, 10)},
+			archiveName(1, 1, lo, 1)},
+		{"a producer with one file is kept", []archiveFile{f(1, 1, hi, 1, 100), f(1, 1, "", 1, 1), f(2, 2, "", 2, 1)},
+			archiveName(1, 1, "", 1)},
+		{"same last day: the larger gen is newest", []archiveFile{f(3, 3, "", 4, 5), f(3, 3, "", 7, 5)},
+			archiveName(3, 3, "", 4)},
+		{"a merged file holding the newest day is kept", []archiveFile{f(1, 7, "", 2, 5), f(2, 2, "", 1, 5)},
+			archiveName(2, 2, "", 1)},
+		{"nothing but newest files", []archiveFile{f(1, 1, hi, 1, 100), f(1, 1, "", 1, 1)}, ""},
+	} {
+		got, ok := capVictim(sortArchives(c.files))
+		if (c.want == "") == ok || (ok && got.path != c.want) {
+			t.Errorf("%s: victim %q (%v), want %q", c.name, got.path, ok, c.want)
+		}
 	}
 }

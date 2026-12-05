@@ -164,8 +164,8 @@ func capVictim(files []archiveFile) (archiveFile, bool) {
 
 // enforceCap evicts whole archive files, one commit each, until the
 // archive's bytes are within FileOptions.ArchiveCap (capVictim picks them).
-// An evicted producer file also deletes that producer's _instances rows up
-// to its last day. When nothing more may go and the archive is still over,
+// An evicted producer file also deletes that producer's _instances rows of its
+// days (dropInstances). When nothing more may go and the archive is still over,
 // it warns once. Writer side, wmu held, schemaMu not held.
 func (e *Engine) enforceCap() error {
 	limit := e.files.ArchiveCap
@@ -201,7 +201,7 @@ func (e *Engine) enforceCap() error {
 		e.schemaMu.Unlock()
 		if !named {
 			id = producerID{App: f.producer}
-		} else if err := e.dropInstances(id, f.last); err != nil {
+		} else if err := e.dropInstances(id, f.first, f.last); err != nil {
 			e.warnOnce("loghorn: DuckDB: " + firstLine(err))
 		}
 		for d := f.first; d <= f.last; d++ {
@@ -213,16 +213,18 @@ func (e *Engine) enforceCap() error {
 }
 
 // dropInstances deletes the _instances rows of a producer whose records
-// all arrived by day last. Writer side; takes schemaMu as expireTallies'
+// all arrived on days first..last (an evicted producer file holds every
+// record of its producer on those days). A row reaching an earlier day
+// stays: its earlier records may be in a shared file the cap kept. Writer side; takes schemaMu as expireTallies'
 // caller does, since the views read the table.
-func (e *Engine) dropInstances(id producerID, last int) error {
+func (e *Engine) dropInstances(id producerID, first, last int) error {
 	e.schemaMu.Lock()
 	defer e.schemaMu.Unlock()
 	for _, p := range e.parts {
 		if p.file && p.writable {
 			if err := e.exec("DELETE FROM "+p.instancesRef()+
-				" WHERE app_key = ? AND service IS NOT DISTINCT FROM nullif(?, '') AND last_id < ?",
-				id.App, id.Service, int64(last+1)<<32); err != nil {
+				" WHERE app_key = ? AND service IS NOT DISTINCT FROM nullif(?, '') AND first_id >= ? AND last_id < ?",
+				id.App, id.Service, int64(first)<<32, int64(last+1)<<32); err != nil {
 				return err
 			}
 		}

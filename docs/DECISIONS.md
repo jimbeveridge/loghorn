@@ -618,8 +618,9 @@ or has not yet answered.
   whole files, one commit each: the oldest file of the producer with the
   most bytes in producer files, never a producer's newest; with no such
   file, the oldest shared file, never the newest shared one. An evicted
-  producer file also deletes that producer's `_instances` rows up to its
-  last day. When nothing may go, serve warns once. `GET /api/storage` and
+  producer file also deletes that producer's `_instances` rows that lie
+  within its days (a row reaching an earlier day stays: its earlier
+  records may be in a shared file). When nothing may go, serve warns once. `GET /api/storage` and
   `loghorn status` report the archive's size, the cap, keep days and the
   producers the cap cut short.
 - **Why:** On a dev machine one chatty service fills the disk; evicting
