@@ -177,3 +177,44 @@ func BenchmarkFavoriteCounts(b *testing.B) {
 		fmt.Printf("favorite counts (%d specs): p50 %v over %d\n", len(specs), p50, len(took))
 	}
 }
+
+// benchSamples runs a samples query with no columns over presenceEngine's
+// 3 days, so the table's columns are tallied from the whole result, and
+// reports the median as p50-ms.
+func benchSamples(b *testing.B, search string) {
+	e := presenceEngine(b)
+	defer e.Close()
+	tl, err := e.Tallies(record.SourceOtel, "*")
+	if err != nil {
+		b.Fatal(err)
+	}
+	sch := schema.FromTallies(record.SourceOtel, tl)
+	q := query.Query{App: "*", Source: record.SourceOtel, Search: search, Range: query.Range{}}
+	now := time.Now()
+	ctx := context.Background()
+	var took []time.Duration
+	b.ResetTimer()
+	for range b.N {
+		start := time.Now()
+		res, err := query.RunSQL(ctx, e, sch, q, now, time.Time{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		took = append(took, time.Since(start))
+		if res.Matched == 0 {
+			b.Fatal("nothing matched")
+		}
+	}
+	slices.Sort(took)
+	p50 := took[len(took)/2]
+	b.ReportMetric(float64(p50.Microseconds())/1000, "p50-ms")
+	if testing.Verbose() {
+		fmt.Printf("samples search=%q: p50 %v over %d\n", search, p50, len(took))
+	}
+}
+
+// BenchmarkSamplesNoColumns: a samples query with no columns over 3 days.
+func BenchmarkSamplesNoColumns(b *testing.B) { benchSamples(b, "") }
+
+// BenchmarkSearchRaw: the same with a search term ("span_id": the fixture's _raw is only a span id, so every row matches), which reads _raw.
+func BenchmarkSearchRaw(b *testing.B) { benchSamples(b, "span_id") }

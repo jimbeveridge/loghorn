@@ -325,8 +325,46 @@ func (x *sqlRun) samples(res *Result) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	samplesRows(page, x.s, x.q, res)
+	var counts map[string]int
+	if len(x.q.Columns) == 0 {
+		if counts, err = x.fieldCounts(); err != nil {
+			return err
+		}
+	}
+	samplesRows(page, counts, x.s, x.q, res)
 	return nil
+}
+
+// columnTallyRows is how many of the most recent matched rows the column
+// tally reads; 0 means every matched row. Measured on 900,000 spans over 3
+// days (BenchmarkSamplesNoColumns, BenchmarkSearchRaw): p50 47 ms with the
+// tally over every row, 70 ms with a search, so no cap. If it passes 500 ms,
+// set 5000 and tally the most recent rows only.
+const columnTallyRows = 0
+
+// fieldCounts is, for each field path, the number of matched records
+// holding it, over the whole result: the default columns follow the
+// filters, and a field only the older rows have still gets a column.
+func (x *sqlRun) fieldCounts() (map[string]int, error) {
+	src := "m"
+	if columnTallyRows > 0 {
+		src = "(SELECT attributes FROM m ORDER BY _time DESC NULLS LAST LIMIT " + strconv.Itoa(columnTallyRows) + ")"
+	}
+	rows, err := x.query("SELECT k, count(*) FROM (SELECT unnest(json_keys(attributes)) AS k FROM "+src+") GROUP BY k", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		counts[k] = n
+	}
+	return counts, rows.Err()
 }
 
 func (x *sqlRun) groupCols() {

@@ -100,10 +100,12 @@ func compileFilters(s schema.Schema, fs []Filter) []compiled {
 }
 
 // samplesRows fills res's columns and rows from the page of matched records.
-func samplesRows(matched []*record.Record, s schema.Schema, q Query, res *Result) {
+// counts is how many matched records hold each field path, over the whole
+// result (not just the page); it picks the default columns.
+func samplesRows(matched []*record.Record, counts map[string]int, s schema.Schema, q Query, res *Result) {
 	paths := q.Columns
 	if len(paths) == 0 {
-		paths = intervalColumns(matched, s)
+		paths = intervalColumns(counts, s)
 	}
 	if len(paths) == 0 {
 		// Nothing matched, so no field is present in the interval: keep the
@@ -143,15 +145,10 @@ func samplesRows(matched []*record.Record, s schema.Schema, q Query, res *Result
 }
 
 // intervalColumns is the default column list inferred from the matched
-// records: each schema field's Count becomes the number of matched records
-// holding the path, and fields with none are dropped. Types come from s.
-func intervalColumns(matched []*record.Record, s schema.Schema) []string {
-	counts := map[string]int{}
-	for _, r := range matched {
-		for p := range r.Fields {
-			counts[p]++
-		}
-	}
+// records: each schema field's Count becomes counts[path], the number of
+// matched records holding it, and fields with none are dropped. Types come
+// from s.
+func intervalColumns(counts map[string]int, s schema.Schema) []string {
 	fs := make([]schema.Field, 0, len(s.Fields))
 	for _, f := range s.Fields {
 		if f.Count = counts[f.Path]; f.Count > 0 {

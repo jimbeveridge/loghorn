@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -612,5 +613,78 @@ func TestRegexAnyLine(t *testing.T) {
 	}
 	if !strings.Contains(sql, `regexp_matches("message", '(?m)^panic: ')`) {
 		t.Errorf("SQL = %s", sql)
+	}
+}
+
+func colPaths(res Result) []string {
+	var out []string
+	for _, c := range res.Columns {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+// The columns come from every matched record, not just the page.
+func TestColumnsFromWholeResult(t *testing.T) {
+	s := sch(schema.Field{Path: "a", Type: schema.TString}, schema.Field{Path: "cart.size", Type: schema.TInt})
+	var recs []record.Record
+	for i := 1; i <= 150; i++ {
+		if i <= 10 { // the oldest 10 fall past the 100-row page
+			recs = append(recs, rec(i, t0.Add(time.Duration(i)*time.Second), "", "a", "x", "cart.size", json.Number("3")))
+		} else {
+			recs = append(recs, rec(i, t0.Add(time.Duration(i)*time.Second), "", "a", "x"))
+		}
+	}
+	res := run(t, recs, s, Query{})
+	if len(res.Rows) != 100 {
+		t.Fatalf("%d rows, want a 100-row page", len(res.Rows))
+	}
+	if !slices.Contains(colPaths(res), "cart.size") {
+		t.Errorf("columns = %v, want cart.size", colPaths(res))
+	}
+}
+
+// A filter narrows the columns to the fields of what it matches.
+func TestColumnsFollowFilters(t *testing.T) {
+	s := sch(
+		schema.Field{Path: "kind", Type: schema.TString},
+		schema.Field{Path: "db.table", Type: schema.TString},
+		schema.Field{Path: "http.route", Type: schema.TString},
+	)
+	recs := []record.Record{
+		rec(1, t0, "", "kind", "http", "http.route", "/x"),
+		rec(2, t0.Add(time.Second), "", "kind", "db", "db.table", "items"),
+	}
+	res := run(t, recs, s, Query{Filters: []Filter{{Field: "kind", Op: "=", Values: []string{"db"}}}})
+	cols := colPaths(res)
+	if !slices.Contains(cols, "db.table") || slices.Contains(cols, "http.route") {
+		t.Errorf("columns = %v, want db.table and not http.route", cols)
+	}
+}
+
+// A field holding numbers in some records and text in others is inferred
+// as one widened type; filtering and sorting by it still work.
+func TestWidenedFieldFilterAndSort(t *testing.T) {
+	recs := []record.Record{
+		rec(1, t0, "", "retries", json.Number("3")),
+		rec(2, t0.Add(time.Second), "", "retries", "three"),
+		rec(3, t0.Add(2*time.Second), "", "retries", json.Number("5")),
+	}
+	s := inferred(t, recs, record.SourceLog)
+	f, ok := s.Field("retries")
+	if !ok {
+		t.Fatal("retries not inferred")
+	}
+	t.Logf("retries inferred as %v", f.Type)
+	got := run(t, recs, s, Query{Filters: []Filter{{Field: "retries", Op: "=", Values: []string{"3"}}}})
+	if !slices.Contains(seqs(got), 1) {
+		t.Errorf("retries = 3 matched %v, want seq 1", seqs(got))
+	}
+	sorted, err := runSQL(t, recs, s, Query{Sort: Sort{Field: "retries"}}, t0, t0.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sorted.Rows) != 3 {
+		t.Errorf("sorted %v, want every record", seqs(sorted))
 	}
 }
