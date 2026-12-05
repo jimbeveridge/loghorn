@@ -38,6 +38,9 @@
 - Clients find serve only through its socket (`sock.DefaultPath()`:
   `$LOGHORN_SOCKET`, else `/tmp/loghorn.sock`) and ask `/api/session` for its
   ports. Never assume 4380/4318 in a client.
+- `ui`, `query` and `here` share `repoFocus` (`workspace.go`): git in cwd, serve's host
+  from `/api/session`, the match from `/api/focus/locate`. Never compute a focus
+  another way in a client.
 - Tests must never reach a real serve or the real data folder: set
   `LOGHORN_SOCKET` and `LOGHORN_DATA_DIR` (the e2e helpers `loghornCmd` and
   `newServeEnv` do), and make socket paths under `os.MkdirTemp("/tmp", …)`:
