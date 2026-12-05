@@ -410,6 +410,7 @@ function parseFav(v) {
   const id = v.slice(j + 1);
   if (!id || (scope !== "app" && scope !== "global")) return null;
   if (scope === "global") return i === j ? { scope, app: "", id } : null;
+  if (i === j && state.app === ALL_APPS) return null; // under All an app ref names its app
   return { scope, app: i === j ? state.app : v.slice(i + 1, j), id };
 }
 
@@ -1153,8 +1154,7 @@ function favRow(f, sep) {
   b.title = "actions";
   b.setAttribute("aria-label", "actions for " + label);
   b.setAttribute("aria-haspopup", "menu");
-  // The filter box redraws the list on blur; without this the press would
-  // move focus and the redraw would swallow the click.
+  // Keep focus where it is (the filter box), so the press doesn't blur it.
   b.addEventListener("mousedown", (e) => e.preventDefault());
   b.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1301,6 +1301,11 @@ async function openFavorite(f) {
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range) };
   if (!q.view) q.view = state.view;
   if (!q.sort || !q.sort.field) delete q.sort; // no sort field: the default order, newest first
+  // A favorite on the default range (every built-in) opens in the range on
+  // show, so the table matches the count the user just read; only a saved
+  // range of its own replaces it.
+  const r = q.range || {};
+  if ((r.from || DEFAULT_FROM) === DEFAULT_FROM && (r.to || "now") === "now") q.range = JSON.parse(prev.range);
   applyQuery(q);
   state.columns = Array.isArray(q.columns) ? q.columns : [];
   state.app = prev.app;
@@ -2078,7 +2083,7 @@ export async function runQuery() {
 async function refresh() {
   try {
     await loadSession();
-    await loadLists();
+    if (!(await loadLists())) return; // a newer load took over
     syncBar();
     if (!(await loadSchema())) return; // a newer selection took over
     rebuildExplore();
@@ -3598,6 +3603,11 @@ function wireFavorites() {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && favMenu) closeFavMenu();
   });
+  // The menu is placed once; a scroll of the list or the page would leave
+  // it away from its row.
+  document.addEventListener("scroll", (e) => {
+    if (favMenu && !favMenu.el.contains(e.target)) closeFavMenu();
+  }, true);
   $("table-copy").append(copyTableBar(shownTable, "", { formats: ["md", "csv", "tsv", "json", "jsonl", "yaml", "toon"], fetchText: fetchExport }));
 }
 
