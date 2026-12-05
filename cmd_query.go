@@ -241,12 +241,15 @@ func runQuery(o opts, env queryEnv) int {
 
 	// No focus from the URL or -focus: inside a git repo, open on that
 	// checkout's workspace, as ui does.
-	if q.Focus == nil && env.cwd != "" {
+	// The focus belongs to the located app: a query for another app, or for
+	// All apps, keeps no focus; one naming no app is for the located one.
+	if q.Focus == nil && env.cwd != "" && q.App != "*" {
 		l, _, inGit, err := repoFocus(client, base, sess, env.cwd)
 		switch {
 		case err != nil:
 			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); querying without a focus\n", env.cwd, err)
-		case inGit:
+		case inGit && (q.App == "" || q.App == l.App):
+			q.App = l.App
 			q.Focus = &l.Focus
 		}
 	}

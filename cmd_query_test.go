@@ -464,6 +464,9 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if n := len(f.locates()); n != 1 {
 		t.Fatalf("%d locate requests", n)
 	}
+	if b := f.queryBody(); !strings.Contains(b, `"app":"shop"`) {
+		t.Errorf("no app in the URL: request %s", b)
+	}
 	if r := run(opts{url: u + "&run=all"}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
@@ -472,6 +475,13 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	}
 	if n := len(f.locates()); n != 1 {
 		t.Errorf("a given focus still located: %d requests", n)
+	}
+	// A query for another app, or All apps, gets no focus.
+	for _, app := range []string{"billing", "*"} {
+		q := `{"app":"` + app + `","range":{"from":"all"}}`
+		if r := run(opts{url: "/?q=" + url.QueryEscape(q)}, dir); r.code != 0 || strings.Contains(f.queryBody(), `"focus"`) {
+			t.Errorf("app %s: exit %d, request %s", app, r.code, f.queryBody())
+		}
 	}
 	if r := run(opts{url: u}, ""); r.code != 0 || strings.Contains(f.queryBody(), `"focus"`) {
 		t.Errorf("no cwd: exit %d, request %s", r.code, f.queryBody())

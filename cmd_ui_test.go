@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,7 @@ func TestUIPrintInRepo(t *testing.T) {
 
 func TestUIPrintOutsideRepo(t *testing.T) {
 	f := newFakeServe(t)
-	code, out, _ := uiRun(t, f.path, t.TempDir()+"/../nogit-not-created")
+	code, out, _ := uiRun(t, f.path, nonGitDir(t))
 	if code != 0 || out != "http://127.0.0.1:4380/\n" || len(f.locates()) != 0 {
 		t.Errorf("exit %d, out %q, locates %v", code, out, f.locates())
 	}
@@ -48,4 +49,15 @@ func TestUIServeDownInRepo(t *testing.T) {
 	if code != 1 || out != "" || !strings.Contains(errs, downMessage(path)) {
 		t.Errorf("exit %d, out %q, stderr %q", code, out, errs)
 	}
+}
+
+// nonGitDir is an existing directory outside any repository.
+func nonGitDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "nogit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
 }
