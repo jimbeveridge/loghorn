@@ -295,6 +295,10 @@ func duckCases() []duckCase {
 			Filters: []Filter{{Field: "name", Op: "contains", Values: []string{"get"}}}}},
 		{"samples not-contains", Query{Source: record.SourceOtel, Range: all,
 			Filters: []Filter{{Field: "name", Op: "not-contains", Values: []string{"get"}}}}},
+		{"table or", Query{Range: all, View: "table", GroupBy: []string{"method"},
+			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}}, Top: 10,
+			Filters: []Filter{{Field: "method", Op: "=", Values: []string{"GET"}, Or: []Filter{{Field: "code", Op: ">=", Values: []string{"500"}}, {Field: "ok", Op: "=", Values: []string{"true"}}}},
+				{Field: "severity", Op: "not-empty"}}}},
 		{"samples regex", Query{Source: record.SourceOtel, Range: all,
 			Filters: []Filter{{Field: "name", Op: "regex", Values: []string{`^GET /`}}}}},
 	}

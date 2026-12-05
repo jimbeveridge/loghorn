@@ -129,21 +129,7 @@ func nsArg(time.Time) string { return "make_timestamp_ns(CAST(? AS BIGINT))" }
 // heatmap cell. Its arguments go to x.args; it returns a func because the
 // columns it needs are numbered as they are added.
 func (x *sqlRun) where(from, to time.Time) func() string {
-	var conds []string
-	if from.IsZero() {
-		if !to.IsZero() {
-			conds = append(conds, "(_time IS NULL OR _time <= "+nsArg(to)+")")
-			x.args = append(x.args, to.UnixNano())
-		}
-	} else {
-		c := "(_time >= " + nsArg(from)
-		x.args = append(x.args, from.UnixNano())
-		if !to.IsZero() {
-			c += " AND _time <= " + nsArg(to)
-			x.args = append(x.args, to.UnixNano())
-		}
-		conds = append(conds, c+")")
-	}
+	conds := x.rangeConds(from, to)
 	if x.q.Search != "" {
 		conds = append(conds, "contains(lower(_text), ?)")
 		x.args = append(x.args, strings.ToLower(x.q.Search))
@@ -169,9 +155,42 @@ func (x *sqlRun) where(from, to time.Time) func() string {
 	}
 }
 
+// rangeConds is the time range as conditions, its arguments added to x.args.
+// A record with no time is outside any range with a from, and inside one
+// with only a to.
+func (x *sqlRun) rangeConds(from, to time.Time) []string {
+	var conds []string
+	if from.IsZero() {
+		if !to.IsZero() {
+			conds = append(conds, "(_time IS NULL OR _time <= "+nsArg(to)+")")
+			x.args = append(x.args, to.UnixNano())
+		}
+	} else {
+		c := "(_time >= " + nsArg(from)
+		x.args = append(x.args, from.UnixNano())
+		if !to.IsZero() {
+			c += " AND _time <= " + nsArg(to)
+			x.args = append(x.args, to.UnixNano())
+		}
+		conds = append(conds, c+")")
+	}
+	return conds
+}
+
 // filter is one compiled filter in SQL. Values that are bad have a NULL value
 // and a true bad flag; empty ones have both NULL/false.
 func (x *sqlRun) filter(c compiled) string {
+	if len(c.or) == 0 {
+		return x.filterOne(c)
+	}
+	parts := []string{x.filterOne(c)}
+	for _, a := range c.or {
+		parts = append(parts, x.filterOne(a))
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
+func (x *sqlRun) filterOne(c compiled) string {
 	i := x.need(c.sfield)
 	val, bad := v(i), xb(i)
 	switch c.op {

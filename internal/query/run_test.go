@@ -577,3 +577,40 @@ func TestEmptySamplesColumnsNotNull(t *testing.T) {
 		t.Fatalf("columns not []: %s", b)
 	}
 }
+
+func TestRunSQLOr(t *testing.T) {
+	s := sch(schema.Field{Path: "a", Type: schema.TString}, schema.Field{Path: "b", Type: schema.TString}, schema.Field{Path: "c", Type: schema.TString})
+	recs := []record.Record{
+		rec(1, t0, "", "a", "1"),
+		rec(2, t0, "", "b", "1"),
+		rec(3, t0, "", "c", "1"),
+	}
+	or := Filter{Field: "a", Op: "not-empty", Or: []Filter{{Field: "b", Op: "not-empty"}}}
+	q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{or}}
+	eq(t, seqs(run(t, recs, s, q)), []int{1, 2})
+	q.Filters = append(q.Filters, Filter{Field: "c", Op: "empty"})
+	eq(t, seqs(run(t, recs, s, q)), []int{1, 2})
+	// The group is parenthesised: with a second AND-ed filter it still binds
+	// as (a OR b) AND c, not a OR (b AND c).
+	q.Filters[1] = Filter{Field: "c", Op: "not-empty"}
+	eq(t, seqs(run(t, recs, s, q)), []int(nil))
+}
+
+// TestRegexAnyLine: a regex with (?m) anchors at any line of a multi-line
+// value, as RE2 does in both RunSQL and the exported SQL.
+func TestRegexAnyLine(t *testing.T) {
+	s := sch(schema.Field{Path: "message", Type: schema.TString})
+	recs := []record.Record{
+		rec(1, t0, "", "message", "starting worker\npanic: boom"),
+		rec(2, t0, "", "message", "no panic: here"),
+	}
+	q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{{Field: "message", Op: "regex", Values: []string{`(?m)^panic: `}}}}
+	eq(t, seqs(run(t, recs, s, q)), []int{1})
+	sql, err := ToSQL(q, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sql, `regexp_matches("message", '(?m)^panic: ')`) {
+		t.Errorf("SQL = %s", sql)
+	}
+}

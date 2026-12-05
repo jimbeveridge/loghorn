@@ -66,11 +66,16 @@ type compiled struct {
 	sfield  schema.Field
 	op      string
 	targets []target
+	or      []compiled
 }
 
 func compile(s schema.Schema, q Query) []compiled {
-	out := make([]compiled, 0, len(q.Filters))
-	for _, f := range q.Filters {
+	return compileFilters(s, q.Filters)
+}
+
+func compileFilters(s schema.Schema, fs []Filter) []compiled {
+	out := make([]compiled, 0, len(fs))
+	for _, f := range fs {
 		t := fieldType(s, f.Field)
 		sf, ok := s.Field(f.Field)
 		if !ok {
@@ -85,6 +90,9 @@ func compile(s schema.Schema, q Query) []compiled {
 				}
 			}
 			c.targets = append(c.targets, tg)
+		}
+		if len(f.Or) > 0 {
+			c.or = compileFilters(s, f.Or)
 		}
 		out = append(out, c)
 	}

@@ -435,23 +435,23 @@ func TestFavoritesRoutes(t *testing.T) {
 	f := newFixture(t, pino)
 	var favs []struct {
 		Name  string
-		Query struct{ Stream string }
+		Query struct{ Search string }
 	}
 	f.getJSON(t, "/api/favorites", &favs)
 	if favs == nil || len(favs) != 0 {
 		t.Fatalf("empty favorites = %#v", favs)
 	}
 	name := url.PathEscape("slow db / errors")
-	if code, b := f.do(t, http.MethodPut, "/api/favorites/"+name, `{"stream":"db","search":"x"}`, ""); code != 200 {
+	if code, b := f.do(t, http.MethodPut, "/api/favorites/"+name, `{"search":"x"}`, ""); code != 200 {
 		t.Fatalf("PUT = %d %s", code, b)
 	}
-	code, b := f.do(t, http.MethodPut, "/api/favorites/"+name, `{"stream":"api"}`, "")
+	code, b := f.do(t, http.MethodPut, "/api/favorites/"+name, `{"search":"y"}`, "")
 	wantError(t, code, 409, b)
-	if code, b := f.do(t, http.MethodPut, "/api/favorites/"+name+"?overwrite=1", `{"stream":"api"}`, ""); code != 200 {
+	if code, b := f.do(t, http.MethodPut, "/api/favorites/"+name+"?overwrite=1", `{"search":"y"}`, ""); code != 200 {
 		t.Fatalf("overwrite = %d %s", code, b)
 	}
 	f.getJSON(t, "/api/favorites", &favs)
-	if len(favs) != 1 || favs[0].Name != "slow db / errors" || favs[0].Query.Stream != "api" {
+	if len(favs) != 1 || favs[0].Name != "slow db / errors" || favs[0].Query.Search != "y" {
 		t.Fatalf("favorites = %+v", favs)
 	}
 	if _, err := os.Stat(filepath.Join(f.svcDir("default"), "queries.toml")); err != nil {

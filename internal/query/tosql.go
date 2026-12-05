@@ -718,6 +718,21 @@ func timestampLit(t time.Time) (string, error) {
 // filterCond translates one filter as RunSQL applies it. An empty value
 // (NULL) matches empty, !=, not-in and not-contains.
 func filterCond(f Filter, s schema.Schema) (string, error) {
+	if len(f.Or) == 0 {
+		return filterCondOne(f, s)
+	}
+	parts := make([]string, 0, 1+len(f.Or))
+	for _, g := range append([]Filter{f}, f.Or...) {
+		c, err := filterCondOne(g, s)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, c)
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", nil
+}
+
+func filterCondOne(f Filter, s schema.Schema) (string, error) {
 	id, err := fieldIdent(f.Field)
 	if err != nil {
 		return "", err

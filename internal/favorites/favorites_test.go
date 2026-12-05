@@ -17,8 +17,8 @@ func TestPutLoadDelete(t *testing.T) {
 	if err != nil || len(favs) != 0 || favs == nil {
 		t.Fatalf("Load absent = %#v, %v; want empty non-nil", favs, err)
 	}
-	a := Favorite{Name: "slow", Query: query.Query{Stream: "db", Search: "x"}}
-	b := Favorite{Name: "errors", Query: query.Query{Stream: "api"}}
+	a := Favorite{Name: "slow", Query: query.Query{Search: "x"}}
+	b := Favorite{Name: "errors", Query: query.Query{Search: "y"}}
 	for _, f := range []Favorite{a, b} {
 		if err := Put(dir, f, false); err != nil {
 			t.Fatalf("Put %s: %v", f.Name, err)
@@ -43,21 +43,21 @@ func TestPutLoadDelete(t *testing.T) {
 
 func TestPutExistsWithoutOverwrite(t *testing.T) {
 	dir := t.TempDir()
-	if err := Put(dir, Favorite{Name: "n", Query: query.Query{Stream: "a"}}, false); err != nil {
+	if err := Put(dir, Favorite{Name: "n", Query: query.Query{Search: "a"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := Put(dir, Favorite{Name: "n", Query: query.Query{Stream: "b"}}, false); !errors.Is(err, ErrExists) {
+	if err := Put(dir, Favorite{Name: "n", Query: query.Query{Search: "b"}}, false); !errors.Is(err, ErrExists) {
 		t.Fatalf("err = %v; want ErrExists", err)
 	}
 	favs, _ := Load(dir)
-	if favs[0].Query.Stream != "a" {
+	if favs[0].Query.Search != "a" {
 		t.Fatalf("refused put changed the file: %#v", favs)
 	}
-	if err := Put(dir, Favorite{Name: "n", Query: query.Query{Stream: "b"}}, true); err != nil {
+	if err := Put(dir, Favorite{Name: "n", Query: query.Query{Search: "b"}}, true); err != nil {
 		t.Fatal(err)
 	}
 	favs, _ = Load(dir)
-	if len(favs) != 1 || favs[0].Query.Stream != "b" {
+	if len(favs) != 1 || favs[0].Query.Search != "b" {
 		t.Fatalf("overwrite = %#v", favs)
 	}
 }
@@ -87,8 +87,7 @@ func TestDeleteMissing(t *testing.T) {
 func TestRoundTripPreservesQuery(t *testing.T) {
 	dir := t.TempDir()
 	q := query.Query{
-		Stream: "db",
-		Range:  query.Range{From: "15m", To: "now"},
+		Range: query.Range{From: "15m", To: "now"},
 		Filters: []query.Filter{
 			{Field: "latency", Op: ">", Values: []string{"1ms"}},
 			{Field: "op", Op: "in", Values: []string{"SELECT", "UPDATE"}},
@@ -117,7 +116,7 @@ func TestRoundTripPreservesQuery(t *testing.T) {
 func TestFavoriteRoundTripsExploreFields(t *testing.T) {
 	dir := t.TempDir()
 	q := query.Query{
-		Stream: "api", View: "graph", GroupBy: []string{"route", "status"}, Bucket: "5m",
+		View: "graph", GroupBy: []string{"route", "status"}, Bucket: "5m",
 		Aggregates: []query.Aggregate{{Op: "p95", Field: "latency"}, {Op: "sum", Field: "bytes"}},
 		Plot:       &query.Aggregate{Op: "p95", Field: "latency"},
 	}

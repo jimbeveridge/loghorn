@@ -385,3 +385,15 @@ func TestToSQLUsesSourceTable(t *testing.T) {
 		}
 	}
 }
+
+func TestToSQLOr(t *testing.T) {
+	q := Query{Filters: []Filter{{Field: "code", Op: "=", Values: []string{"5"}, Or: []Filter{{Field: "message", Op: "empty"}}}}}
+	sql, err := ToSQL(q, sqlSchema, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `("code" = 5 OR ("message" IS NULL OR "message" = ''))`
+	if !strings.Contains(sql, want) {
+		t.Errorf("SQL lacks %s:\n%s", want, sql)
+	}
+}

@@ -90,3 +90,27 @@ func TestQueryAcceptsServiceAlias(t *testing.T) {
 		t.Fatalf("Marshal = %s; want app and no service", b)
 	}
 }
+
+func TestValidateOr(t *testing.T) {
+	s := schema.Schema{Fields: []schema.Field{{Path: "code", Type: schema.TInt}, {Path: "msg", Type: schema.TString}}}
+	ok := Filter{Field: "msg", Op: "contains", Values: []string{"x"}, Or: []Filter{{Field: "code", Op: "=", Values: []string{"5"}}}}
+	if err := (Query{Filters: []Filter{ok}}).Validate(s); err != nil {
+		t.Fatalf("good alternative: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		alt  Filter
+		want string
+	}{
+		{"bad operator", Filter{Field: "code", Op: "contains", Values: []string{"5"}}, `"code"`},
+		{"bad value", Filter{Field: "code", Op: "=", Values: []string{"abc"}}, `"code"`},
+		{"nested", Filter{Field: "msg", Op: "empty", Or: []Filter{{Field: "msg", Op: "empty"}}}, "an alternative can't have alternatives"},
+	} {
+		f := ok
+		f.Or = []Filter{c.alt}
+		err := (Query{Filters: []Filter{f}}).Validate(s)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to mention %s", c.name, err, c.want)
+		}
+	}
+}

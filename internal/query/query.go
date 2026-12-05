@@ -39,6 +39,9 @@ type Filter struct {
 	Field  string   `json:"field" toml:"field"`
 	Op     string   `json:"op" toml:"op"`
 	Values []string `json:"values" toml:"values"`
+	// Or lists alternatives: the filter matches a record when it or any
+	// alternative does. An alternative has no alternatives of its own.
+	Or []Filter `json:"or,omitempty" toml:"or,omitempty"`
 }
 
 // Sort orders the result.
@@ -56,8 +59,6 @@ type Aggregate struct {
 
 // Query is the saved/serialised query model.
 type Query struct {
-	// Stream is ignored since schema v2; favorites saved with it still load.
-	Stream string `json:"stream" toml:"stream"`
 	// Source is record.SourceLog or record.SourceOtel; "" means log.
 	Source string `json:"source,omitempty" toml:"source,omitempty"`
 	// App restricts a run to one app's records (record.Record.AppKey, the
@@ -233,34 +234,15 @@ func (q Query) Validate(s schema.Schema) error {
 		return fmt.Errorf("unknown source %q", q.Source)
 	}
 	for _, f := range q.Filters {
-		t := fieldType(s, f.Field)
-		if !hasOp(t, f.Op) {
-			return fmt.Errorf("operator %q is not valid for %s field %q", f.Op, t, f.Field)
+		if err := validateFilter(s, f); err != nil {
+			return err
 		}
-		switch f.Op {
-		case "empty", "not-empty":
-			if len(f.Values) != 0 {
-				return fmt.Errorf("operator %q takes no value", f.Op)
+		for _, a := range f.Or {
+			if len(a.Or) != 0 {
+				return fmt.Errorf("filter on %q: an alternative can't have alternatives", a.Field)
 			}
-			continue
-		case "in", "not-in":
-			if len(f.Values) == 0 {
-				return fmt.Errorf("operator %q needs at least one value", f.Op)
-			}
-		default:
-			if len(f.Values) != 1 {
-				return fmt.Errorf("operator %q on %q needs exactly one value", f.Op, f.Field)
-			}
-		}
-		for _, v := range f.Values {
-			if _, err := parseOperand(t, v); err != nil {
-				return fmt.Errorf("field %q: %w", f.Field, err)
-			}
-		}
-		if f.Op == "regex" {
-			// DuckDB's regexp_matches and Go's regexp both use RE2 syntax.
-			if _, err := regexp.Compile(f.Values[0]); err != nil {
-				return fmt.Errorf("field %q: bad regex: %w", f.Field, err)
+			if err := validateFilter(s, a); err != nil {
+				return err
 			}
 		}
 	}
@@ -268,6 +250,41 @@ func (q Query) Validate(s schema.Schema) error {
 		return err
 	}
 	return q.validateExplore(s)
+}
+
+// validateFilter checks one filter's operator and values against its field.
+func validateFilter(s schema.Schema, f Filter) error {
+	t := fieldType(s, f.Field)
+	if !hasOp(t, f.Op) {
+		return fmt.Errorf("operator %q is not valid for %s field %q", f.Op, t, f.Field)
+	}
+	switch f.Op {
+	case "empty", "not-empty":
+		if len(f.Values) != 0 {
+			return fmt.Errorf("operator %q takes no value", f.Op)
+		}
+		return nil
+	case "in", "not-in":
+		if len(f.Values) == 0 {
+			return fmt.Errorf("operator %q needs at least one value", f.Op)
+		}
+	default:
+		if len(f.Values) != 1 {
+			return fmt.Errorf("operator %q on %q needs exactly one value", f.Op, f.Field)
+		}
+	}
+	for _, v := range f.Values {
+		if _, err := parseOperand(t, v); err != nil {
+			return fmt.Errorf("field %q: %w", f.Field, err)
+		}
+	}
+	if f.Op == "regex" {
+		// DuckDB's regexp_matches and Go's regexp both use RE2 syntax.
+		if _, err := regexp.Compile(f.Values[0]); err != nil {
+			return fmt.Errorf("field %q: bad regex: %w", f.Field, err)
+		}
+	}
+	return nil
 }
 
 func (q Query) validateExplore(s schema.Schema) error {
