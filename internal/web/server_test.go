@@ -1165,6 +1165,46 @@ func TestQueryEndpointFocus(t *testing.T) {
 	}
 }
 
+// TestQueryResultFocusInfo pins what the page reads from a result's focus:
+// This run's start as since (the header's "since …"), and empty when the
+// focus matches nothing yet (the "Nothing from … yet" note).
+func TestQueryResultFocusInfo(t *testing.T) {
+	f := newFocusFixture(t)
+	type result struct {
+		Matched int
+		Focus   *struct {
+			Since *time.Time
+			Empty bool
+		}
+	}
+	run := func(focus string) result {
+		t.Helper()
+		body := `{"source":"otel","app":"shop-api","range":{"from":"all"},"focus":` + focus + `}`
+		code, b := f.do(t, http.MethodPost, "/api/query", body, "")
+		var res result
+		if code != 200 || json.Unmarshal(b, &res) != nil {
+			t.Fatalf("query %s = %d %s", body, code, b)
+		}
+		return res
+	}
+	// main's This run is I1, whose first record starts at 16:00:01.
+	r := run(`{"host":"laptop","branch":"main","run":"this"}`)
+	want := time.Date(2026, 11, 17, 16, 0, 1, 0, time.UTC)
+	if r.Focus == nil || r.Focus.Since == nil || !r.Focus.Since.Equal(want) || r.Focus.Empty {
+		t.Errorf("main this run: %+v; want since %v", r.Focus, want)
+	}
+	// A focus that matches nothing yet: empty, no since.
+	for _, focus := range []string{
+		`{"host":"laptop","branch":"new-thing","run":"this"}`,
+		`{"host":"laptop","branch":null,"run":"this"}`,
+	} {
+		r := run(focus)
+		if r.Matched != 0 || r.Focus == nil || !r.Focus.Empty || r.Focus.Since != nil {
+			t.Errorf("%s: %+v", focus, r.Focus)
+		}
+	}
+}
+
 func TestAggregateFocusParam(t *testing.T) {
 	f := newFocusFixture(t)
 	traces := func(q string) int {

@@ -8,7 +8,7 @@ import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./tra
 import { copyButton, copyTableBar } from "./copy.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { initNav } from "./nav.js";
-import { adoptDefault, focusFromParams, focusJSON, focusParams, initFocus, loadWorkspaces, renderWorkspaces, useFocusFor } from "./focus.js";
+import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, initFocus, loadRuns, loadWorkspaces, renderRuns, renderWorkspaces, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,6 +63,7 @@ const TOP_FAVS = 10; // unpinned rows shown before More
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
 let urlFocus = null; // the page URL's focus, until the first app takes it (see syncFocusApp)
+let focusInfo = null; // the last result's focus: {since, empty}, or null
 let schemaData = null; // {schema, ops} of the mode and app
 
 // el builds an element; text, when given, is set with textContent.
@@ -941,6 +942,7 @@ function listSort() {
 // refresh, a sort or column change); otherwise the new result clears it.
 function renderHeatmapResult(result, key, keep) {
   const h = result.heatmap || {};
+  noteFocus(result);
   syncNoRecords(!h.total && !h.skipped);
   autoBucket = state.bucket === "auto" ? h.bucket || "" : "";
   drawBucket();
@@ -979,10 +981,19 @@ async function runHeatmapQuery(mine) {
 function renderHeader() {
   if (!session) return;
   const parts = ["loghorn"];
-  let mode = session.mode === "live" ? "live run" : session.mode;
-  parts.push(mode);
+  const since = focusInfo && focusInfo.since ? shortLocal(focusInfo.since) : "";
+  // With a This run in the focus the header names its start.
+  if (since) parts.push((session.mode === "live" ? "live" : session.mode) + " · since " + since);
+  else parts.push(session.mode === "live" ? "live run" : session.mode);
   parts.push(session.count.toLocaleString() + " records");
   $("title").textContent = parts.join(" · ");
+}
+
+// noteFocus keeps what result says about its focus, for the header and
+// the empty note.
+function noteFocus(result) {
+  focusInfo = result && result.focus ? result.focus : null;
+  renderHeader();
 }
 
 async function loadSession() {
@@ -1045,12 +1056,13 @@ async function loadLists() {
   const mine = ++listsSeq;
   syncFocusApp();
   const app = state.app;
-  const [a, f, w] = await Promise.all([
+  const [a, f, w, r] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery()),
     api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery()),
     loadWorkspaces(app, mine),
+    loadRuns(app, mine),
   ]);
-  if (mine !== listsSeq || w === null) return false;
+  if (mine !== listsSeq || w === null || r === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
   // With no focus the server applied its default, the most recently active
@@ -1063,6 +1075,7 @@ async function loadLists() {
   }
   renderApps();
   renderWorkspaces(app, w);
+  renderRuns(app, r);
   renderFavList();
   return true;
 }
@@ -1085,11 +1098,16 @@ function focusChanged() {
 }
 
 // syncNoRecords shows, when a result is empty, a note with one way out: clear
-// the search when there is one, else switch to the other mode.
+// the search when there is one, else switch to the other mode. When the
+// focus matches nothing yet it says so instead; the next refresh asks again.
 function syncNoRecords(empty) {
   const note = $("no-records");
   note.hidden = !empty;
   if (!empty) return;
+  if (focusInfo && focusInfo.empty) {
+    note.replaceChildren(emptyText());
+    return;
+  }
   const link = el("button", "link inline-link");
   link.type = "button";
   if (state.search) {
@@ -1570,6 +1588,7 @@ function renderResult(result) {
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
+  noteFocus(result);
   syncNoRecords(!result.rows || result.rows.length === 0);
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);

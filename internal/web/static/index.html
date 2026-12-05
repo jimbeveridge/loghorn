@@ -24,6 +24,7 @@
   </div>
 </header>
 <div id="error" class="banner" role="alert" hidden></div>
+<div id="focus-banner" class="focus-banner" role="note" hidden>This app sends no branch, so its worktrees mix here. Export without <code>loghorn run</code>? Set <code>OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vcs.ref.head.name=$(git branch --show-current)</code> (README, Workspaces and runs).</div>
 <p id="empty" class="empty" hidden>No labelled records yet — lines need a labels.schema</p>
 <div class="layout">
 <aside id="sidebar" class="sidebar">
@@ -50,6 +51,10 @@
     <div id="sb-workspace" class="sb-field">
       <label class="sb-l" for="workspace">Workspace</label>
       <div class="sb-body"><select id="workspace"></select><span id="workspace-others" class="sb-note ws-others" hidden></span></div>
+    </div>
+    <div id="sb-run" class="sb-field">
+      <label class="sb-l" for="run">Run</label>
+      <div class="sb-body"><select id="run"></select></div>
     </div>
     <div id="sb-favs" class="sb-field">
       <span class="sb-l" id="sb-favs-label">Favorites</span>
