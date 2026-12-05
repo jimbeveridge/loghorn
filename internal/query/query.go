@@ -61,6 +61,12 @@ type Query struct {
 	Source string `json:"source,omitempty" toml:"source,omitempty"`
 	// Service restricts a run to one service's records; "" and "*" mean
 	// every service. It is not saved with a favorite.
+	//
+	// It is the record's app key (record.Record.AppKey, the _app_key
+	// column); the rename to App comes with favorites. Until then rename
+	// any of these Service fields (also trace.Node, trace.AggOptions) by
+	// hand, never with a search and replace on ".Service": they share the
+	// name with the OTel service.name, which stays.
 	Service string   `json:"service,omitempty" toml:"-"`
 	Range   Range    `json:"range" toml:"range"`
 	Filters []Filter `json:"filters" toml:"filters"`

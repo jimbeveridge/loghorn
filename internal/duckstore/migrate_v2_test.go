@@ -33,6 +33,12 @@ func v1ID(day, k int) int64 { return int64(day)<<32 + int64(k) }
 // writeV1Fixture writes dir as a version 1 loghorn left it: the DuckDB file
 // (records and _fields, no _meta) holding hot, and an unstamped archive per
 // day of archived.
+//
+// It writes the literal version 1 table definitions, never the current ones
+// (tables.go moves on with each version, and a fixture built from it is not
+// version 1). Check what a migration wrote through rawEngine and ATTACH ...
+// (READ_ONLY), not OpenFiles: OpenFiles refuses a file at any other version,
+// so it can't show a half-migrated folder.
 func writeV1Fixture(t *testing.T, dir string, hot []v1Row, archived map[int][]v1Row) {
 	t.Helper()
 	e := rawEngine(t)

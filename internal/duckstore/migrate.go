@@ -236,6 +236,9 @@ func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err 
 			err = derr
 		}
 	}()
+	// estimated_size is only the progress total: it still counts rows that
+	// archiving deleted until DuckDB compacts the table, so it can exceed the
+	// rows copied. Tests must not assert exact progress counts.
 	var n int64
 	if err := e.wc.QueryRowContext(bg, "SELECT coalesce(sum(estimated_size), 0) FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' AND table_name = ?", migAlias, recordsTable).Scan(&n); err != nil {
 		return err
