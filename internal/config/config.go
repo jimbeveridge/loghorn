@@ -137,6 +137,19 @@ func ParseSize(s string) (int64, error) {
 	return n << shift, nil
 }
 
+// FormatSize writes a byte count with the largest binary unit it reaches
+// and one decimal, dropping a ".0": "512 B", "2.1 GiB", "10 GiB".
+func FormatSize(n int64) string {
+	for i := len(sizeUnits) - 1; i >= 0; i-- {
+		u := sizeUnits[i]
+		if n >= 1<<u.shift {
+			s := strconv.FormatFloat(float64(n)/float64(int64(1)<<u.shift), 'f', 1, 64)
+			return strings.TrimSuffix(s, ".0") + " " + u.suffix
+		}
+	}
+	return strconv.FormatInt(n, 10) + " B"
+}
+
 // Ports are serve's three ports.
 type Ports struct{ Web, OTLPHTTP, OTLPGRPC int }
 

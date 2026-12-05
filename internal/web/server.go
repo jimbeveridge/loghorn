@@ -99,6 +99,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
+	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/apps", s.apps)
 	mux.HandleFunc("GET /api/schema", s.getSchema)
 	mux.HandleFunc("PUT /api/schema", s.putSchema)

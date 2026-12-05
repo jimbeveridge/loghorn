@@ -36,6 +36,11 @@ type archiveState struct {
 	lastDay int // the latest day written (writer); 0 until Archive runs
 	cutoff  int // the first day kept (today − KeepDays); 0 until Archive runs
 	gen     int // the last gen nextGen gave out
+	// names are the producers' app and service by key (loadProducerNames)
+	// and capped the keys the cap evicted a file of: written by the writer
+	// under schemaMu, read by ArchiveUsage.
+	names  map[string]producerID
+	capped map[string]bool
 }
 
 // DefaultKeepDays is how many days before today archives are kept when
@@ -200,8 +205,9 @@ func (e *Engine) hotDays() (days map[int]bool, ok bool) {
 }
 
 // Archive moves every closed day (before today) from the database file to
-// Parquet, deletes archives older than today − KeepDays and merges small
-// shared archives (mergeArchives) (writer only).
+// Parquet, deletes archives older than today − KeepDays, merges small
+// shared archives (mergeArchives) and evicts files over ArchiveCap
+// (enforceCap) (writer only).
 // A day whose export fails or doesn't validate stays in the files, with a
 // warning, and is tried again next time.
 func (e *Engine) Archive(today int) error {
@@ -256,6 +262,11 @@ func (e *Engine) archive(today int) error {
 	}
 	if err := e.mergeArchives(today); err != nil {
 		e.warnOnce("loghorn: DuckDB archive merge failed (the files stay as they are, and the merge is tried again later): " + firstLine(err))
+		errs = append(errs, err)
+	}
+	e.loadProducerNames()
+	if err := e.enforceCap(); err != nil {
+		e.warnOnce("loghorn: DuckDB archive cap failed (tried again at the next archive): " + firstLine(err))
 		errs = append(errs, err)
 	}
 	e.schemaMu.Lock()

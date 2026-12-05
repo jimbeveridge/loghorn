@@ -605,6 +605,31 @@ or has not yet answered.
   `loghorn run`'s incoming spool (serve down) still writes text, which
   serve adopts into the store.
 
+## D-037 The archive keeps `keep-days` and fits `archive-cap` by evicting the heaviest producer
+
+- **Date:** 2026-12-05 · **Status:** Accepted · **Decided by:** Jim, in
+  the archive retention design (`docs/superpowers/specs/2026-12-05-archive-retention-design.md`)
+- **Decision:** `[serve] keep-days` (default 60) and `archive-cap`
+  (default 10 GiB, "0" for none) bound the Parquet archive. Each change to
+  it is one commit (`duckstore.commit`: files published, journaled, then
+  the replaced ones deleted). A producer (app key and service) with at
+  least a million records in a day gets that day in a file of its own;
+  small shared days merge into weekly files. Past the cap, serve evicts
+  whole files, one commit each: the oldest file of the producer with the
+  most bytes in producer files, never a producer's newest; with no such
+  file, the oldest shared file, never the newest shared one. An evicted
+  producer file also deletes that producer's `_instances` rows up to its
+  last day. When nothing may go, serve warns once. `GET /api/storage` and
+  `loghorn status` report the archive's size, the cap, keep days and the
+  producers the cap cut short.
+- **Why:** On a dev machine one chatty service fills the disk; evicting
+  its oldest days keeps every other producer's history whole. Evicting by
+  file needs no row rewrite, so the cap costs a delete, not a scan.
+- **Consequences:** A capped producer's history starts later than
+  keep-days; status names it. `_fields` tallies stay (they are per app
+  and source), so a field may stay listed with no rows left. The newest
+  files are never evicted, so a cap below them is exceeded, with a warning.
+
 ---
 
 ## Open questions

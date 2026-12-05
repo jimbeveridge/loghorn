@@ -368,3 +368,14 @@ func TestValidateKeepDays(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatSize(t *testing.T) {
+	for n, want := range map[int64]string{
+		0: "0 B", 512: "512 B", 1024: "1 KiB", 1536: "1.5 KiB", 10 << 30: "10 GiB",
+		2254857830: "2.1 GiB", 3 << 40: "3 TiB", (1 << 20) - 1: "1024 KiB",
+	} {
+		if got := FormatSize(n); got != want {
+			t.Errorf("FormatSize(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

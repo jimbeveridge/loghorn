@@ -96,6 +96,7 @@ func cmdStatus(args []string, env cliEnv) int {
 		if sess.OTLPGRPCPort != 0 {
 			fmt.Fprintf(env.stdout, "otlp/grpc: %s\n", sess.OTLPGRPCEndpoint())
 		}
+		fmt.Fprint(env.stdout, storageLines(path))
 	} else {
 		if errors.Is(err, sock.ErrNotRunning) {
 			fmt.Fprintln(env.stderr, "loghorn: "+downMessage(path))
