@@ -112,6 +112,9 @@ func (b *Book) path(app string, scope Scope) (string, error) {
 		if app == allApps {
 			return "", ErrNeedApp
 		}
+		if err := b.ensure(svcconf.Dir(b.Base, app), app); err != nil {
+			return "", err
+		}
 		return b.appPath(app), nil
 	}
 	return "", fmt.Errorf("unknown scope %q: want app or global", scope)
@@ -208,6 +211,24 @@ func (b *Book) List(app string) ([]Listed, error) {
 }
 
 func (b *Book) list(app string) ([]Listed, error) {
+	apps := []string{app}
+	if app == allApps {
+		var err error
+		if apps, err = b.appKeys(); err != nil {
+			return nil, err
+		}
+	}
+	for _, a := range apps {
+		if err := b.ensure(svcconf.Dir(b.Base, a), a); err != nil {
+			return nil, err
+		}
+	}
+	return b.listRaw(app)
+}
+
+// listRaw is list without converting v1 folders first (conversion itself
+// needs the pins that exist).
+func (b *Book) listRaw(app string) ([]Listed, error) {
 	global, err := load(b.globalPath())
 	if err != nil {
 		return nil, err

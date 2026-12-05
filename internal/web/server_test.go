@@ -695,43 +695,6 @@ func TestKindsBadRange400(t *testing.T) {
 	}
 }
 
-func TestPinsRoundTrip(t *testing.T) {
-	f := newFixture(t, services)
-	var got struct {
-		Pins []struct{ Source, Kind string }
-	}
-	f.getJSON(t, "/api/pins?app=shop-api", &got)
-	if got.Pins == nil || len(got.Pins) != 0 {
-		t.Fatalf("empty pins = %#v", got.Pins)
-	}
-	code, b := f.do(t, http.MethodPut, "/api/pins?app=shop-api", `{"pins":[{"source":"otel","kind":"db"},{"source":"otel","kind":"db"}]}`, "")
-	if code != 200 || json.Unmarshal(b, &got) != nil || len(got.Pins) != 1 || got.Pins[0].Kind != "db" {
-		t.Fatalf("PUT = %d %s", code, b)
-	}
-	got.Pins = nil
-	f.getJSON(t, "/api/pins?app=shop-api", &got)
-	if len(got.Pins) != 1 || got.Pins[0].Source != "otel" || got.Pins[0].Kind != "db" {
-		t.Fatalf("pins = %+v", got.Pins)
-	}
-	if _, err := os.Stat(filepath.Join(f.base, "services", "shop-api", "pins.toml")); err != nil {
-		t.Fatal(err)
-	}
-	code, b = f.do(t, http.MethodPut, "/api/pins?app=*", `{"pins":[]}`, "")
-	wantError(t, code, 400, b)
-	if !strings.Contains(string(b), "Choose an app to save") {
-		t.Errorf("PUT * = %s", b)
-	}
-	code, b = f.do(t, http.MethodGet, "/api/pins?app=*", "", "")
-	wantError(t, code, 400, b)
-	code, b = f.do(t, http.MethodPut, "/api/pins?app=mail", `{"pins":[{"source":"bogus","kind":"db"}]}`, "")
-	wantError(t, code, 400, b)
-	code, b = f.do(t, http.MethodPut, "/api/pins?app=mail", `{"pins":`, "")
-	wantError(t, code, 400, b)
-	if _, err := os.Stat(f.svcDir("mail")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refused pin PUT created config: %v", err)
-	}
-}
-
 func TestQueryAppFilter(t *testing.T) {
 	f := newFixture(t, services)
 	matched := func(body string) int {

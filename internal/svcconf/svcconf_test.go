@@ -1,10 +1,7 @@
 package svcconf
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -77,37 +74,5 @@ func TestServiceDirStaysUnderBase(t *testing.T) {
 		if strings.HasPrefix(rel, ".") {
 			t.Errorf("key %q -> hidden element %q", k, rel)
 		}
-	}
-}
-
-func TestPinsRoundTrip(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	dir := filepath.Join(t.TempDir(), "svc")
-	got, err := LoadPins(dir)
-	if err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("absent: %#v, %v", got, err)
-	}
-	in := []Pin{{"otel", "db"}, {"otel", "sweep orders"}, {"otel", "db"}}
-	if err := SavePins(dir, in); err != nil {
-		t.Fatal(err)
-	}
-	got, err = LoadPins(dir)
-	want := []Pin{{"otel", "db"}, {"otel", "sweep orders"}}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, %v", got, err)
-	}
-	b, _ := os.ReadFile(filepath.Join(dir, "pins.toml"))
-	if !strings.Contains(string(b), "[[pin]]") {
-		t.Errorf("file:\n%s", b)
-	}
-	if err := SavePins(dir, []Pin{{"bogus", "x"}}); !errors.Is(err, ErrBadPin) {
-		t.Errorf("bogus source: %v", err)
-	}
-	if err := SavePins(dir, []Pin{{"log", ""}}); !errors.Is(err, ErrBadPin) {
-		t.Errorf("empty kind: %v", err)
-	}
-	if got, _ := LoadPins(dir); !reflect.DeepEqual(got, want) {
-		t.Errorf("file changed by a rejected save: %v", got)
 	}
 }

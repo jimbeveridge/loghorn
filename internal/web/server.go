@@ -35,7 +35,7 @@ import (
 //go:embed static
 var embedded embed.FS
 
-// maxBody caps request bodies (schemas, queries, favorites, pins).
+// maxBody caps request bodies (schemas, queries, favorites).
 const maxBody = 1 << 20
 
 // Options configures the handler.
@@ -90,8 +90,6 @@ func New(o Options) http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("GET /api/kinds", s.kinds)
-	mux.HandleFunc("GET /api/pins", s.getPins)
-	mux.HandleFunc("PUT /api/pins", s.putPins)
 	mux.HandleFunc("GET /api/schema", s.getSchema)
 	mux.HandleFunc("PUT /api/schema", s.putSchema)
 	mux.HandleFunc("POST /api/query", s.query)
@@ -323,53 +321,6 @@ func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
 		out.Apps = append(out.Apps, appCountJSON{c.Name, c.Count})
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-type pinsJSON struct {
-	Pins []svcconf.Pin `json:"pins"`
-}
-
-func (s *server) getPins(w http.ResponseWriter, r *http.Request) {
-	app, ok := readApp(w, r)
-	if !ok {
-		return
-	}
-	pins, err := svcconf.LoadPins(s.appDir(app))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, pinsJSON{pins})
-}
-
-// putPins replaces the app's pins and returns them as saved (sources
-// normalised, duplicates dropped).
-func (s *server) putPins(w http.ResponseWriter, r *http.Request) {
-	app, ok := saveApp(w, r)
-	if !ok {
-		return
-	}
-	var body pinsJSON
-	if err := decode(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad pins: "+err.Error())
-		return
-	}
-	dir := s.appDir(app)
-	s.writeMu.Lock()
-	err := svcconf.SavePins(dir, body.Pins)
-	var pins []svcconf.Pin
-	if err == nil {
-		pins, err = svcconf.LoadPins(dir)
-	}
-	s.writeMu.Unlock()
-	switch {
-	case errors.Is(err, svcconf.ErrBadPin):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case err != nil:
-		writeError(w, http.StatusInternalServerError, err.Error())
-	default:
-		writeJSON(w, http.StatusOK, pinsJSON{pins})
-	}
 }
 
 // effective returns the effective schema of source's records within app:
