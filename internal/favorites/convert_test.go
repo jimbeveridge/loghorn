@@ -244,7 +244,7 @@ kind = "checkout"
 		`pin checkout (spans) → favorite "checkout (spans)", pinned`,
 		`converted; the old pins are in pins.toml.v1`,
 	} {
-		if !strings.Contains(log, "loghorn: favorites of shop-api: "+want) {
+		if !strings.Contains(log, "favorites of shop-api: "+want) {
 			t.Errorf("log lacks %q:\n%s", want, log)
 		}
 	}

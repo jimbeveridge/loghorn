@@ -224,7 +224,7 @@ func (b *Book) pinBuiltin(id string, top *int) (bool, error) {
 
 func (b *Book) logf(app, format string, args ...any) {
 	if b.Logf != nil {
-		b.Logf("loghorn: favorites of %s: %s", app, fmt.Sprintf(format, args...))
+		b.Logf("favorites of %s: %s", app, fmt.Sprintf(format, args...))
 	}
 }
 

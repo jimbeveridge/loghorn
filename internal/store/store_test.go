@@ -429,3 +429,35 @@ func TestUntimedAfterOutOfRangeKeepsValidTime(t *testing.T) {
 		t.Errorf("untimed record's _time = %v, want %v", got, t0)
 	}
 }
+
+// TestCountsFavoriteSpecs: Store.Counts answers each spec over the stored
+// records, a spec that does not fit the schema with its reason.
+func TestCountsFavoriteSpecs(t *testing.T) {
+	s := New(ModeHistorical, time.Time{})
+	defer s.Close()
+	s.Add(svcRec("a", t0), time.Time{})
+	s.Add(svcRec("a", t0), time.Time{})
+	s.Add(svcRec("b", t0), time.Time{})
+	sch, err := s.Schema("*", "otel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs := []query.CountSpec{
+		{},
+		{App: "a"},
+		{App: "b", Filters: []query.Filter{{Field: "k", Op: "=", Values: []string{"v"}}}},
+		{Filters: []query.Filter{{Field: "k", Op: "regex", Values: []string{"("}}}},
+	}
+	got, err := s.Counts(context.Background(), sch, "otel", specs, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{3, 2, 1} {
+		if got[i].N != want || got[i].Err != "" {
+			t.Errorf("spec %d = %+v, want %d", i, got[i], want)
+		}
+	}
+	if got[3].Err == "" {
+		t.Errorf("bad regex counted: %+v", got[3])
+	}
+}

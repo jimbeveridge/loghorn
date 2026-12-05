@@ -85,6 +85,7 @@ func startView(port int, cwd string, mode store.Mode, in config.Input) *webServe
 	handler := web.New(web.Options{
 		Store: st, ConfigBase: base,
 		PID: os.Getpid(), Cwd: cwd, Port: ln.Addr().(*net.TCPAddr).Port, Started: time.Now(),
+		Logf: func(format string, a ...any) { fmt.Fprintf(os.Stderr, "loghorn: "+format+"\n", a...) },
 	})
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()

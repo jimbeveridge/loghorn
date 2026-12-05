@@ -101,13 +101,13 @@ func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 		t.Fatalf("no URL; stderr %q", out.String())
 	}
 	m := regexp.MustCompile(`web view at (http://127\.0\.0\.1:\d+/)`).FindStringSubmatch(out.String())
-	resp, err := http.Get(m[1] + "api/kinds")
+	resp, err := http.Get(m[1] + "api/apps")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
-		t.Fatalf("kinds = %d", resp.StatusCode)
+		t.Fatalf("apps = %d", resp.StatusCode)
 	}
 	if socks, _ := filepath.Glob(filepath.Join(tmp, "loghorn", "*.sock")); len(socks) != 0 {
 		t.Fatalf("open made a socket: %v", socks)

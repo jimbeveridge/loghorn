@@ -211,6 +211,7 @@ func Start(o Options) (*Server, error) {
 		PID: os.Getpid(), Port: webPort, Started: started,
 		DataDir: o.DataDir, Socket: o.Socket, Version: o.Version, OTLPPort: otlpPort,
 		OTLPGRPCPort: grpcPort, OneShot: o.OneShot,
+		Logf: s.logf,
 	})
 	s.webSrv = &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = s.webSrv.Serve(webLn) }()

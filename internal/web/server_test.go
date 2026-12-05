@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,9 @@ import (
 type fixture struct {
 	srv  *httptest.Server
 	base string // temp config base (<base>/services/<key>/)
+
+	mu   sync.Mutex
+	logs []string // what the server logged (Options.Logf)
 }
 
 func newFixture(t *testing.T, files ...string) *fixture {
@@ -36,9 +40,22 @@ func newFixture(t *testing.T, files ...string) *fixture {
 	}
 	base := t.TempDir()
 	now := time.Date(2026, 11, 17, 18, 0, 0, 0, time.UTC)
-	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: base, Now: func() time.Time { return now }}))
-	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, base: base}
+	f := &fixture{base: base}
+	logf := func(format string, args ...any) {
+		f.mu.Lock()
+		f.logs = append(f.logs, fmt.Sprintf(format, args...))
+		f.mu.Unlock()
+	}
+	f.srv = httptest.NewServer(New(Options{Store: st, ConfigBase: base, Now: func() time.Time { return now }, Logf: logf}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// logged is every line the server logged so far.
+func (f *fixture) logged() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.logs...)
 }
 
 // svcDir is the config dir of app key under the fixture's base.
@@ -344,7 +361,7 @@ func TestForeignHost403(t *testing.T) {
 	port := f.srv.Listener.Addr().(interface{ String() string }).String()
 	port = port[strings.LastIndex(port, ":")+1:]
 	for _, host := range []string{"evil.example:" + port, "evil.example", "127.0.0.1:1", "localhost.evil.example:" + port, "127.0.0.1"} {
-		for _, path := range []string{"/", "/api/kinds", "/api/session", "/api/favorites", "/static/index.html"} {
+		for _, path := range []string{"/", "/api/apps", "/api/session", "/api/favorites", "/static/index.html"} {
 			req, _ := http.NewRequest(http.MethodGet, f.srv.URL+path, nil)
 			req.Host = host
 			resp, err := f.srv.Client().Do(req)
@@ -359,7 +376,7 @@ func TestForeignHost403(t *testing.T) {
 		}
 	}
 	// localhost:<port> is the server's own name too.
-	req, _ := http.NewRequest(http.MethodGet, f.srv.URL+"/api/kinds", nil)
+	req, _ := http.NewRequest(http.MethodGet, f.srv.URL+"/api/apps", nil)
 	req.Host = "localhost:" + port
 	resp, err := f.srv.Client().Do(req)
 	if err != nil {
@@ -379,8 +396,8 @@ func TestForeignHostWrites403(t *testing.T) {
 	port = port[strings.LastIndex(port, ":")+1:]
 	reqs := []struct{ method, path, body string }{
 		{http.MethodPut, "/api/schema?stream=db", `{"stream":"db","fields":[]}`},
-		{http.MethodPut, "/api/favorites/x", `{"stream":"db"}`},
-		{http.MethodDelete, "/api/favorites/x", ""},
+		{http.MethodPut, "/api/favorites/app/x", `{"name":"x"}`},
+		{http.MethodDelete, "/api/favorites/app/x", ""},
 		{http.MethodPost, "/api/query", `{"stream":"db"}`},
 	}
 	for _, host := range []string{"evil.example:" + port, "evil.example", "127.0.0.1:1"} {
@@ -412,9 +429,9 @@ func TestForeignOrigin403(t *testing.T) {
 	for _, o := range []string{"http://evil.example", "null", "https" + strings.TrimPrefix(f.srv.URL, "http")} {
 		code, b := f.do(t, http.MethodPut, "/api/schema?stream=db", body, o)
 		wantError(t, code, 403, b)
-		code, b = f.do(t, http.MethodPut, "/api/favorites/x", `{"stream":"db"}`, o)
+		code, b = f.do(t, http.MethodPut, "/api/favorites/app/x", `{"name":"x"}`, o)
 		wantError(t, code, 403, b)
-		code, b = f.do(t, http.MethodDelete, "/api/favorites/x", "", o)
+		code, b = f.do(t, http.MethodDelete, "/api/favorites/app/x", "", o)
 		wantError(t, code, 403, b)
 	}
 	f.noServices(t)
@@ -424,53 +441,18 @@ func TestMissingOriginPut403(t *testing.T) {
 	f := newFixture(t, pino)
 	code, b := f.do(t, http.MethodPut, "/api/schema?stream=db", `{"stream":"db","fields":[]}`, "-")
 	wantError(t, code, 403, b)
-	code, b = f.do(t, http.MethodPut, "/api/favorites/x", `{"stream":"db"}`, "-")
+	code, b = f.do(t, http.MethodPut, "/api/favorites/app/x", `{"name":"x"}`, "-")
 	wantError(t, code, 403, b)
-	code, b = f.do(t, http.MethodDelete, "/api/favorites/x", "", "-")
+	code, b = f.do(t, http.MethodDelete, "/api/favorites/app/x", "", "-")
 	wantError(t, code, 403, b)
 	f.noServices(t)
 }
 
-func TestFavoritesRoutes(t *testing.T) {
-	f := newFixture(t, pino)
-	var favs []struct {
-		Name  string
-		Query struct{ Search string }
-	}
-	f.getJSON(t, "/api/favorites", &favs)
-	if favs == nil || len(favs) != 0 {
-		t.Fatalf("empty favorites = %#v", favs)
-	}
-	name := url.PathEscape("slow db / errors")
-	if code, b := f.do(t, http.MethodPut, "/api/favorites/"+name, `{"search":"x"}`, ""); code != 200 {
-		t.Fatalf("PUT = %d %s", code, b)
-	}
-	code, b := f.do(t, http.MethodPut, "/api/favorites/"+name, `{"search":"y"}`, "")
-	wantError(t, code, 409, b)
-	if code, b := f.do(t, http.MethodPut, "/api/favorites/"+name+"?overwrite=1", `{"search":"y"}`, ""); code != 200 {
-		t.Fatalf("overwrite = %d %s", code, b)
-	}
-	f.getJSON(t, "/api/favorites", &favs)
-	if len(favs) != 1 || favs[0].Name != "slow db / errors" || favs[0].Query.Search != "y" {
-		t.Fatalf("favorites = %+v", favs)
-	}
-	if _, err := os.Stat(filepath.Join(f.svcDir("default"), "queries.toml")); err != nil {
-		t.Fatal(err)
-	}
-	code, b = f.do(t, http.MethodPut, "/api/favorites/"+strings.Repeat("n", 101), `{}`, "")
-	wantError(t, code, 400, b)
-	if code, b := f.do(t, http.MethodDelete, "/api/favorites/"+name, "", ""); code != 200 {
-		t.Fatalf("DELETE = %d %s", code, b)
-	}
-	code, b = f.do(t, http.MethodDelete, "/api/favorites/"+name, "", "")
-	wantError(t, code, 404, b)
-}
-
 func TestEmptyStore(t *testing.T) {
 	f := newFixture(t)
-	code, b := f.do(t, http.MethodGet, "/api/kinds?source=log", "", "")
-	if code != 200 || strings.TrimSpace(string(b)) != `{"kinds":[],"apps":[]}` {
-		t.Fatalf("kinds = %d %s; want none", code, b)
+	code, b := f.do(t, http.MethodGet, "/api/apps?source=log", "", "")
+	if code != 200 || strings.TrimSpace(string(b)) != `{"apps":[]}` {
+		t.Fatalf("apps = %d %s; want none", code, b)
 	}
 	var sess struct {
 		Mode       string
@@ -538,12 +520,12 @@ const spans = "../../testdata/web/spans.jsonl"
 func TestSpanAndLogSourcesApart(t *testing.T) {
 	f := newFixture(t, pino, spans)
 	for _, c := range []struct{ source, want string }{
-		{"otel", `{"kinds":[],"apps":[{"key":"demo-svc","count":9}]}`},
-		{"log", `{"kinds":[],"apps":[{"key":"default","count":8}]}`},
+		{"otel", `{"apps":[{"key":"demo-svc","count":9}]}`},
+		{"log", `{"apps":[{"key":"default","count":8}]}`},
 	} {
-		code, b := f.do(t, http.MethodGet, "/api/kinds?source="+c.source+"&from=all", "", "")
+		code, b := f.do(t, http.MethodGet, "/api/apps?source="+c.source+"&from=all", "", "")
 		if code != 200 || strings.TrimSpace(string(b)) != c.want {
-			t.Errorf("kinds of %s = %d %s; want %s", c.source, code, b, c.want)
+			t.Errorf("apps of %s = %d %s; want %s", c.source, code, b, c.want)
 		}
 	}
 
@@ -639,58 +621,43 @@ func TestSchemaPutOtelWritesOtelDir(t *testing.T) {
 
 const services = "../../testdata/web/services.jsonl"
 
-type kindsResp struct {
-	Kinds []struct {
-		Name  string
-		Count int
-	}
+type appsResp struct {
 	Apps []struct {
 		Key   string
 		Count int
 	}
 }
 
-// TestKindsListsApps: /api/kinds lists no kinds (records have none since
-// schema v2) and counts each app's records of the source in the range.
-func TestKindsListsApps(t *testing.T) {
+// TestAppsEndpoint: /api/apps counts each app's records of the source in
+// the range; /api/kinds and /api/pins are gone.
+func TestAppsEndpoint(t *testing.T) {
 	f := newFixture(t, services)
-	var all kindsResp
-	f.getJSON(t, "/api/kinds?source=otel&app=shop-api&from=all", &all)
-	if all.Kinds == nil || len(all.Kinds) != 0 {
-		t.Errorf("kinds = %+v; want []", all.Kinds)
-	}
+	var all appsResp
+	f.getJSON(t, "/api/apps?source=otel&app=shop-api&from=all", &all)
 	if len(all.Apps) != 2 || all.Apps[0].Key != "shop-api" || all.Apps[0].Count != 88 ||
 		all.Apps[1].Key != "mail" || all.Apps[1].Count != 5 {
 		t.Errorf("apps = %+v", all.Apps)
 	}
-	var early kindsResp
-	f.getJSON(t, "/api/kinds?source=otel&app=shop-api&from=2026-11-17T16:00:00Z&to=2026-11-17T16:30:00Z", &early)
+	var early appsResp
+	f.getJSON(t, "/api/apps?source=otel&from=2026-11-17T16:00:00Z&to=2026-11-17T16:30:00Z", &early)
 	if len(early.Apps) == 0 || early.Apps[0].Key != "shop-api" || early.Apps[0].Count >= 88 {
 		t.Errorf("apps before 16:30 = %+v; want some of shop-api's, not all", early.Apps)
 	}
-	var logs kindsResp
-	f.getJSON(t, "/api/kinds?source=log&from=all", &logs)
-	if len(logs.Kinds) != 0 || fmt.Sprint(logs.Apps) != "[{shop-api 5} {default 3}]" {
-		t.Errorf("log kinds = %+v", logs)
+	var logs appsResp
+	f.getJSON(t, "/api/apps?source=log&from=all", &logs)
+	if fmt.Sprint(logs.Apps) != "[{shop-api 5} {default 3}]" {
+		t.Errorf("log apps = %+v", logs)
+	}
+	for _, path := range []string{"/api/kinds?source=otel", "/api/pins?app=shop-api"} {
+		code, b := f.do(t, http.MethodGet, path, "", "")
+		wantError(t, code, http.StatusNotFound, b)
 	}
 }
 
-func TestKindsUnknownAppEmpty(t *testing.T) {
-	f := newFixture(t, services)
-	code, b := f.do(t, http.MethodGet, "/api/kinds?source=otel&app=nobody&from=all", "", "")
-	if code != 200 || !strings.Contains(string(b), `"kinds":[]`) {
-		t.Fatalf("kinds = %d %s", code, b)
-	}
-	var got kindsResp
-	if err := json.Unmarshal(b, &got); err != nil || len(got.Apps) != 2 {
-		t.Fatalf("apps = %s (%v)", b, err)
-	}
-}
-
-func TestKindsBadRange400(t *testing.T) {
+func TestAppsBadRange400(t *testing.T) {
 	f := newFixture(t, services)
 	for _, q := range []string{"from=yesterday", "to=later", "source=bogus"} {
-		code, b := f.do(t, http.MethodGet, "/api/kinds?app=shop-api&"+q, "", "")
+		code, b := f.do(t, http.MethodGet, "/api/apps?"+q, "", "")
 		wantError(t, code, 400, b)
 	}
 }
@@ -797,38 +764,6 @@ func TestSchemaPutConcurrentMerge(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(f.svcDir("shop-api"), "fields-otel.toml"))
 	if err != nil || strings.Count(string(data), "[[field]]") != n {
 		t.Fatalf("file: %v\n%s", err, data)
-	}
-}
-
-func TestFavoritesPerApp(t *testing.T) {
-	f := newFixture(t, services)
-	if code, b := f.do(t, http.MethodPut, "/api/favorites/x?app=shop-api", `{"stream":"db","source":"otel","app":"shop-api"}`, ""); code != 200 {
-		t.Fatalf("PUT = %d %s", code, b)
-	}
-	var favs []struct{ Name string }
-	f.getJSON(t, "/api/favorites?app=mail", &favs)
-	if favs == nil || len(favs) != 0 {
-		t.Fatalf("mail favorites = %#v", favs)
-	}
-	f.getJSON(t, "/api/favorites?app=shop-api", &favs)
-	if len(favs) != 1 || favs[0].Name != "x" {
-		t.Fatalf("shop-api favorites = %+v", favs)
-	}
-	data, err := os.ReadFile(filepath.Join(f.svcDir("shop-api"), "queries.toml"))
-	if err != nil || strings.Contains(string(data), "service") || strings.Contains(string(data), "shop-api") {
-		t.Fatalf("queries.toml: %v\n%s", err, data)
-	}
-	code, b := f.do(t, http.MethodGet, "/api/favorites?app=*", "", "")
-	wantError(t, code, 400, b)
-	for _, m := range []string{http.MethodPut, http.MethodDelete} {
-		code, b := f.do(t, m, "/api/favorites/x?app=*", `{"stream":"db"}`, "")
-		wantError(t, code, 400, b)
-		if !strings.Contains(string(b), "Choose an app to save") {
-			t.Errorf("%s * = %s", m, b)
-		}
-	}
-	if code, b := f.do(t, http.MethodDelete, "/api/favorites/x?app=shop-api", "", ""); code != 200 {
-		t.Fatalf("DELETE = %d %s", code, b)
 	}
 }
 

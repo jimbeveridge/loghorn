@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"slices"
@@ -8,6 +9,10 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/favorites"
+	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
 // BenchmarkDurationSQL: durationSQL over 1,000,000 single-unit integer
@@ -44,40 +49,8 @@ func BenchmarkDurationSQL(b *testing.B) {
 // in the DuckDB file, through all_records. Each op is the filter's count
 // and its first 100 rows by _time; p50-ms is the median op.
 func BenchmarkPresenceFilters(b *testing.B) {
-	const perDay = 300_000
-	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: b.TempDir(), KeepDays: 7})
-	if err != nil {
-		b.Fatal(err)
-	}
+	e := presenceEngine(b)
 	defer e.Close()
-	today := int(time.Now().Unix() / 86400)
-	// A third each of server spans with an HTTP method, client spans with a
-	// database system, and internal spans; attributes of a realistic size.
-	gen := `SELECT (? << 32) + i, make_timestamp_ns((CAST(? AS BIGINT) * 86400 + i // 4) * 1000000000), false, 'otel', 'shop-api',
-		'shop-api', NULL, 'i-1', 'dev', 4242, 'app',
-		printf('%032x', i), printf('%016x', i), NULL,
-		['server', 'client', 'internal'][i % 3 + 1],
-		'INFO', 'op ' || (i % 50), (i % 997) / 10.0,
-		CAST(CASE i % 3
-			WHEN 0 THEN '{"http.request.method":"GET","http.route":"/items/{id}","http.response.status_code":200,"url.path":"/items/' || i || '","server.address":"localhost","user_agent.original":"Mozilla/5.0","name":"GET /items/{id}","kind":"server"}'
-			WHEN 1 THEN '{"db.system.name":"postgresql","db.query.text":"SELECT * FROM items WHERE id = $1","db.namespace":"shop","db.operation.name":"SELECT","server.address":"db","name":"SELECT items","kind":"client"}'
-			ELSE '{"job":"sweep","name":"sweep ' || (i % 7) || '","kind":"internal"}' END AS JSON),
-		encode('{"span_id":"' || printf('%016x', i) || '"}')
-		FROM range(` + itoa(perDay) + `) t(i)`
-	e.wmu.Lock()
-	for d := today - 2; d <= today; d++ {
-		if err := e.exec("INSERT INTO "+e.dest.ref()+" ("+columnList()+") "+gen, d, d); err != nil {
-			e.wmu.Unlock()
-			b.Fatal(err)
-		}
-	}
-	e.wmu.Unlock()
-	if err := e.Archive(today); err != nil {
-		b.Fatal(err)
-	}
-	if len(e.arch.files) != 2 {
-		b.Fatalf("%d archives, want 2", len(e.arch.files))
-	}
 	for _, c := range []struct{ name, where string }{
 		{"server-http", `"span.kind" = 'server' AND attributes->>'http.request.method' IS NOT NULL`},
 		{"client-db", `"span.kind" = 'client' AND attributes->>'db.system.name' IS NOT NULL`},
@@ -114,5 +87,93 @@ func BenchmarkPresenceFilters(b *testing.B) {
 				fmt.Printf("%s: p50 %v over %d\n", c.name, p50, len(took))
 			}
 		})
+	}
+}
+
+// perDay is the number of spans presenceEngine generates per day.
+const perDay = 300_000
+
+// presenceEngine is an engine holding 3 days of perDay generated spans of
+// shop-api, the two closed days archived to Parquet and today in the DuckDB
+// file. A third each are server spans with an HTTP method, client spans with
+// a database system, and internal spans; attributes of a realistic size.
+func presenceEngine(b *testing.B) *Engine {
+	b.Helper()
+	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: b.TempDir(), KeepDays: 7})
+	if err != nil {
+		b.Fatal(err)
+	}
+	today := int(time.Now().Unix() / 86400)
+	gen := `SELECT (? << 32) + i, make_timestamp_ns((CAST(? AS BIGINT) * 86400 + i // 4) * 1000000000), false, 'otel', 'shop-api',
+		'shop-api', NULL, 'i-1', 'dev', 4242, 'app',
+		printf('%032x', i), printf('%016x', i), NULL,
+		['server', 'client', 'internal'][i % 3 + 1],
+		'INFO', 'op ' || (i % 50), (i % 997) / 10.0,
+		CAST(CASE i % 3
+			WHEN 0 THEN '{"http.request.method":"GET","http.route":"/items/{id}","http.response.status_code":200,"url.path":"/items/' || i || '","server.address":"localhost","user_agent.original":"Mozilla/5.0","name":"GET /items/{id}","kind":"server"}'
+			WHEN 1 THEN '{"db.system.name":"postgresql","db.query.text":"SELECT * FROM items WHERE id = $1","db.namespace":"shop","db.operation.name":"SELECT","server.address":"db","name":"SELECT items","kind":"client"}'
+			ELSE '{"job":"sweep","name":"sweep ' || (i % 7) || '","kind":"internal"}' END AS JSON),
+		encode('{"span_id":"' || printf('%016x', i) || '"}')
+		FROM range(` + itoa(perDay) + `) t(i)`
+	e.wmu.Lock()
+	for d := today - 2; d <= today; d++ {
+		if err := e.exec("INSERT INTO "+e.dest.ref()+" ("+columnList()+") "+gen, d, d); err != nil {
+			e.wmu.Unlock()
+			b.Fatal(err)
+		}
+	}
+	e.wmu.Unlock()
+	if err := e.Archive(today); err != nil {
+		b.Fatal(err)
+	}
+	if len(e.arch.files) != 2 {
+		b.Fatalf("%d archives, want 2", len(e.arch.files))
+	}
+	return e
+}
+
+// BenchmarkFavoriteCounts: query.Counts with every span built-in's spec
+// over presenceEngine's spans, the one statement the favorites list sends.
+// p50-ms is the median op; it must stay at or under 500 ms.
+func BenchmarkFavoriteCounts(b *testing.B) {
+	e := presenceEngine(b)
+	defer e.Close()
+	tl, err := e.Tallies(record.SourceOtel, "*")
+	if err != nil {
+		b.Fatal(err)
+	}
+	sch := schema.FromTallies(record.SourceOtel, tl)
+	var specs []query.CountSpec
+	var names []string
+	for _, bi := range favorites.Builtins() {
+		if bi.Query.Source == record.SourceOtel {
+			specs = append(specs, query.CountSpec{App: "shop-api", Filters: bi.Query.Filters, Search: bi.Query.Search})
+			names = append(names, bi.ID)
+		}
+	}
+	ctx := context.Background()
+	var took []time.Duration
+	b.ResetTimer()
+	for range b.N {
+		start := time.Now()
+		got, err := query.Counts(ctx, e, sch, record.SourceOtel, specs, time.Time{}, time.Time{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		took = append(took, time.Since(start))
+		for i, c := range got {
+			if c.Err != "" {
+				b.Fatalf("%s: %s", names[i], c.Err)
+			}
+		}
+		if got[0].N != perDay { // kind_server: a third of 3 days
+			b.Fatalf("kind_server = %d, want %d", got[0].N, perDay)
+		}
+	}
+	slices.Sort(took)
+	p50 := took[len(took)/2]
+	b.ReportMetric(float64(p50.Microseconds())/1000, "p50-ms")
+	if testing.Verbose() {
+		fmt.Printf("favorite counts (%d specs): p50 %v over %d\n", len(specs), p50, len(took))
 	}
 }

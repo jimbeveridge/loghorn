@@ -140,13 +140,13 @@ func TestStartServesSessionAndWeb(t *testing.T) {
 	if sess != want {
 		t.Fatalf("Probe %+v != Session %+v", sess, want)
 	}
-	resp, err := http.Get(sess.WebURL() + "api/kinds")
+	resp, err := http.Get(sess.WebURL() + "api/apps")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
-		t.Fatalf("GET /api/kinds = %d", resp.StatusCode)
+		t.Fatalf("GET /api/apps = %d", resp.StatusCode)
 	}
 }
 

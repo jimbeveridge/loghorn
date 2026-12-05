@@ -62,12 +62,18 @@ type Options struct {
 	OTLPPort     int
 	OTLPGRPCPort int
 	OneShot      bool // started inside 'loghorn run -serve'
+
+	// Logf logs one line per notable event (a favorites folder converted
+	// from v1); nil is silent.
+	Logf func(format string, args ...any)
 }
 
 type server struct {
-	o       Options
-	static  fs.FS
-	writeMu sync.Mutex // serialises pins, field settings and favorites writes
+	o      Options
+	static fs.FS
+	// book holds the favorites; its own lock serialises their writes.
+	book    *favorites.Book
+	writeMu sync.Mutex // serialises field settings writes
 }
 
 // Listen opens a TCP listener on 127.0.0.1:port (0 picks a free port).
@@ -84,12 +90,12 @@ func New(o Options) http.Handler {
 	if err != nil {
 		panic(err) // the embed directive guarantees static/ exists
 	}
-	s := &server{o: o, static: sub}
+	s := &server{o: o, static: sub, book: &favorites.Book{Base: o.ConfigBase, Logf: o.Logf}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
-	mux.HandleFunc("GET /api/kinds", s.kinds)
+	mux.HandleFunc("GET /api/apps", s.apps)
 	mux.HandleFunc("GET /api/schema", s.getSchema)
 	mux.HandleFunc("PUT /api/schema", s.putSchema)
 	mux.HandleFunc("POST /api/query", s.query)
@@ -98,8 +104,10 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/trace", s.trace)
 	mux.HandleFunc("GET /api/aggregate", s.aggregate)
 	mux.HandleFunc("GET /api/favorites", s.listFavorites)
-	mux.HandleFunc("PUT /api/favorites/{name}", s.putFavorite)
-	mux.HandleFunc("DELETE /api/favorites/{name}", s.deleteFavorite)
+	mux.HandleFunc("POST /api/favorites", s.createFavorite)
+	mux.HandleFunc("PUT /api/favorites/{scope}/{id}", s.updateFavorite)
+	mux.HandleFunc("PATCH /api/favorites/{scope}/{id}", s.markFavorite)
+	mux.HandleFunc("DELETE /api/favorites/{scope}/{id}", s.deleteFavorite)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -220,17 +228,6 @@ func saveApp(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return app, true
 }
 
-// readApp is the ?app= of a read that is per app only (pins, favorites);
-// the page asks each app in turn for all of them.
-func readApp(w http.ResponseWriter, r *http.Request) (string, bool) {
-	app := appParam(r)
-	if app == allApps {
-		writeError(w, http.StatusBadRequest, "choose an app")
-		return "", false
-	}
-	return app, true
-}
-
 // appDir is the config directory of one app (never allApps).
 func (s *server) appDir(app string) string {
 	return svcconf.Dir(s.o.ConfigBase, app)
@@ -284,28 +281,32 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type countJSON struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
-}
-
 type appCountJSON struct {
 	Key   string `json:"key"`
 	Count int    `json:"count"`
 }
 
-// kinds counts the records of every app, for one source, within the
-// ?from=&to= range (query range values). Its kinds list is always empty:
-// records have no kinds since schema v2.
-func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
-	src, ok := sourceParam(w, r)
-	if !ok {
-		return
-	}
+// rangeParam resolves the optional ?from=&to= (query range values). On a
+// bad value it writes a 400 and returns false.
+func (s *server) rangeParam(w http.ResponseWriter, r *http.Request) (from, to time.Time, ok bool) {
 	rng := query.Range{From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to")}
 	from, to, err := rng.Resolve(s.o.Now(), s.o.Store.RunStart())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return from, to, false
+	}
+	return from, to, true
+}
+
+// apps counts the records of every app, for one source, within the
+// ?from=&to= range.
+func (s *server) apps(w http.ResponseWriter, r *http.Request) {
+	src, ok := sourceParam(w, r)
+	if !ok {
+		return
+	}
+	from, to, ok := s.rangeParam(w, r)
+	if !ok {
 		return
 	}
 	sc, err := s.o.Store.Apps(src, from, to)
@@ -314,9 +315,8 @@ func (s *server) kinds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := struct {
-		Kinds []countJSON    `json:"kinds"`
-		Apps  []appCountJSON `json:"apps"`
-	}{[]countJSON{}, make([]appCountJSON, 0, len(sc))}
+		Apps []appCountJSON `json:"apps"`
+	}{make([]appCountJSON, 0, len(sc))}
 	for _, c := range sc {
 		out.Apps = append(out.Apps, appCountJSON{c.Name, c.Count})
 	}
@@ -638,62 +638,225 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 	}{raw, jsoncolor.Tokens(raw), sql, tokens, text})
 }
 
+// listedJSON is a favorite as /api/favorites lists it: Count is null when
+// it was not counted (a hidden built-in, or CountError says why).
+type listedJSON struct {
+	favorites.Listed
+	Count      *int   `json:"count"`
+	CountError string `json:"countError,omitempty"`
+}
+
+// listFavorites lists the favorites of ?source= for ?app= (every app's for
+// allApps), each counted within ?from=&to= by one Store.Counts call over the
+// app's effective schema. Hidden built-ins are listed and not counted.
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
-	app, ok := readApp(w, r)
+	src, ok := sourceParam(w, r)
 	if !ok {
 		return
 	}
-	favs, err := favorites.Load(s.appDir(app))
+	from, to, ok := s.rangeParam(w, r)
+	if !ok {
+		return
+	}
+	app := appParam(r)
+	ls, err := s.book.List(app)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, favs)
-}
-
-// putFavorite stores the body (a query.Query) under the path's name, in the
-// ?app= favorites (the query's own app is not saved).
-func (s *server) putFavorite(w http.ResponseWriter, r *http.Request) {
-	app, ok := saveApp(w, r)
-	if !ok {
-		return
-	}
-	var q query.Query
-	if err := decode(r, &q); err != nil {
-		writeError(w, http.StatusBadRequest, "bad query: "+err.Error())
-		return
-	}
-	f := favorites.Favorite{Name: r.PathValue("name"), Query: q}
-	s.writeMu.Lock()
-	err := favorites.Put(s.appDir(app), f, r.URL.Query().Get("overwrite") == "1")
-	s.writeMu.Unlock()
-	switch {
-	case errors.Is(err, favorites.ErrExists):
-		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, favorites.ErrBadName):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case err != nil:
+	sch, err := s.effective(app, src)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
-	default:
-		writeJSON(w, http.StatusOK, f)
-	}
-}
-
-func (s *server) deleteFavorite(w http.ResponseWriter, r *http.Request) {
-	app, ok := saveApp(w, r)
-	if !ok {
 		return
 	}
-	name := r.PathValue("name")
-	s.writeMu.Lock()
-	err := favorites.Delete(s.appDir(app), name)
-	s.writeMu.Unlock()
+	out := make([]listedJSON, 0, len(ls))
+	var specs []query.CountSpec
+	var at []int // out index of each spec
+	for _, l := range ls {
+		if fs, ok := record.ParseSource(l.Query.Source); !ok || fs != src {
+			continue
+		}
+		out = append(out, listedJSON{Listed: l})
+		if l.Hidden {
+			continue
+		}
+		sp := query.CountSpec{App: app, Filters: l.Query.Filters, Search: l.Query.Search}
+		if app == allApps {
+			sp.App = l.App // "" (every app) for a global favorite
+		}
+		specs = append(specs, sp)
+		at = append(at, len(out)-1)
+	}
+	counts, err := s.o.Store.Counts(r.Context(), sch, src, specs, from, to)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for i, c := range counts {
+		l := &out[at[i]]
+		if c.Err != "" {
+			l.CountError = c.Err
+			continue
+		}
+		n := c.N
+		l.Count = &n
+	}
+	writeJSON(w, http.StatusOK, map[string][]listedJSON{"favorites": out})
+}
+
+// favoriteBody is the body of POST and PUT /api/favorites: Scope is where
+// the favorite goes.
+type favoriteBody struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Scope       favorites.Scope `json:"scope"`
+	Query       query.Query     `json:"query"`
+}
+
+// validScope reports whether v names a scope.
+func validScope(v favorites.Scope) bool {
+	return v == favorites.ScopeApp || v == favorites.ScopeGlobal
+}
+
+// readFavorite decodes and checks the body of a save under app: a known
+// scope (an app scope needs an app) and a query valid against the effective
+// schema of app. On failure it writes a 400 and returns false. def is the
+// scope an empty body scope means ("" requires one).
+func (s *server) readFavorite(w http.ResponseWriter, r *http.Request, app string, def favorites.Scope) (favoriteBody, bool) {
+	var body favoriteBody
+	if err := decode(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad favorite: "+err.Error())
+		return body, false
+	}
+	if body.Scope == "" {
+		body.Scope = def
+	}
+	if !validScope(body.Scope) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown scope %q: want app or global", body.Scope))
+		return body, false
+	}
+	if body.Scope == favorites.ScopeApp && app == allApps {
+		writeError(w, http.StatusBadRequest, favorites.ErrNeedApp.Error())
+		return body, false
+	}
+	src, ok := record.ParseSource(body.Query.Source)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source %q", body.Query.Source))
+		return body, false
+	}
+	sch, err := s.effective(app, src)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return body, false
+	}
+	if err := body.Query.Validate(sch); err != nil {
+		writeError(w, http.StatusBadRequest, "bad query: "+err.Error())
+		return body, false
+	}
+	body.Query.App = "" // a favorite belongs to its scope, not the query's app
+	return body, true
+}
+
+// pathScope reads the {scope} path value; on an unknown one it writes a 404
+// and returns false.
+func pathScope(w http.ResponseWriter, r *http.Request) (favorites.Scope, bool) {
+	sc := favorites.Scope(r.PathValue("scope"))
+	if !validScope(sc) {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown scope %q: want app or global", sc))
+		return sc, false
+	}
+	return sc, true
+}
+
+// favoriteError writes err from a Book method with its status.
+func favoriteError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, favorites.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case err != nil:
-		writeError(w, http.StatusInternalServerError, err.Error())
+	case errors.Is(err, favorites.ErrExists):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, favorites.ErrBadName), errors.Is(err, favorites.ErrBuiltin), errors.Is(err, favorites.ErrNeedApp):
+		writeError(w, http.StatusBadRequest, err.Error())
 	default:
-		writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
+		writeError(w, http.StatusInternalServerError, err.Error())
 	}
+}
+
+// createFavorite saves the body as a new favorite of its scope under ?app=.
+func (s *server) createFavorite(w http.ResponseWriter, r *http.Request) {
+	app := appParam(r)
+	body, ok := s.readFavorite(w, r, app, "")
+	if !ok {
+		return
+	}
+	l, err := s.book.Create(app, body.Scope, favorites.Favorite{Name: body.Name, Description: body.Description, Query: body.Query})
+	if err != nil {
+		favoriteError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, listedJSON{Listed: l})
+}
+
+// updateFavorite replaces the favorite {scope}/{id} under ?app= with the
+// body, moving it when the body's scope differs.
+func (s *server) updateFavorite(w http.ResponseWriter, r *http.Request) {
+	sc, ok := pathScope(w, r)
+	if !ok {
+		return
+	}
+	app := appParam(r)
+	if sc == favorites.ScopeApp && app == allApps {
+		writeError(w, http.StatusBadRequest, favorites.ErrNeedApp.Error())
+		return
+	}
+	body, ok := s.readFavorite(w, r, app, sc)
+	if !ok {
+		return
+	}
+	l, err := s.book.Update(app, sc, r.PathValue("id"), body.Scope,
+		favorites.Favorite{Name: body.Name, Description: body.Description, Query: body.Query})
+	if err != nil {
+		favoriteError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, listedJSON{Listed: l})
+}
+
+// markFavorite pins or unpins, hides or shows the favorite {scope}/{id}
+// under ?app=; an absent flag is left alone. Each request changes one
+// favorite under the Book's lock, so quick repeated clicks all land.
+func (s *server) markFavorite(w http.ResponseWriter, r *http.Request) {
+	sc, ok := pathScope(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Pinned *bool `json:"pinned"`
+		Hidden *bool `json:"hidden"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad marks: "+err.Error())
+		return
+	}
+	l, err := s.book.Mark(appParam(r), sc, r.PathValue("id"), body.Pinned, body.Hidden)
+	if err != nil {
+		favoriteError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, listedJSON{Listed: l})
+}
+
+// deleteFavorite deletes the favorite {scope}/{id} under ?app=; for a
+// built-in's override it is Reset.
+func (s *server) deleteFavorite(w http.ResponseWriter, r *http.Request) {
+	sc, ok := pathScope(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.book.Delete(appParam(r), sc, id); err != nil {
+		favoriteError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }

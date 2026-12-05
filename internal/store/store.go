@@ -413,6 +413,17 @@ func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now
 	return res, err
 }
 
+// Counts answers query.Counts over the store with the effective schema sch:
+// one statement, in a read-only transaction like Query's.
+func (s *Store) Counts(ctx context.Context, sch schema.Schema, source string, specs []query.CountSpec, from, to time.Time) (res []query.CountResult, err error) {
+	defer s.read()()
+	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+		res, err = query.Counts(ctx, queryBackend(onConn{s.e, conn}), sch, source, specs, from, to)
+		return err
+	})
+	return res, err
+}
+
 // onConn is the engine with its queries sent on conn.
 type onConn struct {
 	*duckstore.Engine
