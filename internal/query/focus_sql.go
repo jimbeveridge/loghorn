@@ -54,6 +54,9 @@ func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "
 //
 // An empty focus, or one whose rows have no time, gives "false": untimed
 // records are outside every focused selection.
+//
+// The instance disjunct has no app cut of its own: callers put Cond beside
+// the relation's app condition (the focus's App).
 func (r *Resolved) Cond(bind func(v any) string) string {
 	ns := func(t time.Time) string { return "make_timestamp_ns(CAST(" + bind(t.UnixNano()) + " AS BIGINT))" }
 	c := focusCols{

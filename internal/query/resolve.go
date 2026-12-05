@@ -147,8 +147,9 @@ type laneRuns struct {
 
 // pickThis groups insts (instance, pid and launch rows) into runs and lanes,
 // and picks This run as of at: for each lane, its latest run (by start,
-// then key) when that run's Last is no more than QuietAfter before the
-// newest record of insts at or before at.
+// then key), with every run of the lane that overlaps it (its Last at or
+// after the latest run's start), when the latest Last among them is no
+// more than QuietAfter before the newest record of insts at or before at.
 func pickThis(insts []InstanceRow, at time.Time) laneRuns {
 	type runAcc struct {
 		Run
@@ -207,8 +208,26 @@ func pickThis(insts []InstanceRow, at time.Time) laneRuns {
 				latest = a
 			}
 		}
-		if latest != nil && !latest.Last.Before(cut) {
-			out.chosen[latest.Key] = true
+		if latest == nil {
+			continue
+		}
+		// Runs still going when the latest started run beside it (the
+		// workers of a pre-fork server, replicas): they don't replace one
+		// another, so they come and go together.
+		var set []*runAcc
+		last := latest.Last
+		for k := range keys {
+			if a := runs[k]; !a.Last.Before(latest.First) {
+				set = append(set, a)
+				if a.Last.After(last) {
+					last = a.Last
+				}
+			}
+		}
+		if !last.Before(cut) {
+			for _, a := range set {
+				out.chosen[a.Key] = true
+			}
 		}
 	}
 	for k := range out.chosen {

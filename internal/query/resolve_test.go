@@ -142,7 +142,7 @@ func TestResolveLaunchAndGroups(t *testing.T) {
 	recent := kinded(inst("g-new", "shop-api", hm(10, 5), hm(10, 15)), record.IndexGroup, "group:new")
 	r := Resolve(workspace(), []InstanceRow{b2, launch, old, recent}, hm(10, 30))
 	wantKeys(t, "This run", r.Rows, "b2", "launch:x", "group:new")
-	if !r.Since.Equal(hm(10, 0)) {
+	if !r.Since.Equal(hm(9, 58)) { // the launch overlaps b2, so it is a run of This run
 		t.Errorf("since = %v", r.Since)
 	}
 	// A launch with no OTLP instance is its lane's run.
@@ -203,5 +203,30 @@ func TestResolveRunKey(t *testing.T) {
 	}
 	if (*Resolved)(nil).Info() != nil {
 		t.Error("nil Info")
+	}
+}
+
+func TestResolveConcurrentRuns(t *testing.T) {
+	// Pre-fork workers of one server: one lane, interleaved pids, each its
+	// own run. This run keeps all of them, not only the last one started.
+	w1 := kinded(inst("p1", "shop-api", hm(9, 0), hm(11, 0)), record.IndexPid, "pid:p1")
+	w2 := kinded(inst("p2", "shop-api", hm(9, 1), hm(10, 59)), record.IndexPid, "pid:p2")
+	w3 := kinded(inst("p3", "shop-api", hm(9, 2), hm(11, 0)), record.IndexPid, "pid:p3")
+	old := inst("old", "shop-api", hm(7, 0), hm(8, 0)) // replaced: ended before they started
+	r := Resolve(workspace(), []InstanceRow{w1, w2, w3, old}, hm(11, 5))
+	wantKeys(t, "workers", r.Rows, "pid:p1", "pid:p2", "pid:p3")
+	if !r.Since.Equal(hm(9, 0)) {
+		t.Errorf("since = %v", r.Since)
+	}
+
+	// A long-running server beside a short one-off of the same service: the
+	// one-off started last and is long over, but the lane is live.
+	server := inst("srv", "shop-api", hm(8, 0), hm(12, 0))
+	oneOff := inst("one", "shop-api", hm(9, 0), hm(9, 5))
+	r = Resolve(workspace(), []InstanceRow{server, oneOff}, hm(12, 0))
+	wantKeys(t, "server and one-off", r.Rows, "srv", "one")
+	lanes := Lanes(workspace(), []InstanceRow{server, oneOff}, hm(12, 0))
+	if len(lanes) != 1 || !lanes[0].Runs[0].This || !lanes[0].Runs[1].This {
+		t.Errorf("lanes = %+v", lanes)
 	}
 }
