@@ -28,7 +28,7 @@ func TestContext(t *testing.T) {
 		s.Add(ctxLog(t, "api", `,"loghorn.run.id":"r2"`), time.Time{})
 	}
 	for i := 0; i < 5; i++ {
-		s.Add(svcRec("api", "http.server", t0), time.Time{})
+		s.Add(svcRec("api", t0), time.Time{})
 	}
 	for i := 0; i < 4; i++ {
 		s.Add(ctxLog(t, "solo", ""), time.Time{})

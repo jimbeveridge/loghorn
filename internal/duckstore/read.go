@@ -159,17 +159,17 @@ func (e *Engine) Records(ctx context.Context, where string, args ...any) ([]reco
 }
 
 // Context returns the log records just before and after the record with id
-// anchor, in _id order, that share its run (runID != "") or else its service:
+// anchor, in _id order, that share its run (runID != "") or else its app key:
 // at most nBefore before and nAfter after, each oldest first. moreBefore and
 // moreAfter report whether a further matching record exists beyond them.
 // Spans are never part of the context. Values are bound, never spliced.
-func (e *Engine) Context(ctx context.Context, anchor int, runID, service string, nBefore, nAfter int) (before, after []record.Record, moreBefore, moreAfter bool, err error) {
-	match, arg := "_service = ?", service
+func (e *Engine) Context(ctx context.Context, anchor int, runID, app string, nBefore, nAfter int) (before, after []record.Record, moreBefore, moreAfter bool, err error) {
+	match, arg := "_app_key = ?", app
 	if runID != "" {
-		match, arg = "json_extract_string(attributes, "+lit(jsonPointer("loghorn.run.id"))+") = ?", runID
+		match, arg = runIDSQL+" = ?", runID
 	}
 	side := func(cmp, order string, n int) ([]record.Record, bool, error) {
-		q := "SELECT _id, _time, _time_inherited, _service, _source, _stream, _raw FROM " + sessionSchema + "all_records" +
+		q := "SELECT " + carried + " FROM " + sessionSchema + "all_records" +
 			" WHERE _source = 'log' AND " + match + " AND _id " + cmp + " ? ORDER BY _id " + order + " LIMIT " + strconv.Itoa(n+1)
 		recs, err := e.rowsToRecords(ctx, q, arg, int64(anchor))
 		if err != nil {

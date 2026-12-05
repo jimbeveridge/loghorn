@@ -51,7 +51,7 @@ func contextFixture(t *testing.T) *fixture {
 		}
 		add(fmt.Sprintf(`{"timestamp":"2026-11-23T10:00:00Z","severity":"ERROR",%s"labels":{"schema":"app"},"service":{"name":"api"},"loghorn.run.id":"r1"}`, msg))
 	}
-	st.Add(record.Record{Source: record.SourceOtel, Service: "api", Stream: "http.server", Fields: map[string]any{}}, time.Time{})
+	st.Add(record.Record{Source: record.SourceOtel, AppKey: "api", Fields: map[string]any{"span.kind": "http.server"}}, time.Time{})
 	add(`{"timestamp":"2026-11-23T10:00:00Z","message":"solo","labels":{"schema":"app"},"service":{"name":"api"}}`)
 	st.Flush()
 	base := t.TempDir()

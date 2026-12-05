@@ -480,7 +480,7 @@ func (s *Store) Record(seq int) (r record.Record, found bool, err error) {
 }
 
 // ContextResult is the log records around one record: those of its run
-// (Scope "run") or, when it has no run id, of its service (Scope "service").
+// (Scope "run") or, when it has no run id, of its app (Scope "service").
 type ContextResult struct {
 	Scope                 string
 	Anchor                record.Record
@@ -499,16 +499,16 @@ func (s *Store) Context(seq, nBefore, nAfter int) (c ContextResult, found, isSpa
 		return ContextResult{}, false, false, err
 	}
 	a := recs[0]
-	if a.Key().Source != record.SourceLog {
+	if a.SourceOrLog() != record.SourceLog {
 		return ContextResult{}, true, true, nil
 	}
-	runID, _ := a.Fields["loghorn.run.id"].(string)
+	runID, _ := a.Fields[record.RunIDField].(string)
 	c.Anchor = a
 	c.Scope = "service"
 	if runID != "" {
 		c.Scope = "run"
 	}
-	c.Before, c.After, c.MoreBefore, c.MoreAfter, err = s.e.Context(ctx, seq, runID, a.Service, nBefore, nAfter)
+	c.Before, c.After, c.MoreBefore, c.MoreAfter, err = s.e.Context(ctx, seq, runID, a.AppKey, nBefore, nAfter)
 	if err != nil {
 		return ContextResult{}, true, false, err
 	}

@@ -27,7 +27,7 @@ func contextRig(t *testing.T, extra string) (*rig, []record.Record) {
 		r1 = append(r1, a...)
 	}
 	for i := 0; i < 5; i++ {
-		g.add(record.Record{Source: record.SourceOtel, Service: "api", Stream: "http.server", Fields: map[string]any{}})
+		g.add(record.Record{Source: record.SourceOtel, AppKey: "api", Fields: map[string]any{"span.kind": "http.server"}})
 	}
 	return g, r1
 }
@@ -76,7 +76,7 @@ func TestContextServiceNoRun(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		api = append(api, g.add(logRec(t, "api", "app", ""))...)
 		g.add(logRec(t, "web", "app", ""))
-		g.add(record.Record{Source: record.SourceOtel, Service: "api", Stream: "http.server", Fields: map[string]any{}})
+		g.add(record.Record{Source: record.SourceOtel, AppKey: "api", Fields: map[string]any{"span.kind": "http.server"}})
 	}
 	b, a, mb, ma, err := g.e.Context(context.Background(), api[2].Seq, "", "api", 10, 1)
 	if err != nil || mb || !ma {

@@ -42,6 +42,8 @@ func (s Severity) String() string {
 }
 
 // ParseSeverity is case-insensitive; unknown/empty input maps to SevDefault.
+// Only the full names count: "WARN" is SevDefault, not SevWarning, so a test
+// line that must be important needs "ERROR" (or "WARNING").
 func ParseSeverity(s string) Severity {
 	switch strings.ToUpper(strings.TrimSpace(s)) {
 	case "DEBUG":
