@@ -6,8 +6,9 @@
 // -spans loads a stored span file (lines as in .loghorn/loghorn.traces.jsonl)
 // for the Spans mode, the trace waterfall and the aggregate view.
 //
-// Pins, favorites and field settings go to the user's config,
-// $XDG_CONFIG_HOME/loghorn/services/<service>/ (else ~/.config/loghorn/...),
+// Favorites and field settings go to the user's config,
+// $XDG_CONFIG_HOME/loghorn/ (global favorites) and services/<app>/ under it
+// (else ~/.config/loghorn/...),
 // so run it with a scratch config:
 //
 //	XDG_CONFIG_HOME=$(mktemp -d) go run ./internal/web/demo FILE...

@@ -244,6 +244,27 @@
     <button id="schema-close" type="button" class="link">close</button>
   </div>
 </dialog>
+<dialog id="fav-dialog" class="schema-dialog fav-dialog" aria-labelledby="fd-title">
+  <h2 id="fd-title">Save favorite</h2>
+  <label class="fd-row"><span class="fd-l">Name</span><input id="fd-name" type="text" maxlength="100" required autocomplete="off"></label>
+  <label class="fd-row"><span class="fd-l">Description</span><input id="fd-desc" type="text" autocomplete="off"></label>
+  <div class="fd-row" id="fd-scope" role="radiogroup" aria-label="scope"><span class="fd-l">Scope</span>
+    <label><input type="radio" name="fd-scope" id="fd-scope-app" value="app"> This app</label>
+    <label><input type="radio" name="fd-scope" id="fd-scope-global" value="global"> All apps</label>
+  </div>
+  <div class="fd-row"><span class="fd-l"></span><label><input type="checkbox" id="fd-columns"> Save columns</label></div>
+  <div class="fd-row" role="radiogroup" aria-label="range"><span class="fd-l">Range</span>
+    <label><input type="radio" name="fd-range-mode" id="fd-rel"> Relative</label>
+    <label><input type="radio" name="fd-range-mode" id="fd-abs"> Absolute</label>
+  </div>
+  <div class="fd-row"><span class="fd-l"></span><span id="fd-range" class="fd-range"></span></div>
+  <p id="fd-error" class="inline-error" role="alert" hidden></p>
+  <div class="panel-actions">
+    <button id="fd-save" type="button">Save</button>
+    <button id="fd-save-new" type="button">Save as new</button>
+    <button id="fd-cancel" type="button" class="link">Cancel</button>
+  </div>
+</dialog>
 <div id="col-menu" class="menu col-menu" hidden></div>
 <div id="col-sub" class="menu col-menu col-sub" hidden></div>
 </body>

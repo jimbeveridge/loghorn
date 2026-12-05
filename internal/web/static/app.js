@@ -2379,18 +2379,28 @@ function tagInput(box, tags, path, onChange) {
 // once the server has accepted it, and state.filters is exactly those
 // filters, in row order. A triple the server rejects shows the message on
 // its row and stays out of the query. The last row is always empty.
+//
+// A row may have alternatives ("or" rows under it, in t.alts; each has
+// t.parent): the row's filter carries the accepted ones in its or list.
+// triples holds only the main rows.
 
 let triples = [];
+
+// allTriples is every row, each main row followed by its alternatives.
+const allTriples = () => triples.flatMap((t) => [t, ...t.alts]);
+
+// liveTriple reports whether t is still shown (not removed meanwhile).
+const liveTriple = (t) => (t.parent ? triples.includes(t.parent) && t.parent.alts.includes(t) : triples.includes(t));
 
 const isMulti = (op) => op === "in" || op === "not-in";
 const noValue = (op) => op === "empty" || op === "not-empty";
 
 function newTriple(f) {
-  const t = { path: "", op: "", tags: [], value: "", filter: null, error: "", row: null };
+  const t = { path: "", op: "", tags: [], value: "", filter: null, error: "", row: null, alts: [], parent: null };
   if (!f) return t;
   t.path = f.field;
   t.op = f.op;
-  t.filter = f;
+  t.filter = { field: f.field, op: f.op, values: f.values }; // its alternatives live in t.alts
   const vals = Array.isArray(f.values) ? f.values.map(String) : [];
   if (isMulti(f.op)) t.tags = vals;
   else {
@@ -2408,15 +2418,25 @@ function clearTriples() {
   $("triples").replaceChildren();
 }
 
+// syncFilters sets state.filters from the accepted rows: a main row's
+// filter, with its accepted alternatives as its or list. A group whose main
+// row isn't accepted stays out.
 function syncFilters() {
-  state.filters = triples.filter((t) => t.filter).map((t) => t.filter);
+  state.filters = triples.filter((t) => t.filter).map((t) => {
+    const or = t.alts.filter((a) => a.filter).map((a) => a.filter);
+    return or.length ? { ...t.filter, or } : t.filter;
+  });
 }
 
 // rebuildTriples redraws the rows from state.filters; call it once the
 // schema is loaded.
 function rebuildTriples() {
-  triples = state.filters.map(newTriple);
-  $("triples").replaceChildren(...triples.map(tripleRow));
+  triples = state.filters.map((f) => {
+    const t = newTriple(f);
+    t.alts = (Array.isArray(f.or) ? f.or : []).map((a) => Object.assign(newTriple(a), { parent: t }));
+    return t;
+  });
+  $("triples").replaceChildren(...allTriples().map(tripleRow));
   ensureEmptyTriple();
 }
 
@@ -2476,7 +2496,7 @@ async function commitTriple(t, quiet = false) {
   try {
     await api("POST", "/api/query", { source: state.source, app: state.app, range: state.range, filters: [f], limit: 1 });
   } catch (err) {
-    if (!triples.includes(t) || !sameFilter(candidate(t), f)) return; // edited meanwhile
+    if (!liveTriple(t) || !sameFilter(candidate(t), f)) return; // edited meanwhile
     const had = !!t.filter;
     t.filter = null;
     syncFilters();
@@ -2485,7 +2505,7 @@ async function commitTriple(t, quiet = false) {
     else saveURL();
     return;
   }
-  if (!triples.includes(t) || !sameFilter(candidate(t), f)) return;
+  if (!liveTriple(t) || !sameFilter(candidate(t), f)) return;
   t.filter = f;
   setTripleError(t, "");
   syncFilters();
@@ -2496,12 +2516,13 @@ async function commitTriple(t, quiet = false) {
 // row and the search box as typed, then runs the query once.
 async function submitQuery(e) {
   if (e) flashSubmit(); // a click; an Enter flashed already
-  for (const t of triples) {
+  const rows = allTriples();
+  for (const t of rows) {
     const v = t.row && t.row.querySelector(".t-value > input, .t-value > select");
     if (v && !isMulti(t.op)) t.value = v.value;
   }
   state.search = $("search").value;
-  await Promise.all(triples.map((t) => commitTriple(t, true)));
+  await Promise.all(rows.map((t) => commitTriple(t, true)));
   runQuery();
 }
 
@@ -2532,20 +2553,53 @@ function wireSubmit() {
   });
 }
 
+// removeTriple drops row t. An alternative leaves its group; a main row
+// with alternatives hands its place to the first of them.
 function removeTriple(t) {
+  if (t.parent) {
+    const alts = t.parent.alts;
+    const j = alts.indexOf(t);
+    if (j < 0) return;
+    alts.splice(j, 1);
+    t.row.remove();
+    if (t.filter && t.parent.filter) {
+      syncFilters();
+      runQuery();
+    }
+    return;
+  }
   const i = triples.indexOf(t);
   if (i < 0) return;
   triples.splice(i, 1);
   t.row.remove();
+  const changed = !!t.filter || t.alts.some((a) => a.filter);
+  if (t.alts.length) {
+    const [p, ...rest] = t.alts;
+    p.parent = null;
+    p.alts = rest;
+    for (const a of rest) a.parent = p;
+    triples.splice(i, 0, p);
+    p.row.replaceWith(tripleRow(p)); // now a main row: no "or" label, an "or" button
+  }
   ensureEmptyTriple();
-  if (t.filter) {
+  if (changed) {
     syncFilters();
     runQuery();
   }
 }
 
+// addAlternative puts an empty "or" row under t's group and opens its
+// field box.
+function addAlternative(t) {
+  const a = Object.assign(newTriple(), { parent: t });
+  const after = t.alts.length ? t.alts[t.alts.length - 1].row : t.row;
+  t.alts.push(a);
+  after.after(tripleRow(a));
+  a.row.querySelector(".field-pick").focus();
+}
+
 function pickTripleField(t, path) {
-  if (!path && t !== triples[triples.length - 1]) {
+  if (!path && (t.parent || t !== triples[triples.length - 1])) {
     removeTriple(t); // keep exactly one empty triple, at the end
     return;
   }
@@ -2559,7 +2613,8 @@ function pickTripleField(t, path) {
   t.op = ops[0] || "";
   drawTripleControls(t);
   setTripleError(t, path && !field ? "no field " + path + " in these " + (state.source === "otel" ? "spans" : "logs") : "");
-  if (path) ensureEmptyTriple();
+  if (path && !t.parent) ensureEmptyTriple();
+  t.row.querySelector(".t-or").hidden = !path || !!t.parent;
   if (had) {
     syncFilters();
     runQuery();
@@ -2568,7 +2623,7 @@ function pickTripleField(t, path) {
 }
 
 function tripleRow(t) {
-  const row = el("div", "triple");
+  const row = el("div", "triple" + (t.parent ? " t-alt" : ""));
   t.row = row;
   const x = el("button", "chip-x t-x", "×");
   x.type = "button";
@@ -2588,7 +2643,15 @@ function tripleRow(t) {
   const err = el("span", "inline-error t-error");
   err.setAttribute("role", "alert");
   err.hidden = true;
-  row.append(fieldPicker(t.path, (p) => pickTripleField(t, p)), x, op, el("span", "t-value"), err);
+  // The field box redraws on blur, so the press must not take focus.
+  const or = el("button", "link t-or", "+ or");
+  or.type = "button";
+  or.title = "add an alternative: the filter matches when this row or any \"or\" row does";
+  or.hidden = !t.path || !!t.parent;
+  or.addEventListener("mousedown", (e) => e.preventDefault());
+  or.addEventListener("click", () => addAlternative(t));
+  if (t.parent) row.append(el("span", "t-or-label", "or"));
+  row.append(fieldPicker(t.path, (p) => pickTripleField(t, p)), x, op, el("span", "t-value"), err, or);
   drawTripleControls(t);
   if (t.error) setTripleError(t, t.error);
   return row;
@@ -2597,7 +2660,7 @@ function tripleRow(t) {
 // drawTripleControls fills the operator select and value input for t's field.
 function drawTripleControls(t) {
   const row = t.row;
-  row.querySelector(".t-x").hidden = !t.path;
+  row.querySelector(".t-x").hidden = !t.path && !t.parent; // an empty "or" row can go too
   const op = row.querySelector(".t-op");
   op.replaceChildren();
   const field = fieldByPath(t.path);
@@ -3575,27 +3638,139 @@ function savedQuery() {
   return q;
 }
 
-// saveFavorite saves the query as a new favorite of the selected app, or a
-// global one under All, and opens it.
-async function saveFavorite() {
-  const name = prompt("Name for this favorite query:");
-  if (name === null || !name.trim()) return;
-  const body = { name: name.trim(), scope: readOnly() ? "global" : "app", query: savedQuery() };
-  try {
-    const l = await api("POST", withApp("/api/favorites"), body);
-    openFav = { scope: l.scope, app: l.scope === "app" ? l.app || state.app : "", id: l.id };
-    saveURL();
-    favSaved(l.name);
-  } catch (err) {
-    showError(err.status === 409 ? "A favorite with that name exists" : err.detail || err.message);
+// ---- the Save dialog ----
+
+let favDlg = null; // {cur: the open favorite (listed) or null, orig and range: {from, to}, busy}
+
+// relativeRange reports whether r moves with the clock: From this-run, all
+// or a time ago, To now.
+function relativeRange(r) {
+  const from = r.from || DEFAULT_FROM;
+  return (from === "this-run" || from === "all" || isAgo(from)) && (r.to || "now") === "now";
+}
+
+// resolvedTime is a result's resolved bound, "" when unbounded.
+const resolvedTime = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
+
+// openSaveDialog opens the Save dialog for the query on show, filled from
+// the open favorite when there is one.
+function openSaveDialog() {
+  const cur = (openFav && favs.find((f) => sameFav(f, openFav))) || null;
+  const fixed = readOnly() || !!(cur && cur.builtin); // a built-in (or its override) is global
+  // An empty From stays empty: the server reads it as no start (an
+  // absolute range saved from all, or a run with no start).
+  const range = { from: state.range.from ?? DEFAULT_FROM, to: state.range.to || "now" };
+  favDlg = { cur, orig: range, range: { ...range }, busy: false };
+  $("fd-name").value = cur ? cur.name : "";
+  $("fd-desc").value = cur ? cur.description || "" : "";
+  const scope = fixed ? "global" : cur ? cur.scope : "app";
+  $("fd-scope-app").checked = scope === "app";
+  $("fd-scope-global").checked = scope === "global";
+  $("fd-scope-app").disabled = fixed;
+  $("fd-scope-global").disabled = fixed;
+  $("fd-scope").title = fixed ? (readOnly() ? "under All a favorite is saved for all apps" : "a built-in belongs to all apps") : "";
+  const cols = cur && cur.query && Array.isArray(cur.query.columns) ? cur.query.columns : [];
+  $("fd-columns").checked = cols.length > 0;
+  const rel = relativeRange(range);
+  $("fd-rel").checked = rel;
+  $("fd-abs").checked = !rel;
+  drawDialogRange();
+  $("fd-save").hidden = !(cur && favWritable(cur));
+  $("fd-save").title = cur ? "replace \"" + cur.name + "\" with this query" : "";
+  setDialogError("");
+  $("fav-dialog").showModal();
+  $("fd-name").select();
+}
+
+function setDialogError(msg) {
+  $("fd-error").textContent = msg;
+  $("fd-error").hidden = !msg;
+}
+
+// setDialogRange switches the range between Relative and Absolute. Back to
+// the mode the dialog opened in, the range on show returns; otherwise a
+// relative range becomes the last result's resolved times, and an absolute
+// one the whole minutes back from now to its From.
+function setDialogRange(relative) {
+  const orig = favDlg.orig;
+  if (relativeRange(orig) === relative) {
+    favDlg.range = { ...orig };
+  } else if (!relative) {
+    const r = lastResult || {};
+    const from = orig.from === "all" ? "" : resolvedTime(r.from);
+    favDlg.range = { from, to: resolvedTime(r.to) || new Date().toISOString() };
+  } else {
+    const t = Date.parse(orig.from);
+    favDlg.range = isNaN(t)
+      ? { from: "all", to: "now" }
+      : { from: Math.max(1, Math.round((Date.now() - t) / 60000)) + "m", to: "now" };
+  }
+  drawDialogRange();
+}
+
+// drawDialogRange shows the range as it will be saved.
+function drawDialogRange() {
+  const r = favDlg.range;
+  let text = (r.from || "(no start)") + " → " + r.to;
+  const m = /^(\d+)m$/.exec(r.from);
+  if (m && r.to === "now") text += " (the last " + m[1] + " minute" + (m[1] === "1" ? "" : "s") + " whenever it opens)";
+  $("fd-range").textContent = text;
+}
+
+// saveFromDialog saves the query: as a new favorite (POST), or over the
+// open one (PUT). A name clash keeps the dialog open with the message.
+async function saveFromDialog(asNew) {
+  if (!favDlg || favDlg.busy) return;
+  const cur = favDlg.cur;
+  if (!asNew && !(cur && favWritable(cur))) return;
+  const name = $("fd-name").value.trim();
+  if (!name) {
+    setDialogError("Name is required");
+    $("fd-name").focus();
     return;
   }
-  reloadLists();
+  const q = savedQuery();
+  q.range = { ...favDlg.range };
+  q.columns = $("fd-columns").checked ? currentColumns() : [];
+  const body = { name, description: $("fd-desc").value.trim(), scope: $("fd-scope-global").checked ? "global" : "app", query: q };
+  favDlg.busy = true;
+  let l;
+  try {
+    l = asNew ? await api("POST", withApp("/api/favorites"), body) : await api("PUT", favPath(cur), body);
+  } catch (err) {
+    setDialogError(err.status === 409 ? "A favorite with that name exists" : err.detail || err.message);
+    $("fd-name").focus();
+    return;
+  } finally {
+    favDlg.busy = false;
+  }
+  $("fav-dialog").close();
+  openFav = { scope: l.scope, app: l.scope === "app" ? l.app || state.app : "", id: l.id };
+  // The page now shows the favorite as saved.
+  const ranged = JSON.stringify(q.range) !== JSON.stringify(state.range);
+  state.range = q.range;
+  if (q.columns.length) state.columns = q.columns.slice();
+  syncBar();
+  saveURL();
+  favSaved(l.name);
+  if (ranged) rangeApplied();
+  else reloadLists();
 }
 
 function wireFavorites() {
   $("fav-save").title = FAV_SAVE_TITLE;
-  $("fav-save").addEventListener("click", saveFavorite);
+  $("fav-save").addEventListener("click", openSaveDialog);
+  $("fd-save").addEventListener("click", () => saveFromDialog(false));
+  $("fd-save-new").addEventListener("click", () => saveFromDialog(true));
+  $("fd-cancel").addEventListener("click", () => $("fav-dialog").close());
+  $("fd-rel").addEventListener("change", () => setDialogRange(true));
+  $("fd-abs").addEventListener("change", () => setDialogRange(false));
+  // Enter in a text box saves: over the open favorite when it can, else new.
+  $("fav-dialog").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || !(e.target instanceof HTMLInputElement) || e.target.type !== "text") return;
+    e.preventDefault();
+    saveFromDialog($("fd-save").hidden);
+  });
   // The ⋯ menu closes on a press outside it or on Escape.
   document.addEventListener("mousedown", (e) => {
     if (favMenu && !favMenu.el.contains(e.target) && e.target !== favMenu.button) closeFavMenu();

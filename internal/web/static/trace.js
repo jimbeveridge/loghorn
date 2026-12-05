@@ -968,7 +968,6 @@ function spanLinks(n) {
   }
   const app = n.app || "";
   const q = {
-    stream: "*",
     app: app || "*",
     range: { from: "all", to: "now" },
     filters: [{ field: "trace_id", op: "=", values: [tv.data.traceId] }],

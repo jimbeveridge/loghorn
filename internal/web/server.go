@@ -42,7 +42,7 @@ const maxBody = 1 << 20
 type Options struct {
 	Store *store.Store
 	// ConfigBase holds the per-app config: <ConfigBase>/services/<key>/
-	// (svcconf.Dir) with pins, favorites and field settings.
+	// (svcconf.Dir) with its favorites and field settings.
 	ConfigBase string
 	Now        func() time.Time // nil means time.Now
 
