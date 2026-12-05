@@ -2,13 +2,16 @@ package duckstore
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -244,5 +247,149 @@ func TestUnknownHotDaysCountNothingTwice(t *testing.T) {
 	}
 	if n := count(t, e); n != 3 {
 		t.Errorf("%d records, want 3", n)
+	}
+}
+
+// openHeavy opens a store whose producers get their own file at 10 rows.
+func openHeavy(t *testing.T, dir string) *Engine {
+	t.Helper()
+	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3, HeavyRows: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// producerRows are n records of day for app and service ("" for none), with
+// ids from first.
+func producerRows(t *testing.T, day, first, n int, app, service string) []record.Record {
+	t.Helper()
+	var out []record.Record
+	for i := 0; i < n; i++ {
+		r := withSeq(logRec(t, service, "api", `,"n":`+strconv.Itoa(first+i)), day<<32+first+i)
+		r.AppKey = app
+		out = append(out, r)
+	}
+	return out
+}
+
+// splitDay adds 25 rows of a/x, 5 of a/y and 3 of b (no service) to the day
+// before archDay, then archives it.
+func splitDay(t *testing.T, e *Engine) {
+	t.Helper()
+	day := archDay - 1
+	addSync(t, e, producerRows(t, day, 1, 25, "a", "x")...)
+	addSync(t, e, producerRows(t, day, 26, 5, "a", "y")...)
+	addSync(t, e, producerRows(t, day, 31, 3, "b", "")...)
+	addSync(t, e, withSeq(logRec(t, "x", "api", `,"n":99`), archDay<<32+1))
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExportSplitsHeavyProducer(t *testing.T) {
+	dir := t.TempDir()
+	e := openHeavy(t, dir)
+	defer e.Close()
+	splitDay(t, e)
+	var names []string
+	for _, f := range e.arch.files {
+		names = append(names, filepath.Base(f.path))
+		var n int
+		if err := e.DB().QueryRow("SELECT count(*) FROM read_parquet(" + lit(f.path) + ")").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		e.wmu.Lock()
+		kv, err := e.archiveKV(f.path, kvProducerKey)
+		e.wmu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch f.producer {
+		case producerKey("a", "x"):
+			if n != 25 || !reflect.DeepEqual(kv, []string{kvProducerKey, `{"app":"a","service":"x"}`}) {
+				t.Errorf("a/x file: %d rows, kv %v", n, kv)
+			}
+		case "":
+			if n != 8 || len(kv) != 0 {
+				t.Errorf("shared file: %d rows, kv %v", n, kv)
+			}
+		default:
+			t.Errorf("unexpected producer file %s", f.path)
+		}
+	}
+	if len(names) != 2 {
+		t.Errorf("archive files %v, want a producer file and a shared file", names)
+	}
+	if n := count(t, e); n != 34 { // 33 archived + today's
+		t.Errorf("records = %d, want 34", n)
+	}
+	if n := hotCount(t, e); n != 1 {
+		t.Errorf("hot rows = %d, want 1", n)
+	}
+}
+
+func TestReExportReplacesSplit(t *testing.T) {
+	dir := t.TempDir()
+	e := openHeavy(t, dir)
+	defer e.Close()
+	splitDay(t, e)
+	addSync(t, e, producerRows(t, archDay-1, 34, 4, "a", "y")...)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	gens := map[int]bool{}
+	for _, f := range e.arch.files {
+		gens[f.gen] = true
+	}
+	if len(gens) != 1 || len(e.arch.files) != 2 {
+		t.Errorf("files %v, want one generation of two", dayFiles(t, dir, archDay-1))
+	}
+	if n := count(t, e); n != 38 { // 37 archived + today's
+		t.Errorf("records = %d, want 38", n)
+	}
+	var n, distinct int
+	if err := e.DB().QueryRow("SELECT count(*), count(DISTINCT _id) FROM all_records").Scan(&n, &distinct); err != nil || n != distinct {
+		t.Errorf("rows %d, distinct ids %d (%v)", n, distinct, err)
+	}
+}
+
+// TestExportCrashKeepsOneCopy: an export of two files stopped after the
+// first rename is undone at the next open; the earlier files are whole.
+func TestExportCrashKeepsOneCopy(t *testing.T) {
+	dir := t.TempDir()
+	e := openHeavy(t, dir)
+	splitDay(t, e)
+	addSync(t, e, producerRows(t, archDay-1, 34, 4, "a", "y")...)
+	want := rowSums(t, e)
+	e.wmu.Lock()
+	e.stopCommitAfter = 1
+	err := e.archiveDay(e.dest, archDay-1)
+	e.stopCommitAfter = 0
+	e.wmu.Unlock()
+	if !errors.Is(err, errStopped) {
+		t.Fatalf("export: %v, want errStopped", err)
+	}
+	e.Close()
+	e = openHeavy(t, dir)
+	defer e.Close()
+	if got := rowSums(t, e); got != want {
+		t.Errorf("after reopen: %s, want %s", got, want)
+	}
+	if n := count(t, e); n != 38 {
+		t.Errorf("records = %d, want 38", n)
+	}
+	gens := map[int]bool{}
+	for _, f := range e.arch.files {
+		gens[f.gen] = true
+	}
+	if len(gens) != 1 {
+		t.Errorf("files %v, want one generation", dayFiles(t, dir, archDay-1))
+	}
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowSums(t, e); got != want {
+		t.Errorf("after re-export: %s, want %s", got, want)
 	}
 }

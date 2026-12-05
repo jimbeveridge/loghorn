@@ -281,11 +281,24 @@ func (e *Engine) closedDays(p *part, today int) []int {
 	return out
 }
 
+// DefaultHeavyRows is the rows of one producer in a day that get it a file
+// of its own when FileOptions.HeavyRows is 0.
+const DefaultHeavyRows = 1_000_000
+
+func (e *Engine) heavyRows() int {
+	if e.files.HeavyRows > 0 {
+		return e.files.HeavyRows
+	}
+	return DefaultHeavyRows
+}
+
 // archiveDay exports one day of p in one commit: the day's hot rows, with
 // the rows of the day's earlier single-day archives that aren't hot, go to
-// a new file that replaces those archives, and the day's rows leave p.
-// Merged archives are never replaced: their days' late rows go to the new
-// single-day file.
+// new files that replace those archives, and the day's rows leave p. A
+// producer (app and service) with at least HeavyRows rows that day gets a
+// file of its own; the rest go to one shared file (none if nothing is
+// left). Merged archives are never replaced: their days' late rows go to
+// the new single-day files.
 func (e *Engine) archiveDay(p *part, day int) error {
 	lo, hi := int64(day)<<32, int64(day+1)<<32
 	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), p.ref(), lo, hi)
@@ -300,8 +313,61 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	if len(paths) > 0 {
 		src += " UNION ALL " + archiveSelect(paths) + " WHERE _id NOT IN (SELECT _id FROM " + p.ref() + ")"
 	}
-	out := []newFile{{name: archiveName(day, day, "", e.nextGen()), src: src}}
+	heavy, total, err := e.heavyProducers(src)
+	if err != nil {
+		return err
+	}
+	gen := e.nextGen()
+	var out []newFile
+	var conds []string
+	heavyN := 0
+	for _, h := range heavy {
+		cond := fmt.Sprintf("coalesce(_app_key, '') = %s AND coalesce(\"service.name\", '') = %s", lit(h.App), lit(h.Service))
+		conds = append(conds, "("+cond+")")
+		heavyN += h.rows
+		pid := h.producerID
+		out = append(out, newFile{
+			name:     archiveName(day, day, producerKey(pid.App, pid.Service), gen),
+			src:      "SELECT * FROM (" + src + ") WHERE " + cond,
+			producer: &pid,
+		})
+	}
+	switch {
+	case len(heavy) == 0:
+		out = append(out, newFile{name: archiveName(day, day, "", gen), src: src})
+	case total > heavyN:
+		out = append(out, newFile{
+			name: archiveName(day, day, "", gen),
+			src:  "SELECT * FROM (" + src + ") WHERE NOT (" + strings.Join(conds, " OR ") + ")",
+		})
+	}
 	return e.commit(out, replaces, lo, hi)
+}
+
+type heavyProducer struct {
+	producerID
+	rows int
+}
+
+// heavyProducers are the producers with at least HeavyRows rows among the
+// rows of src (in app, service order), and the rows of src in all.
+func (e *Engine) heavyProducers(src string) (heavy []heavyProducer, total int, err error) {
+	rows, err := e.wc.QueryContext(bg, `SELECT coalesce(_app_key, ''), coalesce("service.name", ''), count(*) FROM (`+dedup(src)+`) GROUP BY 1, 2 ORDER BY 1, 2`)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h heavyProducer
+		if err := rows.Scan(&h.App, &h.Service, &h.rows); err != nil {
+			return nil, 0, err
+		}
+		total += h.rows
+		if h.rows >= e.heavyRows() {
+			heavy = append(heavy, h)
+		}
+	}
+	return heavy, total, rows.Err()
 }
 
 // validateRows compares the rows of query src with the Parquet file: the
