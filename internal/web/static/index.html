@@ -27,15 +27,7 @@
 <p id="empty" class="empty" hidden>No labelled records yet — lines need a labels.schema</p>
 <div class="layout">
 <aside id="sidebar" class="sidebar">
-  <div id="rail-tabs" class="tabs rail-tabs" role="tablist" aria-label="controls or favorites">
-    <button type="button" class="tab" role="tab" data-rail="query" aria-controls="sb-query">Query</button>
-    <button type="button" class="tab" role="tab" data-rail="favs" aria-controls="sb-favs">Favorites</button>
-  </div>
-  <div id="sb-favs" class="sb-pane" role="tabpanel" hidden>
-    <ul id="fav-list" class="fav-list"></ul>
-    <p id="fav-status" class="status" role="status"></p>
-  </div>
-  <div id="sb-query" class="sb-pane" role="tabpanel">
+  <div id="sb-query" class="sb-pane">
   <p id="sb-note" class="sb-note" role="status" hidden><span id="sb-note-text"></span><button id="sb-note-back" type="button" class="link"></button>.</p>
   <section id="sb-view" class="sb tabs" role="tablist" aria-label="view">
     <button type="button" class="tab" role="tab" data-view="samples">Samples<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h.01"/><path d="M5.5 4h8"/><path d="M2.5 8h.01"/><path d="M5.5 8h8"/><path d="M2.5 12h.01"/><path d="M5.5 12h8"/></svg></button>
@@ -55,12 +47,14 @@
       <label class="sb-l" for="app">App</label>
       <div class="sb-body"><select id="app"></select></div>
     </div>
-    <div id="sb-stream" class="sb-field">
-      <span class="sb-l" id="sb-stream-label">Stream</span>
+    <div id="sb-favs" class="sb-field">
+      <span class="sb-l" id="sb-favs-label">Favorites</span>
       <div class="sb-body">
-        <div id="kind-list" class="kind-list" role="listbox" aria-labelledby="sb-stream-label"></div>
-        <button id="kind-more" type="button" class="link kind-more" hidden>More ▸</button>
-        <input id="kind-filter" type="search" placeholder="filter kinds" aria-label="filter kinds" hidden>
+        <div id="fav-list" class="fav-list" role="listbox" aria-labelledby="sb-favs-label"></div>
+        <button id="fav-more" type="button" class="link fav-more" hidden>More ▸</button>
+        <input id="fav-filter" type="search" placeholder="filter favorites" aria-label="filter favorites" hidden>
+        <button id="fav-hidden" type="button" class="link fav-more" hidden>Hidden ▸</button>
+        <div id="fav-hidden-list" class="fav-list" hidden></div>
       </div>
     </div>
     <div id="sb-from" class="sb-field">
@@ -136,8 +130,8 @@
     </div>
     <div class="sb-row">
       <button id="col-az" type="button" title="order the columns by their last name part, A to Z; timestamp stays first">A→Z</button>
-      <button id="col-all" type="button" title="add every field of the stream as a column">show all</button>
-      <button id="col-restore" type="button" title="show the stream's default columns" hidden>restore defaults</button>
+      <button id="col-all" type="button" title="add every field as a column">show all</button>
+      <button id="col-restore" type="button" title="show the default columns" hidden>restore defaults</button>
     </div>
   </section>
   </div>

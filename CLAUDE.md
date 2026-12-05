@@ -95,33 +95,28 @@
 - Schema edits from the page queue one after another; each must re-apply its
   patch when it runs, because the previous save's reload replaces
   `schemaData` (see `saveFieldFormat`).
-- Field settings in `fields-<source>.toml` apply to every kind of that source,
-  so a field save must send only what the user changed. Send `type` and
-  `visualizer` only when the user set them; otherwise a width or label edit
-  freezes one kind's inferred type for all kinds.
-- Every async loader in `app.js` (`loadKinds`, `loadPins`, `loadSchema`,
+- Field settings in `fields-<source>.toml` apply to every record of that
+  source, so a field save must send only what the user changed. Send `type`
+  and `visualizer` only when the user set them; otherwise a width or label
+  edit freezes the type inferred now for every record.
+- Every async loader in `app.js` (`loadLists`, `loadSchema`,
   `runQuery`) takes a sequence number and drops its answer when a newer call
   superseded it, and its callers bail out on a superseded load. A new loader
   must do the same, or a slow answer for the previous app or range
   overwrites the current state.
-- Pins, favorites and field settings belong to the selected app. Read and
-  write them for `state.app` only. Under All (`*`) they are read-only, and
-  the page skips per-app writes.
+- App favorites and field settings belong to the selected app. Read and
+  write them for `state.app` only. Under All (`*`) the favorites list shows
+  every app's favorites, but writes to app favorites (and field settings)
+  stay refused; global favorites can be written under any app.
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
   `XDG_CONFIG_HOME` is unset).
 - A loader's success path calls `clearError` (`runQuery`, `openTrace`,
   `openAggregate`), which wipes a banner another loader just showed. Run a
   deep-link load after the table query, as `restoreTraceFromURL` does.
-- In Spans mode a stream is a span kind (`http.server`, a span name or type;
-  see `/api/kinds`), not `app`. A check that leaves the stream on a log
-  stream sees an empty table.
 - A browser check of a view with no button yet can call it directly:
   `await import('/static/agg.js')` (or `trace.js`) in Playwright's evaluate
   shares the page's module instance.
-- In Spans mode the stream `*` (`ALL_KINDS`, `record.AllStreams`) is every
-  span kind at once; the Heatmap view selects it on entry. It is not the
-  app `*` (All apps), and pins never accept it.
 - A heatmap cell's list narrows with `Query.Cell` (`from <= time < to`,
   `lo <= duration_ms < hi` on the raw number), not with range + filters:
   `Range.To` is inclusive, so a span on a bucket edge would land in two
@@ -136,8 +131,7 @@
   any show, hide or URL write, or the breadcrumb, back labels and sidebar
   lock go stale. Close through `nav.back()`, never `history.back()` directly.
 - The demo loads spans with `-spans FILE` (lines as in serve's
-  `loghorn.traces.jsonl`); the Spans stream list stays empty until an app
-  is selected.
+  `loghorn.traces.jsonl`).
 - Table and graph groups that tie order by count descending, then by the
   group key's text: a timestamp group sorts by its RFC 3339 string, not by
   time.

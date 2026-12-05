@@ -15,8 +15,7 @@ const DEFAULT_FROM = "this-run";
 
 // state is the query, in the server's Query JSON shape.
 export const state = {
-  stream: "",
-  source: "otel", // the mode: "otel" (Spans, the default) or "log" (Logs); `stream` is one of its kinds
+  source: "otel", // the mode: "otel" (Spans, the default) or "log" (Logs)
   app: "", // the app key, "*" for all; "" until loadSession chooses one
   range: { from: DEFAULT_FROM, to: "now" },
   filters: [],
@@ -49,20 +48,20 @@ const MAX_GRAPH_TOP = 50; // the server draws at most this many series
 const stackable = (plot) => !plot || plot.op === "count" || plot.op === "sum";
 
 let session = null;
-let kinds = []; // last /api/kinds answer: [{name, count}] of state.app, by count
+let favs = []; // last /api/favorites answer: the favorites of the mode and app, counted, in server order
 let apps = []; // [{key, count}] of every app in the interval
-let kindsOpen = false; // the kind list's More is expanded
-let started = false; // the first refresh has checked the URL's kind
+let openFav = null; // {scope, app, id} of the favorite open now; app is "" for a global one
+let favsOpen = false; // the favorites list's More is expanded
+let hiddenOpen = false; // the favorites list's Hidden is expanded
 
 const ALL_APPS = "*";
-export const ALL_KINDS = "*"; // the stream of every span kind at once (Spans mode only)
 const APP_KEY = "loghorn.app"; // localStorage: the last app chosen
 const OLD_APP_KEY = "loghorn.service"; // read once as a fallback (one release)
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
-const TOP_KINDS = 10;
+const TOP_FAVS = 10; // unpinned rows shown before More
 let lastResult = null;
-let lastResultStream = ""; // the streamKey() lastResult belongs to
-let schemaData = null; // {schema, ops} of state.stream
+let lastResultKey = ""; // the resultKey() lastResult belongs to
+let schemaData = null; // {schema, ops} of the mode and app
 
 // el builds an element; text, when given, is set with textContent.
 function el(tag, cls, text) {
@@ -83,7 +82,7 @@ function clearError() {
   $("error").textContent = "";
 }
 
-// The page shows a wait cursor while a server call is out (stream, app
+// The page shows a wait cursor while a server call is out (favorite, app
 // and view changes, queries, traces). It appears after BUSY_DELAY_MS so a
 // quick call doesn't flicker, and clears only after the caller has drawn the
 // answer: the count drops in a later task, behind the caller's continuation.
@@ -369,10 +368,10 @@ function firstLine(text) {
 
 // ---- URL state ----
 
-// streamKey identifies the current stream: the same name can exist as a log
-// stream and as a span stream, and in several apps.
-function streamKey() {
-  return state.app + "|" + state.source + ":" + state.stream;
+// resultKey identifies what a result and a schema belong to: the app and
+// the mode.
+function resultKey() {
+  return state.app + "|" + state.source;
 }
 
 // appParam is the &app= query parameter of the selected app.
@@ -385,10 +384,33 @@ function withApp(path) {
   return path.includes("?") ? path + appParam() : path + "?" + appParam().slice(1);
 }
 
-// schemaURL is the schema endpoint for one (stream, source) of the selected
-// app.
-function schemaURL(stream, source) {
-  return "/api/schema?stream=" + encodeURIComponent(stream) + "&source=" + encodeURIComponent(source) + appParam();
+// schemaURL is the schema endpoint for one source of the selected app.
+function schemaURL(source) {
+  return "/api/schema?source=" + encodeURIComponent(source) + appParam();
+}
+
+// favParam is the &fav= URL parameter of the open favorite: global:<id>,
+// app:<id> for the selected app, or under All app:<app>:<id>.
+function favParam() {
+  if (!openFav) return "";
+  let v = openFav.scope + ":" + openFav.id;
+  if (openFav.scope === "app" && state.app === ALL_APPS) v = "app:" + openFav.app + ":" + openFav.id;
+  return "&fav=" + encodeURIComponent(v);
+}
+
+// parseFav reads a fav= URL value. An app's key may contain ":", an id
+// never does: the id follows the last ":", the app sits between the first
+// and the last.
+function parseFav(v) {
+  if (typeof v !== "string") return null;
+  const i = v.indexOf(":");
+  const j = v.lastIndexOf(":");
+  if (i < 0) return null;
+  const scope = v.slice(0, i);
+  const id = v.slice(j + 1);
+  if (!id || (scope !== "app" && scope !== "global")) return null;
+  if (scope === "global") return i === j ? { scope, app: "", id } : null;
+  return { scope, app: i === j ? state.app : v.slice(i + 1, j), id };
 }
 
 function saveURL() {
@@ -398,7 +420,7 @@ function saveURL() {
   // A missing source means otel (Spans), so only log is written.
   if (full.source !== "log") delete full.source;
   if (!full.app) delete full.app;
-  const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + traceURLParams() + aggURLParams();
+  const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + favParam() + traceURLParams() + aggURLParams();
   // history.state marks an entry the trace or aggregate view pushed; keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
 }
@@ -408,7 +430,7 @@ function saveURL() {
 function applyQuery(q) {
   if (!q || typeof q !== "object") return;
   Object.assign(state, q);
-  state.stream = typeof q.stream === "string" ? q.stream : "";
+  delete state.stream; // an old link's stream is ignored; the filters say what it held
   state.source = q.source === "log" ? "log" : "otel";
   // An old link names the app "service" (read for one release); saveURL
   // then writes it back as app.
@@ -433,13 +455,16 @@ function applyQuery(q) {
 }
 
 function loadURL() {
-  const raw = new URLSearchParams(location.search).get("q");
+  const p = new URLSearchParams(location.search);
+  const raw = p.get("q");
   if (!raw) return;
   try {
     applyQuery(JSON.parse(raw));
   } catch {
     showError("ignoring an unreadable query in the URL");
+    return;
   }
+  openFav = parseFav(p.get("fav"));
 }
 
 // ---- query bar ----
@@ -487,7 +512,7 @@ const TO_PRESETS = ["now"];
 function syncBar() {
   syncMode();
   renderApps();
-  renderKindList();
+  renderFavList();
   syncRangeControl("from", state.range.from || DEFAULT_FROM, FROM_PRESETS);
   syncRangeControl("to", state.range.to || "now", TO_PRESETS);
   $("search").value = state.search;
@@ -543,11 +568,11 @@ function customChanged(which) {
   rangeApplied();
 }
 
-// rangeApplied runs what follows a new range: the kinds, the results and an
+// rangeApplied runs what follows a new range: the lists, the results and an
 // open aggregate, which follows From and To. The aggregate goes after the
 // results, so the results' clearError doesn't wipe its error.
 function rangeApplied() {
-  reloadKinds();
+  reloadLists();
   Promise.resolve(runQuery()).finally(aggRangeChanged);
 }
 
@@ -557,18 +582,22 @@ function wireBar() {
     b.addEventListener("click", () => setMode(b.dataset.source));
   }
   $("app").addEventListener("change", () => setApp($("app").value));
-  $("kind-more").addEventListener("click", () => {
-    kindsOpen = !kindsOpen;
-    if (!kindsOpen) $("kind-filter").value = "";
-    renderKindList();
-    if (kindsOpen) $("kind-filter").focus();
+  $("fav-more").addEventListener("click", () => {
+    favsOpen = !favsOpen;
+    if (!favsOpen) $("fav-filter").value = "";
+    renderFavList();
+    if (favsOpen) $("fav-filter").focus();
   });
-  $("kind-filter").addEventListener("input", () => renderKindList());
-  $("kind-filter").addEventListener("keydown", (e) => {
+  $("fav-filter").addEventListener("input", () => renderFavList());
+  $("fav-filter").addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     e.preventDefault();
-    $("kind-filter").value = "";
-    renderKindList();
+    $("fav-filter").value = "";
+    renderFavList();
+  });
+  $("fav-hidden").addEventListener("click", () => {
+    hiddenOpen = !hiddenOpen;
+    renderFavList();
   });
   $("from").addEventListener("change", () => rangeChanged("from"));
   $("to").addEventListener("change", () => rangeChanged("to"));
@@ -627,24 +656,6 @@ function setView(v) {
   if (state.view === "heatmap") forgetHeatSelection(); // coming back starts afresh
   state.view = v;
   syncView();
-  if (v === "heatmap" && state.stream !== ALL_KINDS) {
-    enterAllKinds();
-    return;
-  }
-  runQuery();
-}
-
-// enterAllKinds selects the All kinds stream on entering the Heatmap view.
-// Unlike selectKind it keeps the filters, columns and sort: the All kinds
-// schema has every kind's fields.
-async function enterAllKinds() {
-  state.stream = ALL_KINDS;
-  closeColumnMenu();
-  hiddenThisQuery = [];
-  tempWidths = {};
-  renderKindList();
-  if (!(await loadSchema())) return; // a newer selection took over
-  rebuildExplore();
   runQuery();
 }
 
@@ -686,10 +697,10 @@ let listSeq = 0; // the list load in progress; an older answer is dropped
 const heatCount = (h, ti, bi) => ((h.counts && h.counts[ti]) || [])[bi] || 0;
 
 // heatKey is what decides the heatmap's cells: a query that changes any of
-// it (range, filters, search, bucket, stream, app) clears the selection.
+// it (range, filters, search, bucket, app) clears the selection.
 function heatKey() {
-  const { source, app, stream, range, filters, search, bucket } = state;
-  return JSON.stringify({ source, app, stream, range, filters, search, bucket });
+  const { source, app, range, filters, search, bucket } = state;
+  return JSON.stringify({ source, app, range, filters, search, bucket });
 }
 
 // findHeatCell is the {ti, bi} of h with bucket start and band edges c, or
@@ -777,8 +788,8 @@ const GROUPED_BY = ["name", "service.name"];
 
 // request is the body sent for q. Samples and Heatmap use none of the Table
 // and Graph settings, so they are left out: the server still checks each
-// metric's field, and under All kinds a field numeric in one kind but text in
-// another is text, so a leftover metric would fail the query.
+// metric's field, and over every record a field numeric in some but text in
+// others is text, so a leftover metric would fail the query.
 function request(q) {
   if (q.view !== "samples" && q.view !== "heatmap") return q;
   const { groupBy, aggregates, plot, order, top, ...rest } = q;
@@ -956,7 +967,7 @@ async function loadSession() {
   await chooseApp();
 }
 
-// ---- mode, app and kind list ----
+// ---- mode, app and favorites list ----
 
 function storedApp() {
   try {
@@ -974,9 +985,9 @@ function storeApp(app) {
   }
 }
 
-// kindsURL is the /api/kinds request of the mode and range for one app.
-function kindsURL(app) {
-  return "/api/kinds?source=" + encodeURIComponent(state.source) + "&app=" + encodeURIComponent(app) +
+// rangeQuery is the &source=&from=&to= of the mode and range.
+function rangeQuery() {
+  return "source=" + encodeURIComponent(state.source) +
     "&from=" + encodeURIComponent(state.range.from || DEFAULT_FROM) + "&to=" + encodeURIComponent(state.range.to || "now");
 }
 
@@ -986,7 +997,7 @@ function kindsURL(app) {
 // choice waits for the next refresh.
 async function chooseApp() {
   if (state.app) return;
-  const data = await api("GET", kindsURL(ALL_APPS));
+  const data = await api("GET", "/api/apps?" + rangeQuery());
   const appList = Array.isArray(data.apps) ? data.apps : [];
   if (appList.length === 1) {
     state.app = appList[0].key;
@@ -996,25 +1007,23 @@ async function chooseApp() {
   state.app = storedApp() || (top ? top.key : "");
 }
 
-let kindsSeq = 0;
+let listsSeq = 0;
 
-// loadKinds fetches the kind and app counts of the mode, app and
-// range, and redraws the app selector and the kind list. It returns false
-// when a newer call superseded this one (its answer is dropped).
-async function loadKinds() {
-  const mine = ++kindsSeq;
-  const data = await api("GET", kindsURL(state.app));
-  if (mine !== kindsSeq) return false;
-  kinds = Array.isArray(data.kinds) ? data.kinds : [];
-  apps = Array.isArray(data.apps) ? data.apps : [];
-  try {
-    await loadPins();
-  } catch (err) {
-    showError(err.message);
-  }
-  if (mine !== kindsSeq) return false;
+// loadLists fetches the apps of the mode and range and the favorites of the
+// mode, app and range with their counts, and redraws the app selector and
+// the favorites list. It returns false when a newer call superseded this
+// one (its answer is dropped).
+async function loadLists() {
+  const mine = ++listsSeq;
+  const [a, f] = await Promise.all([
+    api("GET", "/api/apps?" + rangeQuery()),
+    api("GET", "/api/favorites?" + rangeQuery() + appParam()),
+  ]);
+  if (mine !== listsSeq) return false;
+  apps = a && Array.isArray(a.apps) ? a.apps : [];
+  favs = f && Array.isArray(f.favorites) ? f.favorites : [];
   renderApps();
-  renderKindList();
+  renderFavList();
   return true;
 }
 
@@ -1047,9 +1056,9 @@ function clearSearch() {
   runQuery();
 }
 
-// reloadKinds is loadKinds for callers that don't wait for it.
-function reloadKinds() {
-  loadKinds().catch((err) => showError(err.message));
+// reloadLists is loadLists for callers that don't wait for it.
+function reloadLists() {
+  loadLists().catch((err) => showError(err.message));
 }
 
 function syncMode() {
@@ -1086,307 +1095,272 @@ function renderApps() {
 
 const NEED_APP = "Choose an app to save";
 
-// syncReadOnly disables the save controls under All and re-enables them for
-// one app. (Pin toggles, the column menu and the favorites list read
-// readOnly() as they are drawn.)
+// syncReadOnly disables the schema save under All and re-enables it for
+// one app. (The favorites menu and the column menu read readOnly() as they
+// are drawn; the heart saves a global favorite under All.)
 function syncReadOnly() {
-  const ro = readOnly();
-  for (const id of ["fav-save", "schema-save"]) {
-    const b = $(id);
-    b.disabled = ro;
-    if (ro) b.title = NEED_APP;
-    else if (id === "fav-save") b.title = FAV_SAVE_TITLE;
-    else b.removeAttribute("title");
-  }
-  if (railTab === "favs") loadFavorites(); // the list follows the app
+  const b = $("schema-save");
+  b.disabled = readOnly();
+  if (readOnly()) b.title = NEED_APP;
+  else b.removeAttribute("title");
 }
 
 // readOnly is true under All: the union of apps is shown but nothing is
-// saved, because config is per app.
+// saved for one app, because that config is per app.
 const readOnly = () => state.app === ALL_APPS;
 
-// pins is every pin of the apps on show, [{source, kind, app}]: the
-// selected app's, or under All each present app's.
-let pins = [];
-// pinCounts is, under All, the kind counts of each pinned app, keyed
-// app + "\n" + kind.
-let pinCounts = new Map();
-let pinsSeq = 0;
+// favWritable reports whether f's menu may write: an app favorite needs its
+// app selected (not All).
+const favWritable = (f) => f.scope !== "app" || !readOnly();
 
-// loadPins loads the pins of the selected app, or under All of every
-// app present in the interval, and (under All) the counts of the pinned
-// kinds per app. A newer call supersedes an older one.
-async function loadPins() {
-  const mine = ++pinsSeq;
-  const all = readOnly();
-  const appList = all ? apps.map((s) => s.key) : [state.app];
-  const got = await Promise.all(appList.map(async (app) => {
-    const r = await api("GET", "/api/pins?app=" + encodeURIComponent(app));
-    return ((r && r.pins) || []).map((p) => ({ source: p.source, kind: p.kind, app }));
-  }));
-  const counts = new Map();
-  if (all) {
-    const withPins = [...new Set(got.flat().filter((p) => p.source === state.source).map((p) => p.app))];
-    await Promise.all(withPins.map(async (app) => {
-      const r = await api("GET", kindsURL(app));
-      for (const k of (r && r.kinds) || []) counts.set(app + "\n" + k.name, k.count);
-    }));
-  }
-  if (mine !== pinsSeq) return false;
-  pins = got.flat();
-  pinCounts = counts;
-  return true;
+// sameFav reports whether listed favorite f is the one ref ({scope, app, id})
+// names.
+function sameFav(f, ref) {
+  if (!f || !ref || f.scope !== ref.scope || f.id !== ref.id) return false;
+  return f.scope !== "app" || (f.app || state.app) === ref.app;
 }
 
-// pinnedKinds is the mode's pinned kinds, listed first: {name, app}.
-function pinnedKinds() {
-  return pins.filter((p) => p.source === state.source).map((p) => ({ name: p.kind, app: p.app }));
-}
+// favLabel is a row's name: an app favorite under All carries its app.
+const favLabel = (f) => (readOnly() && f.scope === "app" && f.app ? f.name + " · " + f.app : f.name);
 
-// togglePin pins or unpins kind name of the selected app and saves the
-// app's whole pin list.
-let pinSaves = Promise.resolve();
-
-function togglePin(name) {
-  if (readOnly() || name === ALL_KINDS) return;
-  const app = state.app;
-  const source = state.source;
-  // Saves run one after another and each builds its list when it runs, from
-  // the list the previous save left, so two quick toggles both land.
-  const run = async () => {
-    try {
-      // The app's list is read from the server, not from the shared pins
-      // array, which after an app switch holds another app's pins.
-      const cur = await api("GET", "/api/pins?app=" + encodeURIComponent(app));
-      const list = ((cur && cur.pins) || []).map((p) => ({ source: p.source, kind: p.kind }));
-      const i = list.findIndex((p) => p.source === source && p.kind === name);
-      if (i >= 0) list.splice(i, 1);
-      else list.push({ source, kind: name });
-      const r = await api("PUT", "/api/pins?app=" + encodeURIComponent(app), { pins: list });
-      // Merge only while app is on show; otherwise the next loadPins of the
-      // selected app is the source of truth.
-      if (state.app !== app) return;
-      pins = pins.filter((p) => p.app !== app).concat(((r && r.pins) || []).map((p) => ({ source: p.source, kind: p.kind, app })));
-      renderKindList();
-    } catch (err) {
-      showError("saving pins: " + (err.detail || err.message));
-    }
+// favRow draws one favorite: the name, the count (— with the reason when it
+// could not be counted) and the ⋯ menu button.
+function favRow(f, sep) {
+  const on = sameFav(f, openFav);
+  const zero = f.count === 0;
+  const row = el("div", "fav-row" + (zero ? " fav-zero" : "") + (on ? " selected" : "") + (sep ? " fav-sep" : "") +
+    (f.pin ? " fav-pinned" : "") + (f.hidden ? " fav-hidden" : ""));
+  row.dataset.fav = f.scope + ":" + (f.scope === "app" ? (f.app || state.app) + ":" : "") + f.id;
+  row.setAttribute("role", "option");
+  row.setAttribute("aria-selected", String(on));
+  row.tabIndex = 0;
+  const label = favLabel(f);
+  row.title = f.description ? label + " — " + f.description : label;
+  const count = el("span", "fav-count", f.count == null ? "—" : f.count.toLocaleString());
+  if (f.count == null) count.title = f.countError || (f.hidden ? "hidden" : "not counted");
+  row.append(el("span", "fav-name", label), count);
+  const open = () => {
+    if (!on) openFavorite(f);
   };
-  pinSaves = pinSaves.then(run);
-  return pinSaves;
-}
-
-// kindRowExtras adds the pin toggle to a kind row: shown on hover, always
-// when pinned, and disabled under All.
-function kindRowExtras(row, k) {
-  const on = !!k.pinned;
-  const b = el("button", "kind-pin" + (on ? " pinned" : ""), "\u{1F4CC}");
+  row.addEventListener("click", open);
+  row.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    open();
+  });
+  const b = el("button", "fav-menu-btn", "⋯");
   b.type = "button";
-  b.setAttribute("aria-pressed", String(on));
-  if (readOnly()) {
-    b.disabled = true;
-    b.title = NEED_APP;
-  } else {
-    b.title = on ? "Unpin" : "Pin to the top";
-  }
+  b.title = "actions";
+  b.setAttribute("aria-label", "actions for " + label);
+  b.setAttribute("aria-haspopup", "menu");
   // The filter box redraws the list on blur; without this the press would
   // move focus and the redraw would swallow the click.
   b.addEventListener("mousedown", (e) => e.preventDefault());
   b.addEventListener("click", (e) => {
     e.stopPropagation();
-    togglePin(k.name);
+    toggleFavMenu(f, b);
   });
   b.addEventListener("keydown", (e) => e.stopPropagation());
   row.append(b);
-}
-
-// listedKinds is every row of the list in order: the pinned kinds (count
-// from kinds, else 0), then the other kinds in server order.
-function listedKinds() {
-  const counts = new Map(kinds.map((k) => [k.name, k.count]));
-  const pk = pinnedKinds();
-  // Under All a pin belongs to one app, so the kind stays listed too.
-  const pinned = new Set(readOnly() ? [] : pk.map((p) => p.name));
-  return pk.map((p) => ({
-    name: p.name,
-    count: (readOnly() ? pinCounts.get(p.app + "\n" + p.name) : counts.get(p.name)) || 0,
-    pinned: true,
-    app: readOnly() ? p.app : "",
-  })).concat(kinds.filter((k) => !pinned.has(k.name)).map((k) => ({ name: k.name, count: k.count })));
-}
-
-// hasAllKinds: Spans mode lists an All kinds row; Logs mode has none.
-const hasAllKinds = () => state.source === "otel";
-
-// allKindsRow is the All kinds row: stream "*", the sum of the kinds' counts.
-// It is never pinned and always listed first.
-function allKindsRow() {
-  return { name: ALL_KINDS, label: "All kinds", count: kinds.reduce((n, k) => n + k.count, 0) };
-}
-
-// firstKind is the first listed kind with records, else the first listed
-// kind, else "".
-function firstKind() {
-  const rows = listedKinds();
-  const r = rows.find((k) => k.count > 0) || rows[0];
-  return r ? r.name : "";
-}
-
-function kindRow(k, sep) {
-  const on = k.name === state.stream;
-  const row = el("div", "kind-row" + (k.count ? "" : " kind-zero") + (on ? " selected" : "") + (sep ? " kind-sep" : ""));
-  row.dataset.kind = k.name;
-  row.setAttribute("role", "option");
-  row.setAttribute("aria-selected", String(on));
-  row.tabIndex = 0;
-  const label = k.label || (k.app ? k.name + " · " + k.app : k.name);
-  row.title = label;
-  row.append(el("span", "kind-name", label), el("span", "kind-count", k.count.toLocaleString()));
-  row.addEventListener("click", () => {
-    if (k.name !== state.stream) selectKind(k.name);
-  });
-  row.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
-    if (k.name !== state.stream) selectKind(k.name);
-  });
-  if (k.name !== ALL_KINDS) kindRowExtras(row, k);
   return row;
 }
 
-// renderKindList draws the pinned kinds, the top 10 other kinds and, when
-// More is open, the rest narrowed by the filter box. The selected kind is
-// always shown, with 0 when the interval has none of it.
-function renderKindList() {
-  const rows = listedKinds();
-  const all = hasAllKinds() ? [allKindsRow()] : [];
-  const npin = rows.filter((r) => r.pinned).length;
-  const top = rows.slice(0, npin + TOP_KINDS);
-  const rest = rows.slice(npin + TOP_KINDS);
-  const needle = $("kind-filter").value.trim().toLowerCase();
-  const open = kindsOpen && rest.length > 0;
-  const more = open ? rest.filter((r) => r.name.toLowerCase().includes(needle)) : [];
-  const out = all.map((r) => kindRow(r, false));
-  top.forEach((r, i) => out.push(kindRow(r, (npin > 0 && i === npin) || (i === 0 && all.length > 0))));
-  const sel = state.stream;
-  if (sel && !(sel === ALL_KINDS && all.length) && !top.some((r) => r.name === sel) && !more.some((r) => r.name === sel)) {
-    out.push(kindRow(rest.find((r) => r.name === sel) || { name: sel, count: 0 }, out.length > 0));
-  }
-  more.forEach((r, i) => out.push(kindRow(r, i === 0)));
-  $("kind-list").replaceChildren(...out);
-  const btn = $("kind-more");
+// renderFavList draws the favorites in the server's order: the pinned ones,
+// the first TOP_FAVS others and, when More is open, the rest narrowed by
+// the filter box. A built-in that is listed only with records is left out
+// at 0. Hidden built-ins sit behind the Hidden toggle. The open favorite is
+// always shown.
+function renderFavList() {
+  closeFavMenu();
+  const shown = favs.filter((f) => !f.hidden && !(f.builtin && !f.showEmpty && f.count === 0));
+  const hidden = favs.filter((f) => f.hidden);
+  const npin = shown.filter((f) => f.pin).length;
+  const top = shown.slice(0, npin + TOP_FAVS);
+  const rest = shown.slice(npin + TOP_FAVS);
+  const needle = $("fav-filter").value.trim().toLowerCase();
+  const open = favsOpen && rest.length > 0;
+  const more = open ? rest.filter((f) => favLabel(f).toLowerCase().includes(needle)) : [];
+  const out = top.map((f, i) => favRow(f, npin > 0 && i === npin));
+  const sel = openFav && favs.find((f) => sameFav(f, openFav));
+  if (sel && !sel.hidden && !top.includes(sel) && !more.includes(sel)) out.push(favRow(sel, out.length > 0));
+  more.forEach((f, i) => out.push(favRow(f, i === 0)));
+  $("fav-list").replaceChildren(...out);
+  const btn = $("fav-more");
   btn.hidden = rest.length === 0;
   btn.textContent = open ? "Less ▴" : "More (" + rest.length.toLocaleString() + ") ▸";
   btn.setAttribute("aria-expanded", String(open));
-  $("kind-filter").hidden = !open;
+  $("fav-filter").hidden = !open;
+  const hb = $("fav-hidden");
+  const hopen = hiddenOpen && hidden.length > 0;
+  hb.hidden = hidden.length === 0;
+  hb.textContent = "Hidden (" + hidden.length.toLocaleString() + ") " + (hopen ? "▴" : "▸");
+  hb.setAttribute("aria-expanded", String(hopen));
+  $("fav-hidden-list").hidden = !hopen;
+  $("fav-hidden-list").replaceChildren(...(hopen ? hidden.map((f) => favRow(f, false)) : []));
 }
 
-// selectKind makes name the current kind: it resets the columns, filters and
-// explore settings, loads the kind's schema and runs the query. An empty name
-// selects nothing and clears the results.
-async function selectKind(name) {
-  state.stream = name;
-  resetQueryParts();
+// ---- the favorite menu ----
+
+let favMenu = null; // {el, f, button} of the open ⋯ menu
+
+function closeFavMenu() {
+  if (!favMenu) return;
+  favMenu.button.setAttribute("aria-expanded", "false");
+  favMenu.el.remove();
+  favMenu = null;
+}
+
+// toggleFavMenu opens the ⋯ menu of f under button: Pin/Unpin, Rename…, and
+// Hide (built-in) or Unhide (hidden), Reset (override) or Delete (user
+// favorite). Under All an app favorite's items are disabled.
+function toggleFavMenu(f, button) {
+  const again = favMenu && favMenu.button === button;
+  closeFavMenu();
+  if (again) return;
+  const menu = el("div", "menu fav-menu");
+  menu.setAttribute("role", "menu");
+  const ro = !favWritable(f);
+  const item = (label, act) => {
+    const b = el("button", "", label);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    if (ro) {
+      b.disabled = true;
+      b.title = NEED_APP;
+    }
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeFavMenu();
+      act();
+    });
+    menu.append(b);
+  };
+  if (f.hidden) {
+    item("Unhide", () => markFav(f, { hidden: false }));
+  } else {
+    item(f.pin ? "Unpin" : "Pin", () => markFav(f, { pinned: !f.pin }));
+    item("Rename…", () => renameFav(f));
+    if (f.builtin) item("Hide", () => markFav(f, { hidden: true }));
+  }
+  if (f.builtin && f.overridden) item("Reset", () => deleteFav(f, false));
+  if (!f.builtin) item("Delete", () => deleteFav(f, true));
+  document.body.append(menu);
+  const r = button.getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(r.left, window.innerWidth - menu.offsetWidth - 4)) + "px";
+  menu.style.top = r.bottom + 2 + "px";
+  button.setAttribute("aria-expanded", "true");
+  favMenu = { el: menu, f, button };
+}
+
+// favPath is the endpoint of one favorite, with the app it belongs to (the
+// selected app for a global one).
+function favPath(f) {
+  const app = f.scope === "app" ? f.app || state.app : state.app;
+  return "/api/favorites/" + encodeURIComponent(f.scope) + "/" + encodeURIComponent(f.id) + "?app=" + encodeURIComponent(app);
+}
+
+// favWrite runs one favorite request and reloads the list after it.
+async function favWrite(what, method, f, body) {
+  try {
+    await api(method, favPath(f), body);
+  } catch (err) {
+    showError(what + ": " + (err.detail || err.message));
+  }
+  reloadLists();
+}
+
+// markFav pins, unpins, hides or unhides f: one request per click, applied
+// by the server to that favorite alone, so quick clicks all land.
+function markFav(f, marks) {
+  return favWrite("saving the favorite", "PATCH", f, marks);
+}
+
+function renameFav(f) {
+  const name = prompt("New name for this favorite:", f.name);
+  if (name === null || !name.trim() || name.trim() === f.name) return;
+  return favWrite("renaming the favorite", "PUT", f, { name: name.trim(), description: f.description || "", scope: f.scope, query: f.query });
+}
+
+// deleteFav deletes a user favorite (after a confirm) or resets a built-in's
+// override.
+async function deleteFav(f, confirmIt) {
+  if (confirmIt && !confirm("Delete favorite \"" + f.name + "\"?")) return;
+  if (!f.builtin && sameFav(f, openFav)) {
+    openFav = null;
+    saveURL();
+  }
+  await favWrite(f.builtin ? "resetting the favorite" : "deleting the favorite", "DELETE", f);
+}
+
+// openFavorite applies f's query: its mode, range, filters and saved
+// columns (else the columns follow the interval). The view stays unless f
+// names one. Under All an app favorite switches to its app.
+async function openFavorite(f) {
+  const q = JSON.parse(JSON.stringify(f.query || {}));
+  const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range) };
+  if (!q.view) q.view = state.view;
+  if (!q.sort || !q.sort.field) delete q.sort; // no sort field: the default order, newest first
+  applyQuery(q);
+  state.columns = Array.isArray(q.columns) ? q.columns : [];
+  state.app = prev.app;
+  if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
+    state.app = f.app;
+    storeApp(f.app);
+    syncReadOnly();
+  }
+  openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id };
   closeColumnMenu();
   hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
-  renderKindList();
-  if (!name) {
-    schemaData = null;
-    clearResults();
-    saveURL();
-    return;
-  }
-  const favs = await appFavorites();
-  if (state.stream !== name) return; // a newer selection took over
-  state.columns = favoriteColumns(favs, name);
+  syncBar();
+  syncView();
+  if (state.app !== prev.app || state.source !== prev.source || JSON.stringify(state.range) !== prev.range) reloadLists();
   if (!(await loadSchema())) return; // a newer selection took over
   rebuildExplore();
   runQuery();
 }
 
-// clearResults empties the table and graph when no kind is selected.
-function clearResults() {
-  querySeq++; // drop an answer still on its way
-  lastResult = null;
-  $("head").replaceChildren();
-  $("body").replaceChildren();
-  $("graph").replaceChildren();
-  heatData = null;
-  heatKeyDrawn = "";
-  forgetHeatSelection();
-  drawHeat();
-  $("more").hidden = true;
-  $("cut-note").hidden = true;
-  syncNoRecords(true);
-  $("summary").textContent = "no " + (state.source === "otel" ? "spans" : "log records") + " in range";
-}
-
-// setMode switches between Logs and Spans and selects the new mode's first
-// kind with records.
+// setMode switches between Logs and Spans: the open favorite closes and the
+// query runs over every record of the new mode.
 async function setMode(src) {
   if (src === state.source) return;
   state.source = src === "otel" ? "otel" : "log";
-  state.stream = "";
-  kindsOpen = false;
-  $("kind-filter").value = "";
+  openFav = null;
+  favsOpen = false;
+  $("fav-filter").value = "";
   $("no-records").hidden = true;
   if (state.view === "heatmap" && state.source !== "otel") state.view = "samples"; // logs have no durations
+  resetQueryParts();
+  closeColumnMenu();
+  hiddenThisQuery = [];
+  tempWidths = {};
+  clearExplore();
   syncMode();
   syncView();
-  try {
-    if (!(await loadKinds())) return;
-  } catch (err) {
-    showError(err.message);
-    return;
-  }
-  selectKind(firstKind());
+  reloadLists();
+  if (!(await loadSchema())) return; // a newer selection took over
+  rebuildExplore();
+  runQuery();
 }
 
-// setApp switches the app, remembers it in this browser and keeps the
-// kind when the app has records of it, else selects its first kind with
-// records.
+// setApp switches the app and remembers it in this browser. The query stays;
+// an open app favorite closes, since it belongs to the previous app.
 async function setApp(app) {
   if (app === state.app) return;
   state.app = app;
   storeApp(app);
   syncReadOnly();
-  try {
-    if (!(await loadKinds())) return;
-  } catch (err) {
-    showError(err.message);
-    return;
-  }
-  if (!state.stream || !kinds.some((k) => k.name === state.stream && k.count > 0)) {
-    selectKind(firstKind());
-    return;
-  }
+  if (openFav && openFav.scope === "app") openFav = null;
   closeColumnMenu();
   hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
-  // The columns of the previous app's favorite don't carry over.
-  const favs = await appFavorites();
-  if (state.app !== app) return; // a newer switch took over
-  state.columns = favoriteColumns(favs, state.stream);
+  reloadLists();
   if (!(await loadSchema())) return; // field settings are per app
   rebuildExplore();
   runQuery();
-}
-
-// fallbackKind replaces a kind the list doesn't have (an old URL's kind, or
-// the retired `span` stream) by the first kind with records, resetting the
-// query parts that belonged to it. With no kinds at all it keeps it. It
-// returns true when it changed the kind.
-function fallbackKind() {
-  if (state.stream === ALL_KINDS && hasAllKinds()) return false;
-  if (state.stream && listedKinds().some((k) => k.name === state.stream)) return false;
-  const name = firstKind();
-  if (!name) return false;
-  state.stream = name;
-  resetQueryParts();
-  return true;
 }
 
 // resetQueryParts clears the parts of the query that belong to one kind.
@@ -1630,7 +1604,7 @@ function renderGraph(result) {
 
 export function render(result) {
   lastResult = result;
-  lastResultStream = streamKey();
+  lastResultKey = resultKey();
   const head = $("head");
   head.replaceChildren();
   const names = shortNames(result.columns.map((c) => c.path));
@@ -1642,13 +1616,18 @@ export function render(result) {
   applyWidths();
 }
 
+// isSpanKind reports whether column path holds a span's kind, stored lower
+// case and shown upper case: "span.kind", or "kind" in Spans mode (the
+// inferred field the span records carry).
+const isSpanKind = (path) => path === "span.kind" || (path === "kind" && state.source === "otel");
+
 function appendRows(rows, columns) {
   const body = $("body");
   for (const row of rows) {
     const tr = el("tr", "row");
     tr.dataset.seq = String(row.seq);
     columns.forEach((c, i) => {
-      const td = el("td", NUMERIC.has(c.type) ? "num" : "");
+      const td = el("td", NUMERIC.has(c.type) ? "num" : isSpanKind(c.path) ? "upper" : "");
       td.append(traceLinked(cellNode(row, row.cells[i], c), row.cells[i], c.path, row));
       addSQLCopy(td, row.cells[i], c);
       tr.append(td);
@@ -1666,7 +1645,7 @@ function renderSamplesFooter(result) {
   const shown = result.rows.length;
   const span = shown ? (off + 1).toLocaleString() + "–" + (off + shown).toLocaleString() : "none";
   $("summary").textContent = result.matched.toLocaleString() + " of " + result.streamTotal.toLocaleString() + " " +
-    (state.stream === ALL_KINDS ? "span" : state.stream) + " records match · showing " + (off ? span : shown.toLocaleString());
+    (state.source === "otel" ? "spans" : "log records") + " match · showing " + (off ? span : shown.toLocaleString());
   $("limit").value = String(state.limit || DEFAULT_LIMIT);
   $("more").hidden = !result.truncated && !off;
   $("more-first").hidden = !off;
@@ -1829,9 +1808,9 @@ function headerCell(c, names) {
 }
 
 // ---- column widths ----
-// A dragged width is saved in the stream's schema (field width; 0 = natural).
+// A dragged width is saved in the app's schema (field width; 0 = natural).
 // Table-view metric columns are not schema fields: their widths last until
-// the stream changes.
+// another favorite, mode or app.
 
 let tempWidths = {};
 
@@ -1949,7 +1928,7 @@ const MIN_COL = 40;
 
 function startResize(e, th) {
   if (e.button !== 0) return;
-  if (lastResultStream !== streamKey()) return;
+  if (lastResultKey !== resultKey()) return;
   e.preventDefault();
   const path = th.dataset.path;
   const startX = e.clientX;
@@ -1987,7 +1966,7 @@ function startResize(e, th) {
 }
 
 // renderRestore shows the restore button while the shown columns differ from
-// the stream's default columns.
+// the schema's default columns.
 function renderRestore() {
   const def = schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns : [];
   const cols = currentColumns();
@@ -1995,7 +1974,7 @@ function renderRestore() {
   $("col-all").hidden = !unshownFields().length;
 }
 
-// unshownFields are the stream's fields, not hidden, that are not shown as
+// unshownFields are the schema's fields, not hidden, that are not shown as
 // columns, by path.
 function unshownFields() {
   const shown = new Set(currentColumns());
@@ -2084,10 +2063,6 @@ let querySeq = 0;
 
 export async function runQuery() {
   saveURL();
-  if (!state.stream) {
-    clearResults();
-    return;
-  }
   const mine = ++querySeq;
   if (state.view === "heatmap") return runHeatmapQuery(mine);
   try {
@@ -2103,22 +2078,8 @@ export async function runQuery() {
 async function refresh() {
   try {
     await loadSession();
-    await loadKinds();
-    // The URL's kind is checked once; later a kind that leaves the interval
-    // stays selected and shows 0.
-    if ((!started || !state.stream) && fallbackKind()) {
-      const name = state.stream;
-      const favs = await appFavorites();
-      if (state.stream === name) state.columns = favoriteColumns(favs, name);
-    }
-    started = true;
+    await loadLists();
     syncBar();
-    if (!state.stream) {
-      schemaData = null;
-      clearResults();
-      saveURL();
-      return;
-    }
     if (!(await loadSchema())) return; // a newer selection took over
     rebuildExplore();
   } catch (err) {
@@ -2130,19 +2091,19 @@ async function refresh() {
   await runQuery();
 }
 
-// ---- schema of the current stream ----
+// ---- schema of the mode and app ----
 
 let schemaSeq = 0;
 
-// loadSchema loads the current kind's schema. It returns false, dropping the
-// answer, when a newer call (another kind, mode or app) superseded it.
+// loadSchema loads the schema of the mode and app. It returns false,
+// dropping the answer, when a newer call (another favorite, mode or app)
+// superseded it.
 async function loadSchema() {
   const mine = ++schemaSeq;
   schemaData = null;
-  if (!state.stream) return true;
   let data = null;
   try {
-    data = await api("GET", schemaURL(state.stream, state.source));
+    data = await api("GET", schemaURL(state.source));
   } catch (err) {
     if (mine === schemaSeq) showError(err.message);
   }
@@ -2165,7 +2126,7 @@ function badge(text, cls) {
 
 // currentColumns is the column paths the table shows now.
 function currentColumns() {
-  if (lastResult && lastResultStream === streamKey() && Array.isArray(lastResult.columns)) return lastResult.columns.map((c) => c.path);
+  if (lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns)) return lastResult.columns.map((c) => c.path);
   if (state.columns.length) return state.columns.slice();
   return schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns.slice() : [];
 }
@@ -2189,7 +2150,7 @@ function renderColumnNames() {
 // ---- field picker ----
 
 // ---- field menu ----
-// One popup, under whichever field picker has focus, lists the stream's
+// One popup, under whichever field picker has focus, lists the schema's
 // fields one per line: the path, then its label and type at the right. (A
 // <datalist> can't be styled, and Chrome puts the type on a second line.)
 
@@ -2258,7 +2219,7 @@ function pickFromFieldMenu(path) {
   commit();
 }
 
-// fieldPicker returns a text input offering the stream's field paths. onPick
+// fieldPicker returns a text input offering the schema's field paths. onPick
 // gets the trimmed path when the user commits one (change, or choosing from
 // the menu), and "" when the input is cleared.
 function fieldPicker(path, onPick) {
@@ -2436,7 +2397,7 @@ function newTriple(f) {
 }
 
 // clearTriples drops every row at once, so no in-flight commit can write an
-// old stream's filter back while the new schema loads.
+// old query's filter back while the new schema loads.
 function clearTriples() {
   triples = [];
   $("triples").replaceChildren();
@@ -2447,7 +2408,7 @@ function syncFilters() {
 }
 
 // rebuildTriples redraws the rows from state.filters; call it once the
-// stream's schema is loaded.
+// schema is loaded.
 function rebuildTriples() {
   triples = state.filters.map(newTriple);
   $("triples").replaceChildren(...triples.map(tripleRow));
@@ -2508,7 +2469,7 @@ async function commitTriple(t, quiet = false) {
   // Validate the triple on its own, so errors of the whole query (bucket
   // count, plot, aggregates) are not blamed on it.
   try {
-    await api("POST", "/api/query", { stream: state.stream, source: state.source, app: state.app, range: state.range, filters: [f], limit: 1 });
+    await api("POST", "/api/query", { source: state.source, app: state.app, range: state.range, filters: [f], limit: 1 });
   } catch (err) {
     if (!triples.includes(t) || !sameFilter(candidate(t), f)) return; // edited meanwhile
     const had = !!t.filter;
@@ -2551,7 +2512,7 @@ function flashSubmit() {
 // wireSubmit makes Search the sidebar's default button: Enter in any of its
 // text fields runs it. It runs after the field's own Enter handling and the
 // change event Enter fires (Rows, a relative From, a field name), so it must
-// not cancel the key. The kind filter only narrows the stream list, so its
+// not cancel the key. The favorites filter only narrows that list, so its
 // Enter is its own.
 function wireSubmit() {
   $("run-query").addEventListener("click", submitQuery);
@@ -2559,7 +2520,7 @@ function wireSubmit() {
   $("sidebar").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target;
-    if (!(t instanceof HTMLInputElement) || t.id === "kind-filter") return;
+    if (!(t instanceof HTMLInputElement) || t.id === "fav-filter") return;
     if (["button", "checkbox", "radio", "submit", "reset", "file", "range", "color"].includes(t.type)) return;
     flashSubmit();
     setTimeout(submitQuery, 0);
@@ -2592,7 +2553,7 @@ function pickTripleField(t, path) {
   const ops = field && schemaData && schemaData.ops ? schemaData.ops[field.type] || [] : [];
   t.op = ops[0] || "";
   drawTripleControls(t);
-  setTripleError(t, path && !field ? "no field " + path + " in " + state.stream : "");
+  setTripleError(t, path && !field ? "no field " + path + " in these " + (state.source === "otel" ? "spans" : "logs") : "");
   if (path) ensureEmptyTriple();
   if (had) {
     syncFilters();
@@ -2991,7 +2952,7 @@ let labelCommit = null; // saves the menu's label input if it changed
 function colInfo(path) {
   const f = fieldByPath(path);
   if (f) return f;
-  const c = lastResult && lastResultStream === streamKey() && Array.isArray(lastResult.columns)
+  const c = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns)
     ? lastResult.columns.find((x) => x.path === path) : null;
   return { path, type: (c && c.type) || "string", label: (c && c.label) || "" };
 }
@@ -3051,9 +3012,9 @@ function columnIcons(path, shown) {
   gap();
   // The Grouped list's grouping is fixed: no filter or group by from it.
   if (!groupedList()) {
-    add(icon("filter"), f ? "filter by this column" : "not a field of the stream", !f, () => filterByColumn(path));
+    add(icon("filter"), f ? "filter by this column" : "not a field of these records", !f, () => filterByColumn(path));
     const grouped = state.groupBy.includes(path);
-    add(icon("group"), !f ? "not a field of the stream" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
+    add(icon("group"), !f ? "not a field of these records" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
   }
   const th = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"]');
   const temp = !!(th && th.dataset.temp);
@@ -3195,7 +3156,7 @@ function menuRow(label, control) {
 }
 
 function openColumnMenu(path, anchorEl) {
-  if (lastResultStream !== streamKey()) return;
+  if (lastResultKey !== resultKey()) return;
   if (menuPath === path && menuAnchor === anchorEl) {
     closeColumnMenu();
     return;
@@ -3352,14 +3313,13 @@ function wireColumns() {
 let formatSaves = Promise.resolve();
 
 // saveFieldFormat merges patch (visualizer, unit, label, width, type) into
-// path's field of the current stream's effective schema and saves the whole
-// schema, keeping the stream's default columns. Saves run one after another,
+// path's field of the mode's effective schema and saves the whole
+// schema, keeping its default columns. Saves run one after another,
 // each from the schema the previous one reloaded, so none loses another's edit.
 async function saveFieldFormat(path, patch) {
-  const stream = state.stream;
   const source = state.source;
-  const loaded = () => schemaData && schemaData.schema && schemaData.schema.stream === stream && schemaData.schema.source === source;
-  if (!stream || !loaded()) return;
+  const loaded = () => schemaData && schemaData.schema && (schemaData.schema.source || "log") === source;
+  if (!loaded()) return;
   if (readOnly()) {
     // Under All nothing is saved: a width drag only lasts for this query.
     if ("width" in patch) {
@@ -3390,7 +3350,7 @@ async function saveFieldFormat(path, patch) {
   if (!visual) applyWidths();
   const app = state.app;
   const run = async () => {
-    if (state.app !== app || state.stream !== stream || state.source !== source || !loaded()) return;
+    if (state.app !== app || state.source !== source || !loaded()) return;
     apply();
     // Only the edited field is sent; the server merges it by path. Field
     // settings are source-wide, so the kind's inferred type and visualizer go
@@ -3401,9 +3361,9 @@ async function saveFieldFormat(path, patch) {
     if (!("visualizer" in patch)) fb.visualizer = "";
     const body = { fields: [fb] };
     try {
-      await api("PUT", schemaURL(stream, source), body);
-      const fresh = await api("GET", schemaURL(stream, source));
-      if (state.app !== app || state.stream !== stream || state.source !== source) return;
+      await api("PUT", schemaURL(source), body);
+      const fresh = await api("GET", schemaURL(source));
+      if (state.app !== app || state.source !== source) return;
       schemaData = fresh;
       if (visual) {
         rebuildExplore();
@@ -3531,7 +3491,7 @@ function renderSchemaTable() {
 
 function fillSchemaDialog() {
   schemaDraft = schemaFields().map((f) => Object.assign({}, f));
-  $("schema-title").textContent = "Schema · " + state.stream + (state.source === "otel" ? " (otel)" : "");
+  $("schema-title").textContent = "Schema · " + (state.source === "otel" ? "Spans" : "Logs") + (readOnly() ? "" : " · " + state.app);
   renderSchemaTable();
 }
 
@@ -3568,7 +3528,7 @@ async function saveSchema() {
   }
   const body = { fields: changed };
   try {
-    const res = await api("PUT", schemaURL(state.stream, state.source), body);
+    const res = await api("PUT", schemaURL(state.source), body);
     await loadSchema();
     rebuildExplore();
     fillSchemaDialog();
@@ -3586,114 +3546,11 @@ function wireSchema() {
   $("schema-close").addEventListener("click", () => $("schema-dialog").close());
 }
 
-// ---- favorites ----
+// ---- saving a favorite ----
 
-function favStatus(msg, bad) {
-  const s = $("fav-status");
-  s.className = "status" + (bad ? " inline-error" : "");
-  s.textContent = msg || "";
-}
-
-// favCache is the selected app's favorites, so selecting a kind doesn't
-// refetch them. It is dropped when favorites change.
-let favCache = null;
-
-// appFavorites returns the selected app's favorites ([] under All or
-// when they can't be read).
-async function appFavorites() {
-  if (readOnly()) return [];
-  const app = state.app;
-  if (favCache && favCache.app === app) return favCache.list;
-  try {
-    const list = (await api("GET", withApp("/api/favorites"))) || [];
-    favCache = { app, list };
-    return list;
-  } catch {
-    return [];
-  }
-}
-
-// favoriteColumns is the columns of the first favorite of this app that
-// names kind name in this mode and has columns, else [] (columns then follow
-// the interval).
-function favoriteColumns(list, name) {
-  const f = list.find((x) => x.query && x.query.stream === name && (x.query.source || "log") === state.source &&
-    Array.isArray(x.query.columns) && x.query.columns.length);
-  return f ? f.query.columns.slice() : [];
-}
-
-// favSeq numbers loadFavorites calls; an answer for an older call (another
-// app) is dropped.
-let favSeq = 0;
-
-async function loadFavorites() {
-  const seq = ++favSeq;
-  const list = $("fav-list");
-  if (!state.app) return; // chooseApp loads it once an app is chosen
-  list.replaceChildren(el("li", "muted", "loading…"));
-  const ro = readOnly();
-  let favs;
-  try {
-    if (ro) {
-      // Under All: every present app's favorites, labelled with it.
-      const per = await Promise.all(apps.map(async (s) => {
-        const r = await api("GET", "/api/favorites?app=" + encodeURIComponent(s.key));
-        return (r || []).map((f) => Object.assign({ app: s.key }, f));
-      }));
-      favs = per.flat();
-    } else {
-      favs = await api("GET", withApp("/api/favorites"));
-      favCache = { app: state.app, list: favs || [] };
-    }
-  } catch (err) {
-    if (seq !== favSeq) return;
-    list.replaceChildren();
-    favStatus(err.detail || err.message, true);
-    return;
-  }
-  if (seq !== favSeq) return;
-  list.replaceChildren();
-  if (!favs || !favs.length) list.append(el("li", "muted", "no favorites yet"));
-  for (const f of favs || []) {
-    const li = el("li", "fav");
-    const load = el("button", "fav-load", ro ? f.name + " · " + f.app : f.name);
-    load.type = "button";
-    load.title = (f.query && f.query.stream ? f.query.stream + (f.query.source === "otel" ? " (otel)" : "") + " · " : "") + "load and run";
-    load.addEventListener("click", () => loadFavorite(f));
-    const del = el("button", "chip-x", "×");
-    del.type = "button";
-    del.title = ro ? NEED_APP : "delete";
-    del.disabled = ro;
-    del.setAttribute("aria-label", "delete favorite " + f.name);
-    del.addEventListener("click", () => deleteFavorite(f.name));
-    li.append(load, del);
-    list.append(li);
-  }
-}
-
-const RAIL_KEY = "loghorn.rail"; // localStorage: the sidebar tab, "query" or "favs"
 const FAV_SAVE_TITLE = "save this query as a favorite";
-let railTab = "query";
 
-// setRail shows the sidebar's Query controls or its Favorites list.
-function setRail(tab) {
-  railTab = tab === "favs" ? "favs" : "query";
-  for (const b of document.querySelectorAll("#rail-tabs [data-rail]")) {
-    const on = b.dataset.rail === railTab;
-    b.classList.toggle("active", on);
-    b.setAttribute("aria-selected", String(on));
-  }
-  $("sb-query").hidden = railTab !== "query";
-  $("sb-favs").hidden = railTab !== "favs";
-  if (railTab === "favs") {
-    closeColumnMenu();
-    favStatus("");
-    loadFavorites();
-  }
-}
-
-// favSaved fills the heart for a moment, so a save shows even with the
-// Favorites tab closed.
+// favSaved fills the heart for a moment, so a save shows.
 let favSavedTimer = 0;
 function favSaved(name) {
   const b = $("fav-save");
@@ -3702,97 +3559,45 @@ function favSaved(name) {
   clearTimeout(favSavedTimer);
   favSavedTimer = setTimeout(() => {
     b.classList.remove("saved");
-    if (!readOnly()) b.title = FAV_SAVE_TITLE;
+    b.title = FAV_SAVE_TITLE;
   }, 1600);
 }
 
-async function loadFavorite(f) {
-  const before = streamKey();
-  const prevStream = state.stream;
-  const prevSource = state.source;
-  const prevApp = state.app;
-  applyQuery(JSON.parse(JSON.stringify(f.query || {})));
-  // A favorite belongs to the selected app; under All, to its own.
-  state.app = f.app || prevApp;
-  if (f.app) {
-    storeApp(f.app);
-    syncReadOnly();
-  }
-  if (!state.stream) {
-    state.stream = prevStream;
-    state.source = prevSource;
-  }
-  closeColumnMenu();
-  if (streamKey() !== before) {
-    hiddenThisQuery = [];
-    tempWidths = {};
-  }
-  syncBar();
-  syncView();
-  reloadKinds(); // the mode or range may have changed
-  clearExplore();
-  if ((streamKey() !== before || !schemaData) && !(await loadSchema())) return; // a newer selection took over
-  rebuildExplore();
-  runQuery();
+// savedQuery is the query a favorite keeps: state without the app (the
+// scope says where it belongs), the batch offset, a heatmap cell or format.
+function savedQuery() {
+  const { app, offset, cell, format, ...q } = JSON.parse(JSON.stringify(state));
+  return q;
 }
 
+// saveFavorite saves the query as a new favorite of the selected app, or a
+// global one under All, and opens it.
 async function saveFavorite() {
-  if (readOnly()) return;
   const name = prompt("Name for this favorite query:");
   if (name === null || !name.trim()) return;
-  const n = name.trim();
-  const path = "/api/favorites/" + encodeURIComponent(n);
-  const body = JSON.parse(JSON.stringify(state));
+  const body = { name: name.trim(), scope: readOnly() ? "global" : "app", query: savedQuery() };
   try {
-    try {
-      await api("PUT", withApp(path), body);
-    } catch (err) {
-      if (err.status !== 409) throw err;
-      if (!confirm("A favorite named \"" + n + "\" exists. Overwrite it?")) return;
-      await api("PUT", withApp(path + "?overwrite=1"), body);
-    }
-    favCache = null;
-    favStatus("saved \"" + n + "\"");
-    favSaved(n);
+    const l = await api("POST", withApp("/api/favorites"), body);
+    openFav = { scope: l.scope, app: l.scope === "app" ? l.app || state.app : "", id: l.id };
+    saveURL();
+    favSaved(l.name);
   } catch (err) {
-    favStatus(err.detail || err.message, true);
-    showError(err.message);
+    showError(err.status === 409 ? "A favorite with that name exists" : err.detail || err.message);
     return;
   }
-  if (railTab === "favs") loadFavorites();
-}
-
-async function deleteFavorite(name) {
-  if (!confirm("Delete favorite \"" + name + "\"?")) return;
-  try {
-    await api("DELETE", withApp("/api/favorites/" + encodeURIComponent(name)));
-    favCache = null;
-    favStatus("deleted \"" + name + "\"");
-  } catch (err) {
-    favStatus(err.detail || err.message, true);
-  }
-  loadFavorites();
+  reloadLists();
 }
 
 function wireFavorites() {
-  for (const b of document.querySelectorAll("#rail-tabs [data-rail]")) {
-    b.addEventListener("click", () => {
-      setRail(b.dataset.rail);
-      try {
-        localStorage.setItem(RAIL_KEY, railTab);
-      } catch {
-        // remembering the tab is a per-browser convenience only
-      }
-    });
-  }
-  let tab = "query";
-  try {
-    tab = localStorage.getItem(RAIL_KEY) || "query";
-  } catch {
-    // as above
-  }
-  setRail(tab);
+  $("fav-save").title = FAV_SAVE_TITLE;
   $("fav-save").addEventListener("click", saveFavorite);
+  // The ⋯ menu closes on a press outside it or on Escape.
+  document.addEventListener("mousedown", (e) => {
+    if (favMenu && !favMenu.el.contains(e.target) && e.target !== favMenu.button) closeFavMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && favMenu) closeFavMenu();
+  });
   $("table-copy").append(copyTableBar(shownTable, "", { formats: ["md", "csv", "tsv", "json", "jsonl", "yaml", "toon"], fetchText: fetchExport }));
 }
 
@@ -3827,11 +3632,11 @@ function wireSidebarToggle() {
 }
 
 // rootLabel names the results under the open views in the breadcrumb: the
-// view tab and the stream.
+// view tab and the open favorite.
 function rootLabel() {
   const view = state.view.charAt(0).toUpperCase() + state.view.slice(1);
-  const stream = state.stream === ALL_KINDS && state.source === "otel" ? "all kinds" : state.stream;
-  return stream ? view + " · " + stream : view;
+  const f = openFav && favs.find((x) => sameFav(x, openFav));
+  return f ? view + " · " + f.name : view;
 }
 
 async function init() {

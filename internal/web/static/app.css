@@ -179,9 +179,6 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .fav-heart.saved svg { fill: currentColor; }
 .fav-heart:disabled { opacity: 0.4; cursor: default; }
 .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 240px; max-width: 420px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); }
-.fav-list { list-style: none; margin: 0 0 6px; padding: 0; max-height: 50vh; overflow-y: auto; }
-.fav { display: flex; align-items: center; gap: 4px; }
-.fav-load { flex: 1; text-align: left; border-color: transparent; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-family: var(--mono); font-size: 12.5px; max-width: 100%; overflow-wrap: anywhere; }
 .chip-x { border: none; background: transparent; color: var(--muted); padding: 0 6px; line-height: 1.2; border-radius: 10px; }
 .chip-x:hover { color: var(--fg); background: var(--row-hover); }
@@ -219,14 +216,7 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .content { min-width: 0; }
 .sidebar { display: flex; flex-direction: column; gap: 14px; padding: 8px 0 16px; min-width: 0; }
 .sb { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-/* The rail's two tabs: the query controls and the favorites list. */
-.rail-tabs { display: flex; border-bottom: 1px solid var(--line); }
-.rail-tabs .tab, .rail-tabs .tab:first-child, .rail-tabs .tab:last-child { flex: 1 1 0; margin: 0 0 -1px; padding: 4px 8px 5px; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-weight: 600; }
-.rail-tabs .tab:hover { color: var(--fg); }
-.rail-tabs .tab.active { color: var(--accent); background: transparent; border-bottom-color: var(--accent); }
 .sb-pane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-#sb-favs { gap: 0; }
-#sb-favs .fav-list { max-height: none; }
 /* Search: the sidebar's default button, under the filters. */
 .sb-submit { display: flex; justify-content: flex-end; }
 button.primary { color: #fff; background: var(--accent); border-color: var(--accent); font-weight: 600; padding: 3px 14px; }
@@ -391,29 +381,29 @@ td .muted { color: var(--muted); }
 .menu-empty { padding: 3px 6px; font-size: 12px; }
 /* Mode switch: a .tabs row inside a sidebar field body. */
 .sb-body.tabs { flex-direction: row; gap: 0; }
-/* Kind list: one row per kind with its count in the interval. */
-.kind-list { display: flex; flex-direction: column; max-height: 22rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
-.kind-list:empty { display: none; }
-.kind-row { display: flex; align-items: baseline; gap: 6px; padding: 2px 6px; font-size: 12.5px; cursor: pointer; min-width: 0; }
-.kind-row:hover { background: var(--row-hover); }
-.kind-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.kind-row.selected { background: var(--accent); color: #fff; }
-.kind-row.selected .kind-count { color: inherit; }
-.kind-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
-.kind-count { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
-.kind-zero:not(.selected) .kind-name { color: var(--muted); }
-.kind-sep { border-top: 1px solid var(--line); }
-.sb-body > .kind-more { align-self: flex-start; padding: 0 4px; font-size: 12.5px; }
-.sb-field .sb-body > #kind-filter { width: 100%; }
-
-/* pin toggle of a kind row: on hover or focus, always when pinned */
-.kind-pin { flex: none; border: none; background: transparent; padding: 0 2px; line-height: 1.2; font-size: 11px; cursor: pointer; opacity: 0; filter: grayscale(1); }
-.kind-row:hover .kind-pin, .kind-row:focus-within .kind-pin, .kind-pin.pinned { opacity: 1; }
-.kind-pin.pinned { filter: none; }
-.kind-pin:not(.pinned) { opacity: 0; }
-.kind-row:hover .kind-pin:not(.pinned), .kind-row:focus-within .kind-pin:not(.pinned) { opacity: .6; }
-.kind-pin:disabled { cursor: not-allowed; }
-.kind-row:hover .kind-pin.pinned:disabled { opacity: .5; }
+/* Favorites list: one row per favorite with its count in the interval. */
+.fav-list { display: flex; flex-direction: column; max-height: 22rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
+.fav-list:empty { display: none; }
+.fav-row { display: flex; align-items: baseline; gap: 6px; padding: 2px 2px 2px 6px; font-size: 12.5px; cursor: pointer; min-width: 0; }
+.fav-row:hover { background: var(--row-hover); }
+.fav-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fav-row.selected { background: var(--accent); color: #fff; }
+.fav-row.selected .fav-count, .fav-row.selected .fav-menu-btn { color: inherit; }
+.fav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fav-count { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fav-zero:not(.selected) .fav-name, .fav-row.fav-hidden .fav-name, .fav-row.fav-hidden .fav-count { color: var(--muted); }
+.fav-sep { border-top: 1px solid var(--line); }
+.fav-pinned .fav-name::before { content: "\1F4CC"; font-size: 10px; margin-right: 4px; }
+.fav-menu-btn { flex: none; border: none; background: transparent; color: var(--muted); padding: 0 4px; line-height: 1.2; opacity: 0; }
+.fav-row:hover .fav-menu-btn, .fav-row:focus-within .fav-menu-btn, .fav-menu-btn[aria-expanded="true"] { opacity: 1; }
+.fav-menu { position: fixed; right: auto; top: auto; min-width: 140px; padding: 2px 0; display: flex; flex-direction: column; }
+.fav-menu button { border: none; background: transparent; text-align: left; padding: 3px 10px; border-radius: 0; }
+.fav-menu button:hover:not(:disabled) { background: var(--row-hover); }
+.fav-menu button:disabled { color: var(--muted); cursor: not-allowed; }
+.sb-body > .fav-more { align-self: flex-start; padding: 0 4px; font-size: 12.5px; }
+.sb-field .sb-body > #fav-filter { width: 100%; }
+/* span.kind is stored lower case and shown upper case. */
+.upper { text-transform: uppercase; }
 
 .sql-kw { color: var(--sql-kw); }
 .sql-type { color: var(--sql-type); }
@@ -565,7 +555,6 @@ tr:hover > td.has-copy > .cell-copy, .cell-copy:focus-visible, .cell-copy.copied
 .agg-link:hover { color: var(--fg); background: var(--row-hover); }
 .agg-slowest { align-self: center; flex: none; margin-left: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .agg-slowest:hover { color: var(--fg); }
-.kind-row[data-kind="*"] .kind-name { font-weight: 600; }
 
 /* Open views (nav.js): a breadcrumb over the view on screen, drawn as the
    top sheet of a stack, one edge per view under it (data-depth). */

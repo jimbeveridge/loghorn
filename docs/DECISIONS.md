@@ -554,6 +554,30 @@ or has not yet answered.
   target, so `"http.request.method"` and `"db.system.name"` stay in
   `attributes`.
 
+## D-035 Favorites replace streams and pins
+
+- **Date:** 2026-12-04 · **Status:** Accepted · **Decided by:** Jim, in
+  the schema v2 design (`docs/superpowers/specs/2026-12-03-schema-v2-favorites-design.md`)
+- **Decision:** The page's sidebar lists favorites, each with its count
+  in the range, instead of streams and pins. The built-in favorites (span
+  kinds, Server · HTTP, Client · DB, Errors, Stack dumps and others) live
+  in code (`favorites.Builtins`); a global favorite with a built-in's id
+  overrides it until Reset, which keeps its pin and hidden flag. Each
+  favorite holds one source (Spans or Logs) and is listed only in that
+  mode. A favorite is global or belongs to one app; under All the list
+  shows every app's favorites, and writes to app favorites are refused. A
+  v1 app folder (`queries.toml` with streams, `pins.toml`) is converted
+  once, on first read: streams become filters, pins become pinned
+  favorites, and `pins.toml` is kept as `pins.toml.v1`.
+- **Why:** With no stored stream (D-034) the stream list had nothing to
+  list; filters the user can read, edit and save say what a stream only
+  named.
+- **Consequences:** All the list's counts come from one scan
+  (`query.Counts`): `BenchmarkFavoriteCounts` measured a p50 of 88 ms for
+  13 built-ins over 900,000 spans, under the 500 ms target. The page opens
+  on every record of the mode with nothing selected; the URL names the open
+  favorite as `fav=<scope>:<id>`. An old link's `stream` is ignored.
+
 ---
 
 ## Open questions

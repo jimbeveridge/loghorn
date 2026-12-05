@@ -388,13 +388,12 @@ server listens on loopback only and refuses requests for any other Host, and wri
 that do not come from its own origin. The unix socket is reachable only by you
 (mode 0600).
 
-It lists the streams found in the log (database lines, HTTP lines, and so on),
-and for each one a table, newest first, with typed filters, a time range and
-text search. Fields get types by inference (int, float, bool, string, timestamp,
+It shows the records in a table, newest first, with typed filters, a time range and
+text search, and lists favorites — saved queries, each with its count in the range. Fields get types by inference (int, float, bool, string, timestamp,
 duration); a value that does not fit its type is shown raw and flagged, and is
 left out of comparisons. `serve` loads the stored days when it starts.
 
-The sidebar holds the whole query: the mode tabs, the stream, the time range,
+The sidebar holds the whole query: the mode tabs, the app, the favorites, the time range,
 and the filters, one row per field / operator / value (a bad value is flagged on
 its own row and the other filters keep working). Three modes share it:
 
@@ -403,12 +402,12 @@ its own row and the other filters keep working). Three modes share it:
   line breaks) in its own block above it. A multiline cell shows its first
   line and how many more there are.
   Click a column name (in the header or under *Columns*) for its
-  menu: visualizer, unit and label (saved to the stream's schema at once),
+  menu: visualizer, unit and label (saved to the app's field settings at once),
   Hide, Sort ascending/descending, *Add / Move* (put a field not shown, or
   another column, right of this one; columns hidden in this query come
   first), and Move to start. The trash icon in a header hides the column.
   *A→Z* orders the columns by the last part of their path (`status` for
-  `httpRequest.status`); *restore defaults* brings back the stream's default
+  `httpRequest.status`); *restore defaults* brings back the default
   columns. Drag a header's edge to set its width, which is saved in the
   schema too; double-click the edge to return to the natural width.
 - **Table** — one row per group. *Group by* takes one or more fields (records
@@ -424,15 +423,22 @@ its own row and the other filters keep working). Three modes share it:
 
 The URL carries the query, and a favorite saves the mode with it.
 
-Pins, favorite queries and field settings (types, display and column widths)
+The favorites list starts with built-ins: one per span kind (SERVER, CLIENT,
+…), Server · HTTP, Client · DB, Errors, Stack dumps and others, each a set of
+filters you can see once it is open. Click one to open it; its ⋯ menu pins it to
+the top, renames it, hides a built-in (Hidden lists them), resets an edited
+built-in, or deletes your own. A favorite is global or belongs to one app.
+
+Favorite queries and field settings (types, display and column widths)
 are saved as TOML per service, in `~/.config/loghorn/services/<service>/`
 (`$XDG_CONFIG_HOME/loghorn/services/<service>/` when that is set):
-`pins.toml`, `queries.toml`, and `fields-log.toml` / `fields-otel.toml` for
-log and span fields. A field setting applies to every kind of its source in
+`queries.toml` (global ones in `~/.config/loghorn/queries.toml`), and `fields-log.toml` / `fields-otel.toml` for
+log and span fields. A field setting applies to every record of its source in
 that service. A record's service is its `service.namespace`, else its
 `service.name` (or a Cloud Logging `resource.labels.service_name`), else
 `default`; the lines of a `run` that name none take the run's service (see above).
-*All* services is read only.
+Under *All* services the list shows every service's favorites, and only
+global favorites can be saved.
 
 Earlier versions saved schemas and favorites in the repo's `.config/loghorn/`;
 that is no longer read, and loghorn says so once per repo. To keep the
