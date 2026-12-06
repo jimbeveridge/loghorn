@@ -144,10 +144,13 @@ func modelSelect(t ModelTable) string {
 	for _, c := range modelColumns {
 		delete(best, c)
 	}
-	// A fixed path wins a case clash with a tallied field.
-	for _, f := range FixedFields {
-		if b, ok := best[strings.ToLower(f.Path)]; ok && b.Path != f.Path {
-			delete(best, strings.ToLower(f.Path))
+	// A fixed path wins a case clash with a tallied field, whatever the counts.
+	for _, fx := range FixedFields {
+		for _, f := range t.Fields {
+			if f.Path == fx.Path {
+				best[strings.ToLower(fx.Path)] = f
+				break
+			}
 		}
 	}
 	for _, c := range record.IdentityColumns {

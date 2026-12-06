@@ -319,3 +319,28 @@ func TestModelFieldNamedAttributes(t *testing.T) {
 		}
 	}, ModelTable{Source: record.SourceLog, Fields: []schema.Field{{Path: "Attributes", Type: schema.TString, Count: 1}}})
 }
+
+// TestModelFixedColumnCaseClash: a fixed path wins a case clash with a field
+// that has more values, so the fixed column is always there.
+func TestModelFixedColumnCaseClash(t *testing.T) {
+	g := newRig(t)
+	g.add(logRec(t, "api", "app", `,"Severity":"WARN"`))
+	tbl := ModelTable{Source: record.SourceLog, Fields: WithFixed(schema.Schema{Fields: []schema.Field{
+		{Path: "Severity", Type: schema.TString, Count: 5}}}).Fields}
+	withModel(t, g, func() {
+		var names []string
+		rows, err := g.e.DB().Query(`SELECT column_name FROM duckdb_columns() WHERE table_name = 'logs' AND lower(column_name) = 'severity'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			rows.Scan(&n)
+			names = append(names, n)
+		}
+		if strings.Join(names, ",") != "severity" {
+			t.Fatalf("severity columns = %v, want [severity]", names)
+		}
+	}, tbl)
+}

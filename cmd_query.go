@@ -40,8 +40,8 @@ trace_id, span_id, parent_span_id, "span.kind", severity, message and
 duration_ms, then one typed column per other field, named by its path, and
 attributes (JSON, the stored object: attributes->>'a.b'). "span.kind" is
 client, server, internal, producer or consumer (lower case) for spans.
-Quote dotted names and keywords: "http.route", "time". List every table with its
-columns, ready to paste, or one table's columns (SHOW TABLES lists
+Quote dotted names and keywords: "http.route", "time". List every table
+with its columns, ready to paste, or one table's columns (SHOW TABLES lists
 internal tables that -sql cannot read):
   loghorn query -sql 'SELECT * FROM loghorn.tables'
   loghorn query -sql 'DESCRIBE spans'

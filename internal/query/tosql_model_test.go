@@ -139,8 +139,8 @@ func modelRun(t *testing.T, e *duckstore.Engine, sql string) []map[string]any {
 	return out
 }
 
-// TestToSQLFocusOverModel: the focus SQL over the real model views (identity
-// columns read from the records, resource first) selects what RunSQL does.
+// TestToSQLSpanKindOverModel: a "span.kind" filter over the real model views
+// selects the server span only.
 func TestToSQLSpanKindOverModel(t *testing.T) {
 	mk := func(id, kind string) record.Record {
 		r, ok := record.NormalizeSpan([]byte(`{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"` + id + `","name":"x","kind":"` + kind + `","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"service.name":"svc"}`))
@@ -191,6 +191,8 @@ func TestToSQLRefusesAttributesField(t *testing.T) {
 	}
 }
 
+// TestToSQLFocusOverModel: the focus SQL over the real model views (identity
+// columns read from the records, resource first) selects what RunSQL does.
 func TestToSQLFocusOverModel(t *testing.T) {
 	recs := condFixture()
 	b := openKeptBackend(t, recs)
