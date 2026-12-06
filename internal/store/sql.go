@@ -104,7 +104,7 @@ func (s *Store) modelTables() ([]duckstore.ModelTable, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, duckstore.ModelTable{Source: src, Fields: schema.Effective(inferred, nil).Fields})
+		out = append(out, duckstore.ModelTable{Source: src, Fields: duckstore.WithFixed(schema.Effective(inferred, nil)).Fields})
 	}
 	return out, nil
 }

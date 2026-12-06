@@ -98,6 +98,8 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		`-sql @- <<'SQL'`,              // quoting: SQL literals need single quotes
 		"a note on stderr says when rows were cut",
 		"printed in UTC",
+		`"span.kind"`,
+		"attributes",
 	} {
 		if !strings.Contains(queryUsage, want) {
 			t.Errorf("help lacks %q", want)

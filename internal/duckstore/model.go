@@ -20,7 +20,35 @@ type ModelTable struct {
 
 // modelColumns are the model's own columns; a field with one of these names
 // (in any case) has no column.
-var modelColumns = []string{"seq", "time", "app_key", "raw"}
+var modelColumns = []string{"seq", "time", "app_key", "raw", "attributes"}
+
+// FixedFields are the fields every model table has a column for, in column
+// order, whether or not any record carries them. The type is the default,
+// used only when the schema has no field of that path (see WithFixed).
+var FixedFields = []schema.Field{
+	{Path: "service.namespace", Type: schema.TString},
+	{Path: "otel.scope.name", Type: schema.TString},
+	{Path: "trace_id", Type: schema.TString},
+	{Path: "span_id", Type: schema.TString},
+	{Path: "parent_span_id", Type: schema.TString},
+	{Path: "span.kind", Type: schema.TString},
+	{Path: "severity", Type: schema.TString},
+	{Path: "message", Type: schema.TString},
+	{Path: "duration_ms", Type: schema.TFloat},
+}
+
+// WithFixed is a copy of s whose Fields hold every FixedFields path: the
+// schema's own field when it has one, else the default.
+func WithFixed(s schema.Schema) schema.Schema {
+	out := s
+	out.Fields = slices.Clone(s.Fields)
+	for _, f := range FixedFields {
+		if !slices.ContainsFunc(s.Fields, func(g schema.Field) bool { return g.Path == f.Path }) {
+			out.Fields = append(out.Fields, f)
+		}
+	}
+	return out
+}
 
 // ModelDDL is the statements that make the table model: views
 // memory.main.logs and memory.main.spans over the records and their
@@ -116,15 +144,28 @@ func modelSelect(t ModelTable) string {
 	for _, c := range modelColumns {
 		delete(best, c)
 	}
+	// A fixed path wins a case clash with a tallied field.
+	for _, f := range FixedFields {
+		if b, ok := best[strings.ToLower(f.Path)]; ok && b.Path != f.Path {
+			delete(best, strings.ToLower(f.Path))
+		}
+	}
 	for _, c := range record.IdentityColumns {
 		delete(best, strings.ToLower(c))
 	}
-	var cols []schema.Field
-	for _, f := range t.Fields {
-		if b, ok := best[strings.ToLower(f.Path)]; ok && b.Path == f.Path {
-			cols = append(cols, f)
+	// The fixed columns come first, in FixedFields order, then the others.
+	var cols, rest []schema.Field
+	for _, fx := range FixedFields {
+		if b, ok := best[strings.ToLower(fx.Path)]; ok && b.Path == fx.Path {
+			cols = append(cols, b)
 		}
 	}
+	for _, f := range t.Fields {
+		if b, ok := best[strings.ToLower(f.Path)]; ok && b.Path == f.Path && !slices.ContainsFunc(FixedFields, func(x schema.Field) bool { return x.Path == f.Path }) {
+			rest = append(rest, f)
+		}
+	}
+	cols = append(cols, rest...)
 	out := []string{"_id AS seq", `CAST(timezone('UTC', _time) AS TIMESTAMPTZ) AS "time"`, "_app_key AS app_key", "_text AS raw"}
 	for _, a := range record.IdentityColumns {
 		out = append(out, identityColumn(a)+" AS "+ident(a))
@@ -132,6 +173,7 @@ func modelSelect(t ModelTable) string {
 	for i, f := range cols {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
+	out = append(out, "attributes")
 	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", promotedIdentity(), lit) + ")"
 }
 

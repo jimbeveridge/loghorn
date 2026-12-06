@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
@@ -259,6 +260,36 @@ func TestInstancesView(t *testing.T) {
 	s.Flush()
 	res := sqlRows(t, s, `SELECT key, run_key FROM loghorn.instances ORDER BY key`, 10)
 	if got := fmt.Sprint(res.Rows); got != "[[I1 run:S1] [I2 I2]]" {
+		t.Fatalf("rows %s", got)
+	}
+}
+
+func TestModelFixedColumnsAlwaysPresent(t *testing.T) {
+	s := sqlStore(t, 2)
+	want := "seq,time,app_key,raw,service.instance.id,process.pid,service.name,deployment.environment.name,host.name,vcs.repository.url.full,vcs.ref.head.name,vcs.ref.head.revision,loghorn.run.id"
+	var fixed []string
+	for _, f := range duckstore.FixedFields {
+		fixed = append(fixed, f.Path)
+	}
+	for _, tbl := range []string{"logs", "spans"} {
+		res := sqlRows(t, s, `DESCRIBE `+tbl, 200)
+		var names []string
+		for _, r := range res.Rows {
+			names = append(names, fmt.Sprint(r[0]))
+		}
+		got := strings.Join(names, ",")
+		if !strings.HasPrefix(got, want+","+strings.Join(fixed, ",")) || !strings.HasSuffix(got, ",attributes") {
+			t.Errorf("%s columns\n got %s\nwant %s,%s ... attributes", tbl, got, want, strings.Join(fixed, ","))
+		}
+	}
+	sqlRows(t, s, `SELECT trace_id, duration_ms FROM spans`, 10)
+}
+
+func TestModelAttributesColumn(t *testing.T) {
+	s := New(ModeLive)
+	s.Add(logRecord(t, `{"time":"2026-11-17T17:00:00.000Z","severity":"INFO","message":"m","http":{"route":"a"},"http.route":"b"}`), time.Time{})
+	res := sqlRows(t, s, `SELECT attributes->>'http.route', attributes->>'$.http.route', list_contains(json_keys(attributes), '_nested.http.route') FROM logs`, 10)
+	if got := fmt.Sprint(res.Rows); got != "[[b <nil> true]]" {
 		t.Fatalf("rows %s", got)
 	}
 }

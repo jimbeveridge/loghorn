@@ -23,8 +23,14 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   Columns: seq BIGINT (store order; every sort breaks ties on it),
 --   time TIMESTAMPTZ (the effective time, inherited times included; NULL
 --   when the record has none), app_key VARCHAR, raw VARCHAR (the line that
---   search matches), then one column per field path, quoted with its dotted
---   name ("http.status").
+--   search matches), the identity columns below, the fixed columns
+--   "service.namespace", "otel.scope.name", trace_id, span_id,
+--   parent_span_id, "span.kind", severity, message (VARCHAR) and duration_ms
+--   (DOUBLE), always present, then one column per other field path, quoted
+--   with its dotted name ("http.status"), and last attributes (JSON, the
+--   stored object: attributes->>'a.b' reads the flat key a.b).
+--   "span.kind" is client, server, internal, producer or consumer (lower
+--   case) for spans.
 --   Field types: string VARCHAR, int BIGINT, float DOUBLE, duration DOUBLE
 --   (ms), bool BOOLEAN, time TIMESTAMPTZ, json JSON.
 --   A missing value, null or empty string is NULL. A value that does not fit
@@ -34,7 +40,8 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   Durations load as milliseconds rounded to 15 significant digits, and a
 --   duration filter compares against its value in ms rounded the same way,
 --   so a value within rounding of a filter edge can fall on the other side.
---   A field named seq, time, app_key or raw (in any case) has no column.
+--   A field named seq, time, app_key, raw or attributes (in any case) has no
+--   column.
 --   Nor has a field named like a non-promoted identity column (host.name,
 --   vcs.*, loghorn.run.id): such a query is refused.
 --   Identity columns, always present, read from the resource first:
@@ -64,7 +71,7 @@ const errorSeverityRE = `'[\t-\r\x{85}\p{Z}]*(ERROR|CRITICAL|ALERT|EMERGENCY|FAT
 
 // modelColumns are the table model's own columns; a field path equal to one
 // of them (DuckDB identifiers are case-insensitive) has no column.
-var modelColumns = []string{"seq", "time", "app_key", "raw"}
+var modelColumns = []string{"seq", "time", "app_key", "raw", "attributes"}
 
 // sqlZone names the time zone RunSQL counts 6h and 1d buckets in (time.Local)
 // as an IANA name DuckDB knows. Tests replace it.

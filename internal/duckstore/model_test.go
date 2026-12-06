@@ -56,7 +56,7 @@ func TestModelViews(t *testing.T) {
 			rows.Scan(&n, &ty)
 			got = append(got, n+" "+ty)
 		}
-		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|raw VARCHAR|service.instance.id VARCHAR|process.pid BIGINT|service.name VARCHAR|deployment.environment.name VARCHAR|host.name VARCHAR|vcs.repository.url.full VARCHAR|vcs.ref.head.name VARCHAR|vcs.ref.head.revision VARCHAR|loghorn.run.id VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR"
+		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|raw VARCHAR|service.instance.id VARCHAR|process.pid BIGINT|service.name VARCHAR|deployment.environment.name VARCHAR|host.name VARCHAR|vcs.repository.url.full VARCHAR|vcs.ref.head.name VARCHAR|vcs.ref.head.revision VARCHAR|loghorn.run.id VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR|attributes JSON"
 		if strings.Join(got, "|") != want {
 			t.Fatalf("logs columns\n got %s\nwant %s", strings.Join(got, "|"), want)
 		}
@@ -145,8 +145,8 @@ func TestModelTablesView(t *testing.T) {
 			got = append(got, n+" | "+c)
 		}
 		want := []string{
-			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR`,
-			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, duration_ms DOUBLE, name VARCHAR`,
+			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR, attributes JSON`,
+			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, duration_ms DOUBLE, name VARCHAR, attributes JSON`,
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -275,4 +275,47 @@ func TestInstancesView(t *testing.T) {
 			t.Fatalf("got %q\nwant %q", strings.Join(got, "|"), want)
 		}
 	}, appTable(), spanTable())
+}
+
+func TestModelSpanKindColumn(t *testing.T) {
+	g := newRig(t)
+	span := func(kind string) record.Record {
+		return spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000002","name":"x","kind":"`+kind+`","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"service.name":"svc"}`)
+	}
+	g.add(span("SERVER"), span("CLIENT"))
+	tbl := ModelTable{Source: record.SourceOtel, Fields: WithFixed(schema.Schema{Fields: []schema.Field{
+		{Path: "kind", Type: schema.TString}, {Path: "name", Type: schema.TString}}}).Fields}
+	withModel(t, g, func() {
+		rows, err := g.e.DB().Query(`SELECT "span.kind", kind FROM spans ORDER BY seq`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var a, b sql.NullString
+			rows.Scan(&a, &b)
+			got = append(got, a.String+"/"+b.String)
+		}
+		if strings.Join(got, ",") != "server/SERVER,client/CLIENT" {
+			t.Fatalf("span.kind, kind = %v", got)
+		}
+	}, tbl)
+}
+
+func TestModelFieldNamedAttributes(t *testing.T) {
+	g := newRig(t)
+	g.add(logRec(t, "api", "app", `,"Attributes":"x"`))
+	withModel(t, g, func() {
+		var n int
+		if err := g.e.DB().QueryRow(`SELECT count(*) FROM duckdb_columns() WHERE table_name = 'logs' AND lower(column_name) = 'attributes'`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("attributes columns = %d, %v; want 1", n, err)
+		}
+		if v := g.one(`SELECT typeof(attributes) FROM logs`); v != "JSON" {
+			t.Fatalf("attributes is %v, want JSON", v)
+		}
+		if v := g.one(`SELECT attributes->>'Attributes' FROM logs`); v != "x" {
+			t.Fatalf("attributes->>'Attributes' = %v", v)
+		}
+	}, ModelTable{Source: record.SourceLog, Fields: []schema.Field{{Path: "Attributes", Type: schema.TString, Count: 1}}})
 }

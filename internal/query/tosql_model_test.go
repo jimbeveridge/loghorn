@@ -141,6 +141,56 @@ func modelRun(t *testing.T, e *duckstore.Engine, sql string) []map[string]any {
 
 // TestToSQLFocusOverModel: the focus SQL over the real model views (identity
 // columns read from the records, resource first) selects what RunSQL does.
+func TestToSQLSpanKindOverModel(t *testing.T) {
+	mk := func(id, kind string) record.Record {
+		r, ok := record.NormalizeSpan([]byte(`{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"` + id + `","name":"x","kind":"` + kind + `","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"service.name":"svc"}`))
+		if !ok {
+			t.Fatal("not a span")
+		}
+		return r
+	}
+	recs := []record.Record{mk("a000000000000001", "CLIENT"), mk("a000000000000002", "SERVER")}
+	recs[0].Seq, recs[1].Seq = 1, 2
+	e, err := duckstore.OpenMemory(config.Input{}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	for _, r := range recs {
+		e.Add(r)
+	}
+	if !e.Sync(10 * time.Second) {
+		t.Fatal("sync timed out")
+	}
+	s := duckstore.WithFixed(duckSpanSchema)
+	q := Query{Source: record.SourceOtel, Range: Range{From: "all"}, Filters: []Filter{{Field: "span.kind", Op: "=", Values: []string{"server"}}}, Limit: 20}
+	res, err := runSQL(t, recs, s, q, duckNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, err := ToSQL(q, s, &res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := strings.Replace(sql, "\nSELECT ", "\nSELECT seq, ", 1)
+	ddl := duckstore.ModelDDL([]duckstore.ModelTable{{Source: record.SourceOtel, Fields: s.Fields}})
+	var rows []map[string]any
+	if err := e.WithModel(context.Background(), ddl, func() error { rows = modelRun(t, e, run); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || fmt.Sprint(rows[0]["seq"]) != "2" {
+		t.Fatalf("rows %v\nSQL:\n%s", rows, sql)
+	}
+}
+
+func TestToSQLRefusesAttributesField(t *testing.T) {
+	q := Query{Range: Range{From: "all"}, Filters: []Filter{{Field: "attributes", Op: "=", Values: []string{"x"}}}}
+	_, err := ToSQL(q, duckLogSchema, &Result{})
+	if err == nil || !strings.Contains(err.Error(), "has no column") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestToSQLFocusOverModel(t *testing.T) {
 	recs := condFixture()
 	b := openKeptBackend(t, recs)
