@@ -6,7 +6,9 @@ package web
 
 import (
 	"bytes"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,6 +80,19 @@ type server struct {
 	// book holds the favorites; its own lock serialises their writes.
 	book    *favorites.Book
 	writeMu sync.Mutex // serialises field settings writes
+	// instance is new for every handler, so for every serve process: each
+	// response carries it (instanceHeader), and the page offers a reload
+	// when it changes (serve restarted, say by air after a rebuild).
+	instance string
+}
+
+// instanceHeader names the response header that carries server.instance.
+const instanceHeader = "X-Loghorn-Instance"
+
+func newInstance() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b) // never fails (crypto/rand)
+	return hex.EncodeToString(b)
 }
 
 // Listen opens a TCP listener on 127.0.0.1:port (0 picks a free port).
@@ -94,11 +109,13 @@ func New(o Options) http.Handler {
 	if err != nil {
 		panic(err) // the embed directive guarantees static/ exists
 	}
-	s := &server{o: o, static: sub, book: &favorites.Book{Base: o.ConfigBase, Logf: o.Logf}}
+	s := &server{o: o, static: sub, book: &favorites.Book{Base: o.ConfigBase, Logf: o.Logf},
+		instance: newInstance()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
+	mux.HandleFunc("GET /api/instance", s.instanceID)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/apps", s.apps)
 	mux.HandleFunc("GET /api/schema", s.getSchema)
@@ -146,6 +163,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 				return
 			}
 		}
+		w.Header().Set(instanceHeader, s.instance)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -288,6 +306,13 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		Version: s.o.Version, DataDir: s.o.DataDir, Socket: s.o.Socket, OTLPPort: s.o.OTLPPort,
 		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host,
 	})
+}
+
+// instanceID answers GET /api/instance with the handler's instance: a cheap
+// request (unlike /api/session, which counts the store) the page polls to
+// notice that serve restarted.
+func (s *server) instanceID(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"instance": s.instance})
 }
 
 type appCountJSON struct {

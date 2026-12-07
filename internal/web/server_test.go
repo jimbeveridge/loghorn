@@ -1242,3 +1242,31 @@ func TestSessionNoRunStart(t *testing.T) {
 		t.Errorf("session = %v", sess)
 	}
 }
+
+// TestInstanceHeader: every response carries the handler's instance, which
+// /api/instance also answers, and another handler (a restarted serve) has
+// another, so the page can tell that serve restarted.
+func TestInstanceHeader(t *testing.T) {
+	get := func(f *fixture, path string) (string, map[string]string) {
+		t.Helper()
+		resp, err := f.srv.Client().Get(f.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body map[string]string
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		return resp.Header.Get("X-Loghorn-Instance"), body
+	}
+	a := newFixture(t)
+	h, body := get(a, "/api/instance")
+	if h == "" || body["instance"] != h {
+		t.Fatalf("header %q, body %v: want equal and non-empty", h, body)
+	}
+	if h2, _ := get(a, "/api/nope"); h2 != h {
+		t.Errorf("404 header = %q, want %q", h2, h)
+	}
+	if h3, _ := get(newFixture(t), "/api/instance"); h3 == h {
+		t.Errorf("a second handler has the same instance %q", h)
+	}
+}

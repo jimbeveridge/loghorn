@@ -121,6 +121,7 @@ async function apiCall(method, path, body) {
     opts.body = JSON.stringify(body);
   }
   const resp = await fetch(path, opts);
+  noteInstance(resp);
   let data = null;
   try {
     data = await resp.json();
@@ -1553,6 +1554,7 @@ async function fetchExport(format) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(Object.assign({}, listQuery(), { format }, batchPart())),
   });
+  noteInstance(resp);
   if (!resp.ok) {
     let msg = resp.status + " " + resp.statusText;
     try {
@@ -3991,8 +3993,42 @@ function rootLabel() {
   return f ? view + " · " + f.name : view;
 }
 
+// ---- serve restarts ----
+// serve stamps every response with its instance (X-Loghorn-Instance), new
+// at each start. When it changes (air rebuilt and restarted serve) this page
+// is stale, and the header's red RELOAD link shows. The page also asks
+// /api/instance every few seconds while it is visible, when the tab shows
+// and when the window gains focus, so the link shows without a click.
+
+let instance = "";
+const INSTANCE_POLL_MS = 5000;
+
+function noteInstance(resp) {
+  const id = resp.headers.get("X-Loghorn-Instance");
+  if (!id) return;
+  if (!instance) instance = id;
+  else if (id !== instance) $("reload").hidden = false;
+}
+
+function watchInstance() {
+  $("reload").addEventListener("click", () => location.reload());
+  const check = async () => {
+    if (document.hidden || !$("reload").hidden) return;
+    try {
+      noteInstance(await fetch("/api/instance", { cache: "no-store" }));
+    } catch {
+      // serve is down (restarting): ask again on the next tick
+    }
+  };
+  setInterval(check, INSTANCE_POLL_MS);
+  document.addEventListener("visibilitychange", check);
+  // Cmd-Tab back to the browser fires focus, not visibilitychange.
+  window.addEventListener("focus", check);
+}
+
 async function init() {
   wireSidebarToggle();
+  watchInstance();
   loadURL();
   wireBar();
   syncView();
