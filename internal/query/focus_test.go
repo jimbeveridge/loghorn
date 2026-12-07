@@ -56,10 +56,10 @@ func TestFocusJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"env":"dev"}`), &d); err != nil {
 		t.Fatal(err)
 	}
-	if d.Run != RunThis {
-		t.Errorf("run = %q; want this", d.Run)
+	if d.Run != RunAll {
+		t.Errorf("run = %q; want all", d.Run)
 	}
-	if b, _ := json.Marshal(Focus{}); string(b) != `{"run":"this"}` {
+	if b, _ := json.Marshal(Focus{}); string(b) != `{"run":"all"}` {
 		t.Errorf("zero focus = %s", b)
 	}
 
@@ -102,6 +102,16 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	if f == nil || !reflect.DeepEqual(*f, want) {
 		t.Errorf("FocusFromValues = %+v; want %+v", f, want)
 	}
+	// No run: all runs; run=this still asks for This run (above).
+	if f, _ := FocusFromValues(url.Values{"host": {"laptop"}}); f == nil || f.Run != RunAll {
+		t.Errorf("no run = %+v; want run all", f)
+	}
+	if f, _ := ParseFocusFlag("host=laptop"); f.Run != RunAll {
+		t.Errorf("flag with no run = %+v; want run all", f)
+	}
+	if f, _ := ParseFocusFlag("host=laptop,run=this"); f.Run != RunThis {
+		t.Errorf("flag run=this = %+v", f)
+	}
 	if f, err := FocusFromValues(url.Values{"app": {"shop"}, "q": {"{}"}}); f != nil || err != nil {
 		t.Errorf("no focus parameters = %+v, %v; want nil, nil", f, err)
 	}
@@ -142,14 +152,14 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(*back, full) {
 		t.Errorf("Values round trip = %+v, %v; want %+v", back, err, full)
 	}
-	if got := (Focus{}).Values().Get("run"); got != RunThis {
-		t.Errorf("Values run = %q; want this", got)
+	if got := (Focus{}).Values().Get("run"); got != RunAll {
+		t.Errorf("Values run = %q; want all", got)
 	}
 	if got, want := full.String(), "host=laptop branch=(none) env=dev run=run:S1 at=2026-11-17T10:00:00Z"; got != want {
 		t.Errorf("String = %q; want %q", got, want)
 	}
 	a := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}}
-	b := Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetHost: sp("laptop")}, Run: RunThis}
+	b := Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetHost: sp("laptop")}, Run: RunAll}
 	if a.Key() != b.Key() {
 		t.Errorf("Key differs: %q vs %q", a.Key(), b.Key())
 	}
@@ -178,7 +188,7 @@ func TestFocusRuleApply(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Apply = %+v; want %+v", got, want)
 	}
-	if page.Constraints[FacetHost] == nil || page.Run != RunThis {
+	if page.Constraints[FacetHost] == nil || page.Run != RunAll {
 		t.Error("Apply changed the page's focus")
 	}
 	if r := slowed.ApplyRange(Range{From: "all", To: "now"}); r.From != "7d" {
@@ -186,7 +196,7 @@ func TestFocusRuleApply(t *testing.T) {
 	}
 	fixed := FocusRule{Facets: map[Facet]FacetRule{FacetBranch: {Mode: RuleFixed, Value: sp("main")}, FacetRepo: {Mode: RuleFixed}}}
 	f := fixed.Apply(page)
-	if *f.Constraints[FacetBranch] != "main" || f.Run != RunThis {
+	if *f.Constraints[FacetBranch] != "main" || f.Run != RunAll {
 		t.Errorf("fixed = %+v", f)
 	}
 	if v, ok := f.Constraints[FacetRepo]; !ok || v != nil {

@@ -8,7 +8,7 @@ import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./tra
 import { copyButton, copyTableBar } from "./copy.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { back as navBack, initNav, navState, runsCrumb } from "./nav.js";
-import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, initFocus, loadRuns, loadWorkspaces, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadRuns, loadWorkspaces, noteSince, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -62,14 +62,12 @@ let session = null;
 let favs = []; // last /api/favorites answer: the favorites of the mode and app, counted, in server order
 let apps = []; // [{key, count}] of every app in the interval
 let openFav = null; // {scope, app, id} of the favorite open now; app is "" for a global one
-let favsOpen = false; // the favorites list's More is expanded
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
 const ALL_APPS = "*";
 const APP_KEY = "loghorn.app"; // localStorage: the last app chosen
 const OLD_APP_KEY = "loghorn.service"; // read once as a fallback (one release)
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
-const TOP_FAVS = 10; // unpinned rows shown before More
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
 let urlFocus = null; // the page URL's focus, until the first app takes it (see syncFocusApp)
@@ -609,12 +607,9 @@ function wireBar() {
     b.addEventListener("click", () => chooseMode(b.dataset.source));
   }
   $("filter-workspace").addEventListener("click", filterToWorkspace);
-  $("app").addEventListener("change", () => setApp($("app").value));
-  $("fav-more").addEventListener("click", () => {
-    favsOpen = !favsOpen;
-    if (!favsOpen) $("fav-filter").value = "";
-    renderFavList();
-    if (favsOpen) $("fav-filter").focus();
+  $("app").addEventListener("change", () => {
+    fullTitle($("app"));
+    setApp($("app").value);
   });
   $("fav-filter").addEventListener("input", () => renderFavList());
   $("fav-filter").addEventListener("keydown", (e) => {
@@ -993,15 +988,13 @@ async function runHeatmapQuery(mine) {
 
 // ---- header ----
 
+// renderHeader draws the title, with the session's mode only when it is not
+// live (a file being viewed), and names This run's start in the run
+// segment ("This run · since 18:39").
 function renderHeader() {
   if (!session) return;
-  const parts = ["loghorn"];
-  const since = focusInfo && focusInfo.since ? shortLocal(focusInfo.since) : "";
-  // With a This run in the focus the header names its start.
-  if (since) parts.push((session.mode === "live" ? "live" : session.mode) + " · since " + since);
-  else parts.push(session.mode === "live" ? "live run" : session.mode);
-  parts.push(session.count.toLocaleString() + " records");
-  $("title").textContent = parts.join(" · ");
+  $("title").textContent = session.mode === "live" ? "loghorn" : "loghorn · " + session.mode;
+  noteSince(focusInfo && focusInfo.since ? shortLocal(focusInfo.since) : "");
 }
 
 // noteFocus keeps what result says about its focus, for the header and
@@ -1165,8 +1158,8 @@ function syncMode() {
     b.classList.toggle("active", on);
     b.setAttribute("aria-pressed", String(on));
   }
-  // Runs mode ignores the focus: its Workspace and Run rows (and banner)
-  // hide, and the filters are the only narrowing (app.css).
+  // Runs mode ignores the focus: its workspace and run segments (and
+  // banner) hide, and the filters are the only narrowing (app.css).
   document.body.classList.toggle("mode-runs", state.source === "runs");
   syncFilterWorkspace();
   syncReadOnly();
@@ -1193,6 +1186,7 @@ function renderApps() {
     sel.append(o);
   }
   sel.value = cur;
+  fullTitle(sel);
   syncReadOnly();
 }
 
@@ -1249,7 +1243,10 @@ function favRow(f, sep) {
   row.title = f.description ? label + " — " + f.description : label;
   const count = el("span", "fav-count", f.count == null ? "—" : f.count.toLocaleString());
   if (f.count == null) count.title = f.countError || (f.hidden ? "hidden" : "not counted");
-  row.append(el("span", "fav-name", label), count);
+  const text = el("span", "fav-text");
+  text.append(el("span", "fav-name", label));
+  if (f.description) text.append(el("span", "fav-desc", f.description));
+  row.append(text, count);
   const open = () => {
     if (!on) openFavorite(f);
   };
@@ -1275,31 +1272,23 @@ function favRow(f, sep) {
   return row;
 }
 
-// renderFavList draws the favorites in the server's order: the pinned ones,
-// the first TOP_FAVS others and, when More is open, the rest narrowed by
-// the filter box. A built-in that is listed only with records is left out
-// at 0. Hidden built-ins sit behind the Hidden toggle. The open favorite is
-// always shown.
+// renderFavList draws every favorite in the server's order (the pinned
+// ones first), narrowed by the filter box (name or description). A built-in
+// that is listed only with records is left out at 0. Hidden ones sit behind
+// the Hidden toggle. The open favorite is always shown.
 function renderFavList() {
   closeFavMenu();
   const shown = favs.filter((f) => !f.hidden && !(f.builtin && !f.showEmpty && f.count === 0));
   const hidden = favs.filter((f) => f.hidden);
-  const npin = shown.filter((f) => f.pin).length;
-  const top = shown.slice(0, npin + TOP_FAVS);
-  const rest = shown.slice(npin + TOP_FAVS);
   const needle = $("fav-filter").value.trim().toLowerCase();
-  const open = favsOpen && rest.length > 0;
-  const more = open ? rest.filter((f) => favLabel(f).toLowerCase().includes(needle)) : [];
-  const out = top.map((f, i) => favRow(f, npin > 0 && i === npin));
+  const fits = (f) => !needle || favLabel(f).toLowerCase().includes(needle) || (f.description || "").toLowerCase().includes(needle);
+  const list = shown.filter(fits);
+  const npin = list.filter((f) => f.pin).length;
+  const out = list.map((f, i) => favRow(f, npin > 0 && i === npin));
   const sel = openFav && favs.find((f) => sameFav(f, openFav));
-  if (sel && !sel.hidden && !top.includes(sel) && !more.includes(sel)) out.push(favRow(sel, out.length > 0));
-  more.forEach((f, i) => out.push(favRow(f, i === 0)));
+  if (sel && !sel.hidden && !list.includes(sel)) out.unshift(favRow(sel, false));
   $("fav-list").replaceChildren(...out);
-  const btn = $("fav-more");
-  btn.hidden = rest.length === 0;
-  btn.textContent = open ? "Less ▴" : "More (" + rest.length.toLocaleString() + ") ▸";
-  btn.setAttribute("aria-expanded", String(open));
-  $("fav-filter").hidden = !open;
+  $("fav-none").hidden = out.length > 0 || !needle;
   const hb = $("fav-hidden");
   const hopen = hiddenOpen && hidden.length > 0;
   hb.hidden = hidden.length === 0;
@@ -1471,7 +1460,6 @@ function switchMode(src, q) {
     resetQueryParts();
   }
   openFav = null;
-  favsOpen = false;
   $("fav-filter").value = "";
   $("no-records").hidden = true;
   if (state.view === "heatmap" && state.source !== "otel") state.view = "samples"; // only spans have durations
@@ -2898,6 +2886,41 @@ function flashSubmit() {
 // change event Enter fires (Rows, a relative From, a field name), so it must
 // not cancel the key. The favorites filter only narrows that list, so its
 // Enter is its own.
+const RAIL_KEY = "loghorn.rail"; // localStorage: the sidebar tab, "query" or "favs"
+
+// setRail shows the sidebar's Query controls or its Favorites pane.
+function setRail(tab) {
+  const rail = tab === "favs" ? "favs" : "query";
+  for (const b of document.querySelectorAll("#rail-tabs [data-rail]")) {
+    const on = b.dataset.rail === rail;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", String(on));
+  }
+  $("sb-query").hidden = rail !== "query";
+  $("sb-favs").hidden = rail !== "favs";
+  if (rail === "favs") closeColumnMenu();
+}
+
+function wireRail() {
+  for (const b of document.querySelectorAll("#rail-tabs [data-rail]")) {
+    b.addEventListener("click", () => {
+      setRail(b.dataset.rail);
+      try {
+        localStorage.setItem(RAIL_KEY, b.dataset.rail);
+      } catch {
+        // remembering the tab is a per-browser convenience only
+      }
+    });
+  }
+  let tab = "query";
+  try {
+    tab = localStorage.getItem(RAIL_KEY) || "query";
+  } catch {
+    // as above
+  }
+  setRail(tab);
+}
+
 function wireSubmit() {
   $("run-query").addEventListener("click", submitQuery);
   $("run-query").addEventListener("animationend", () => $("run-query").classList.remove("flash"));
@@ -4245,6 +4268,7 @@ async function init() {
   wireSchema();
   wireFavorites();
   wireSubmit();
+  wireRail();
   watchTableShown();
   initNav({ rootLabel });
   window.addEventListener("popstate", () => {

@@ -4,7 +4,8 @@
 // value is NULL), is remembered per app in localStorage, and every request
 // that selects records sends it (focusJSON). With no focus the page sends
 // none and the server applies its default, the most recently active
-// workspace; the page adopts that one as soon as the workspaces load.
+// workspace, all runs; the page adopts that one as soon as the workspaces
+// load. The rows are the header's path: app › workspace › run.
 // Every value reaches the DOM through textContent or attributes.
 
 const $ = (id) => document.getElementById(id);
@@ -18,9 +19,9 @@ const ALL_WORKSPACES = "all"; // the select's value for All workspaces
 const CURRENT = "current"; // the select's value for a focus no listed workspace matches
 
 // focus is the page's focus: constraints maps a facet to a string, or null
-// for NULL; a facet absent from it is unconstrained. run is "this", "all"
-// or a run key; at is an RFC 3339 time or "" (now).
-export const focus = { constraints: {}, run: "this", at: "" };
+// for NULL; a facet absent from it is unconstrained. run is "all" (the
+// default), "this" or a run key; at is an RFC 3339 time or "" (now).
+export const focus = { constraints: {}, run: "all", at: "" };
 
 let present = false; // the page has a focus; without one, none is sent
 let owner = null; // the app the focus belongs to; null before the first app
@@ -28,6 +29,7 @@ let latest = 0; // the newest loadWorkspaces call; an older answer is dropped
 let shown = []; // the workspaces the row lists, latest activity first
 let latestRuns = 0; // the newest loadRuns call; an older answer is dropped
 let lanes = []; // the lanes the Run row lists
+let thisSince = ""; // This run's start as the last result gave it ("HH:MM"), or ""
 let d = null; // deps from initFocus
 
 // remembers reports whether app has a focus of its own: one app, not All.
@@ -44,7 +46,7 @@ export function hasFocus() {
 function setFocus(f) {
   present = !!f;
   focus.constraints = f ? Object.assign({}, f.constraints) : {};
-  focus.run = f && f.run ? f.run : "this";
+  focus.run = f && f.run ? f.run : "all";
   focus.at = f && f.at ? f.at : "";
 }
 
@@ -58,7 +60,7 @@ export function focusFromParams(p) {
     const v = p.get(fc);
     constraints[fc] = v === "" ? null : v;
   }
-  return { constraints, run: p.get("run") || "this", at: p.get("at") || "" };
+  return { constraints, run: p.get("run") || "all", at: p.get("at") || "" };
 }
 
 // focusParams is the focus as URL parameters, "&host=…&repo=…&branch=…
@@ -72,7 +74,7 @@ export function focusParams() {
     const v = focus.constraints[fc];
     s += "&" + fc + "=" + (v === null ? "" : enc(v));
   }
-  s += "&run=" + enc(focus.run || "this");
+  s += "&run=" + enc(focus.run || "all");
   if (focus.at) s += "&at=" + enc(focus.at);
   return s;
 }
@@ -84,7 +86,7 @@ export function focusJSON() {
   if (!present) return null;
   const o = {};
   for (const fc of FACETS) if (has(focus.constraints, fc)) o[fc] = focus.constraints[fc];
-  o.run = focus.run || "this";
+  o.run = focus.run || "all";
   if (focus.at) o.at = focus.at;
   return o;
 }
@@ -168,13 +170,13 @@ export async function loadWorkspaces(app, mine) {
 }
 
 // adoptDefault makes the server's default the page's focus when app has
-// none yet: the most recently active of pairs (loadWorkspaces' order), This
-// run. It reports whether it did; the caller writes the URL.
+// none yet: the most recently active of pairs (loadWorkspaces' order), all
+// runs. It reports whether it did; the caller writes the URL.
 export function adoptDefault(app, pairs) {
   if (present || !remembers(app) || app !== owner || !pairs || !pairs.length) return false;
   const constraints = {};
   for (const fc of WORKSPACE) constraints[fc] = pairs[0].values[fc] ?? null;
-  setFocus({ constraints, run: "this", at: "" });
+  setFocus({ constraints, run: "all", at: "" });
   rememberFocus(app);
   return true;
 }
@@ -290,6 +292,7 @@ export function renderWorkspaces(app, pairs) {
   const others = shown.filter((p, i) => p.active && String(i) !== cur && !(cur === CURRENT && fits(p.values))).length;
   note.hidden = cur === ALL_WORKSPACES || others === 0;
   note.textContent = others + (others === 1 ? " other active" : " others active");
+  fullTitle(sel);
   syncBranchBanner(app);
 }
 
@@ -395,7 +398,7 @@ function laneCommits(ls) {
 
 // runSelected is the Run select's value for the focus.
 function runSelected() {
-  const run = present ? focus.run || "this" : "this";
+  const run = present ? focus.run || "all" : "all";
   if (present && has(focus.constraints, "commit") && run === "all") return COMMIT_PREFIX + focus.constraints.commit;
   if (run === "this" || run === "all") return run;
   return RUN_PREFIX + run;
@@ -433,9 +436,11 @@ function previousRun(all) {
   return best;
 }
 
-// renderRuns draws the Run row: This run; Previous run; the newest few runs
-// (neither under All workspaces); the newest commits; All runs; Browse
-// runs…. Under All apps the row is disabled.
+// renderRuns draws the run segment: This run (with its start once a result
+// gave it); Previous run; the newest few runs (neither under All
+// workspaces); the newest commits; all runs; Browse runs…. Under All apps
+// it is disabled. The segment is muted on all runs, and otherwise shows ✕
+// to go back to all runs.
 export function renderRuns(app, ls) {
   const sel = $("run");
   sel.replaceChildren();
@@ -444,12 +449,13 @@ export function renderRuns(app, ls) {
     sel.append(option("—", ""));
     sel.disabled = true;
     sel.title = "Choose an app to pick a run";
+    syncRunSeg("");
     return;
   }
   lanes = ls || [];
   sel.disabled = false;
   sel.removeAttribute("title");
-  sel.append(option("This run", "this", "the latest run of each lane, resolved at every refresh"));
+  sel.append(option(thisText(), "this", "the latest run of each lane, resolved at every refresh"));
   const allWs = !present || WORKSPACE.every((fc) => !has(focus.constraints, fc));
   if (!allWs) {
     const all = flatRuns(lanes);
@@ -459,7 +465,7 @@ export function renderRuns(app, ls) {
     for (const { l, r } of all.slice(0, RECENT_RUNS)) sel.append(option(runText(l, r), RUN_PREFIX + r.key, r.this ? "in This run" : ""));
   }
   for (const c of laneCommits(lanes).slice(0, RECENT_COMMITS)) sel.append(option("Commit " + short(c), COMMIT_PREFIX + c, c));
-  sel.append(option("All runs", "all"));
+  sel.append(option("all runs", "all", "every run of the workspace; the time range narrows them"));
   sel.append(option("Browse runs…", BROWSE, "list every run in the Runs view"));
   const cur = runSelected();
   if (![...sel.options].some((o) => o.value === cur)) {
@@ -471,6 +477,45 @@ export function renderRuns(app, ls) {
     sel.insertBefore(option(text, cur), sel.children[1] || null); // after This run
   }
   sel.value = cur;
+  syncRunSeg(cur);
+}
+
+const thisText = () => (thisSince ? "This run · since " + thisSince : "This run");
+
+// syncRunSeg mutes the run segment on all runs (or with no app) and shows
+// its ✕ for any other pick; cur is the select's value ("" when disabled).
+function syncRunSeg(cur) {
+  const picked = !!cur && cur !== "all";
+  $("ctx-run").classList.toggle("ctx-muted", !picked);
+  $("run-clear").hidden = !picked;
+  if (cur) fullTitle($("run"));
+}
+
+// fullTitle puts the selected option's full text in sel's title, since the
+// header truncates long labels, and sizes sel to that text (a select is
+// otherwise as wide as its longest option); CSS max-width caps it.
+export function fullTitle(sel) {
+  const o = sel.selectedOptions[0];
+  if (!o) return;
+  sel.title = o.title && o.title !== o.textContent ? o.textContent + " — " + o.title : o.textContent;
+  const ctx = (measure ||= document.createElement("canvas").getContext("2d"));
+  if (!ctx) return;
+  const cs = getComputedStyle(sel);
+  ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+  sel.style.width = Math.ceil(ctx.measureText(o.textContent).width) + 30 + "px"; // padding and the arrow
+}
+
+let measure = null; // fullTitle's canvas context
+
+// noteSince names This run's start ("HH:MM", or "" for none) in its option,
+// as the last result gave it.
+export function noteSince(since) {
+  if (since === thisSince) return;
+  thisSince = since;
+  const o = [...$("run").options].find((x) => x.value === "this");
+  if (!o) return;
+  o.textContent = thisText();
+  if (o.selected) fullTitle($("run"));
 }
 
 // pickRun applies the Run select's choice: This run, a run, a commit
@@ -520,19 +565,19 @@ function defaultConstraints() {
 
 // pickWorkspace applies the select's choice: a workspace's host, repo and
 // branch (or none of them for All workspaces), the other constraints kept,
-// This run.
+// all runs.
 function pickWorkspace() {
   const v = $("workspace").value;
   if (!remembers(owner) || v === CURRENT) return;
   const constraints = present ? Object.assign({}, focus.constraints) : {};
   for (const fc of WORKSPACE) delete constraints[fc];
-  delete constraints.commit; // the Run row's: it goes back to This run
+  delete constraints.commit; // the Run row's: it goes back to all runs
   if (v !== ALL_WORKSPACES) {
     const p = shown[Number(v)];
     if (!p) return;
     for (const fc of WORKSPACE) constraints[fc] = p.values[fc] ?? null;
   }
-  setFocus({ constraints, run: "this", at: focus.at });
+  setFocus({ constraints, run: "all", at: focus.at });
   rememberFocus(owner);
   renderWorkspaces(owner, shown);
   renderRuns(owner, lanes);
@@ -579,4 +624,8 @@ export function initFocus(deps) {
   d = deps;
   $("workspace").addEventListener("change", pickWorkspace);
   $("run").addEventListener("change", pickRun);
+  $("run-clear").addEventListener("click", () => {
+    $("run").value = "all";
+    pickRun();
+  });
 }

@@ -162,7 +162,7 @@ func newFakeServe(t *testing.T) *fakeServe {
 			http.Error(w, "no such endpoint", status)
 			return
 		}
-		focus := map[string]any{"host": q.Get("host"), "run": "this"}
+		focus := map[string]any{"host": q.Get("host"), "run": "all"}
 		u := "/?app=" + url.QueryEscape(q.Get("app")) + "&host=" + url.QueryEscape(q.Get("host"))
 		for _, k := range []string{"repo", "branch", "commit"} {
 			if q.Has(k) {
@@ -170,7 +170,7 @@ func newFakeServe(t *testing.T) *fakeServe {
 				u += "&" + k + "=" + url.QueryEscape(q.Get(k))
 			}
 		}
-		u += "&run=this"
+		u += "&run=all"
 		step := "branch"
 		f.mu.Lock()
 		if f.step != "" {

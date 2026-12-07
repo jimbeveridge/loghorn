@@ -51,7 +51,7 @@ func TestHereText(t *testing.T) {
 		"abcdef1  12 records\n",
 		"this run worker  since ",
 		"others   main @ desktop (active 5m ago)\n",
-		"url      http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids&run=this\n",
+		"url      http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids&run=all\n",
 		"         branch fix-bids\n",
 	} {
 		if !strings.Contains(out, s) {
@@ -115,7 +115,7 @@ func TestHereOutsideRepo(t *testing.T) {
 	f := newFakeServe(t)
 	code, out, _ := hereRunCmd(t, f.path, nonGitDir(t), false)
 	if code != 0 || !strings.Contains(out, "git      not in a git repo\n") ||
-		!strings.Contains(out, "focus    default: most recently active workspace, This run\n") || len(f.locates()) != 0 {
+		!strings.Contains(out, "focus    default: most recently active workspace, all runs\n") || len(f.locates()) != 0 {
 		t.Errorf("exit %d, locates %v, out:\n%s", code, f.locates(), out)
 	}
 	_, out, _ = hereRunCmd(t, f.path, nonGitDir(t), true)

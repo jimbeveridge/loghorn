@@ -55,8 +55,12 @@ func wantKeys(t *testing.T, what string, rows []InstanceRow, want ...string) {
 	}
 }
 
+// workspace is the fixtures' workspace, This run (WorkspaceFocus reads all
+// runs).
 func workspace() Focus {
-	return WorkspaceFocus("shop", sp(wsHost), sp(wsRepo), sp(wsBranch))
+	f := WorkspaceFocus("shop", sp(wsHost), sp(wsRepo), sp(wsBranch))
+	f.Run = RunThis
+	return f
 }
 
 // lanesFixture: backend runs at 09:00 and 10:00, a worker at 09:30, and a
@@ -67,6 +71,16 @@ func lanesFixture() []InstanceRow {
 		inst("b2", "shop-api", hm(10, 0), hm(10, 20)),
 		inst("w1", "shop-worker", hm(9, 30), hm(10, 10)),
 		inst("t1", "shop-test", hm(7, 0), hm(8, 0)),
+	}
+}
+
+// TestResolveNoRunIsAll: a focus that names no run (the workspace preset,
+// the page's default) reads every run of the workspace.
+func TestResolveNoRunIsAll(t *testing.T) {
+	r := Resolve(WorkspaceFocus("shop", sp(wsHost), sp(wsRepo), sp(wsBranch)), lanesFixture(), hm(10, 25))
+	wantKeys(t, "no run", r.Rows, "b1", "b2", "t1", "w1")
+	if !r.Since.IsZero() {
+		t.Errorf("since = %v; want none outside This run", r.Since)
 	}
 }
 

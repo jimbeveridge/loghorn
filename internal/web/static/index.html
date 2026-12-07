@@ -14,6 +14,12 @@
     <button id="sb-toggle" class="sb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" title="hide the controls">◀</button>
     <h1 id="title">loghorn</h1>
     <button id="reload" class="link reload" type="button" title="serve restarted since this page loaded: reload to use the new build" hidden>RELOAD</button>
+    <nav id="ctx-path" class="ctx-path" aria-label="focus">
+      <span id="ctx-app" class="ctx-seg"><select id="app" aria-label="app"></select></span>
+      <span id="ctx-workspace" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="workspace" aria-label="workspace"></select><span id="workspace-others" class="ctx-note ws-others" hidden></span></span>
+      <span id="ctx-run" class="ctx-seg ctx-muted"><span class="ctx-sep" aria-hidden="true">›</span><select id="run" aria-label="run"></select><button id="run-clear" type="button" class="chip-x" aria-label="back to all runs" title="back to all runs" hidden>✕</button></span>
+      <span id="ctx-scope" class="ctx-scope"></span>
+    </nav>
   </div>
   <div id="results-head" class="results-head">
     <span id="summary" class="summary" role="status"></span>
@@ -29,14 +35,19 @@
 <p id="empty" class="empty" hidden>No labelled records yet — lines need a labels.schema</p>
 <div class="layout">
 <aside id="sidebar" class="sidebar">
-  <div id="sb-query" class="sb-pane">
+  <div id="rail-tabs" class="tabs rail-tabs" role="tablist" aria-label="query or favorites">
+    <button type="button" class="tab" role="tab" data-rail="query" aria-controls="sb-query">Query</button>
+    <button type="button" class="tab" role="tab" data-rail="favs" aria-controls="sb-favs">Favorites</button>
+  </div>
+  <div id="sb-favs" class="sb-pane" role="tabpanel" aria-label="favorites" hidden>
+    <input id="fav-filter" type="search" placeholder="filter favorites" aria-label="filter favorites">
+    <div id="fav-list" class="fav-list" role="listbox" aria-label="favorites"></div>
+    <p id="fav-none" class="muted fav-none" hidden>No favorite matches.</p>
+    <button id="fav-hidden" type="button" class="link fav-more" hidden>Hidden ▸</button>
+    <div id="fav-hidden-list" class="fav-list" hidden></div>
+  </div>
+  <div id="sb-query" class="sb-pane" role="tabpanel">
   <p id="sb-note" class="sb-note" role="status" hidden><span id="sb-note-text"></span><button id="sb-note-back" type="button" class="link"></button>.</p>
-  <section id="sb-view" class="sb tabs" role="tablist" aria-label="view">
-    <button type="button" class="tab" role="tab" data-view="samples">Samples<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h.01"/><path d="M5.5 4h8"/><path d="M2.5 8h.01"/><path d="M5.5 8h8"/><path d="M2.5 12h.01"/><path d="M5.5 12h8"/></svg></button>
-    <button type="button" class="tab" role="tab" data-view="table">Table<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v11H2z"/><path d="M2 6.2h12"/><path d="M2 9.8h12"/><path d="M6.5 2.5v11"/></svg></button>
-    <button type="button" class="tab" role="tab" data-view="graph">Graph<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 13.5h13"/><path d="M2 11l3.5-4.5 3 3L14 3"/></svg></button>
-    <button type="button" class="tab" role="tab" data-view="heatmap" hidden>Heatmap<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 1.5v12h13"/><path d="M4 10.5h2.5"/><path d="M8.5 10.5h2.5"/><path d="M4 7.5h2.5"/><path d="M8.5 4.5h2.5"/><path d="M12 7.5h1.5"/></svg></button>
-  </section>
   <div class="sb-form">
     <div id="sb-mode" class="sb-field">
       <span class="sb-l" id="sb-mode-label">Mode</span>
@@ -46,28 +57,14 @@
         <button type="button" class="tab" data-source="runs" title="every run of the app, one row per run; click a run to focus it">Runs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5l8 5.5-8 5.5z"/><path d="M2.5 2.5v11"/></svg></button>
       </div>
     </div>
-    <div id="sb-app" class="sb-field">
-      <label class="sb-l" for="app">App</label>
-      <div class="sb-body"><select id="app"></select></div>
-    </div>
-    <div id="sb-workspace" class="sb-field">
-      <label class="sb-l" for="workspace">Workspace</label>
-      <div class="sb-body"><select id="workspace"></select><span id="workspace-others" class="sb-note ws-others" hidden></span></div>
-    </div>
-    <div id="sb-run" class="sb-field">
-      <label class="sb-l" for="run">Run</label>
-      <div class="sb-body"><select id="run"></select></div>
-    </div>
-    <div id="sb-favs" class="sb-field">
-      <span class="sb-l" id="sb-favs-label">Favorites</span>
-      <div class="sb-body">
-        <div id="fav-list" class="fav-list" role="listbox" aria-labelledby="sb-favs-label"></div>
-        <button id="fav-more" type="button" class="link fav-more" hidden>More ▸</button>
-        <input id="fav-filter" type="search" placeholder="filter favorites" aria-label="filter favorites" hidden>
-        <button id="fav-hidden" type="button" class="link fav-more" hidden>Hidden ▸</button>
-        <div id="fav-hidden-list" class="fav-list" hidden></div>
-      </div>
-    </div>
+  </div>
+  <section id="sb-view" class="sb tabs" role="tablist" aria-label="view">
+    <button type="button" class="tab" role="tab" data-view="samples">Samples<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h.01"/><path d="M5.5 4h8"/><path d="M2.5 8h.01"/><path d="M5.5 8h8"/><path d="M2.5 12h.01"/><path d="M5.5 12h8"/></svg></button>
+    <button type="button" class="tab" role="tab" data-view="table">Table<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v11H2z"/><path d="M2 6.2h12"/><path d="M2 9.8h12"/><path d="M6.5 2.5v11"/></svg></button>
+    <button type="button" class="tab" role="tab" data-view="graph">Graph<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 13.5h13"/><path d="M2 11l3.5-4.5 3 3L14 3"/></svg></button>
+    <button type="button" class="tab" role="tab" data-view="heatmap" hidden>Heatmap<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 1.5v12h13"/><path d="M4 10.5h2.5"/><path d="M8.5 10.5h2.5"/><path d="M4 7.5h2.5"/><path d="M8.5 4.5h2.5"/><path d="M12 7.5h1.5"/></svg></button>
+  </section>
+  <div class="sb-form">
     <div id="sb-from" class="sb-field">
       <label class="sb-l" for="from">From</label>
       <div class="sb-body">
@@ -93,6 +90,16 @@
         <input id="to-custom" type="datetime-local" step="0.001" aria-label="to time" hidden>
       </div>
     </div>
+  </div>
+  <section id="sb-filters" class="sb">
+    <h2>Filters</h2>
+    <div id="filter-ws" class="sb-row" hidden><button id="filter-workspace" type="button"></button></div>
+    <div id="triples" class="triples"></div>
+    <div class="sb-submit">
+      <button id="run-query" type="button" class="primary" title="apply the filters and search as typed and run the query (Enter in any field)">Search <span class="kbd" aria-hidden="true">↵</span></button>
+    </div>
+  </section>
+  <div class="sb-form">
     <div id="sb-limit" class="sb-field" data-views="samples heatmap">
       <label class="sb-l" for="limit">Rows</label>
       <div class="sb-body"><input id="limit" type="number" min="1" max="10000" step="1" inputmode="numeric" title="rows per batch; Load next shows the following batch"></div>
@@ -126,14 +133,6 @@
       <div id="sb-bucket-body" class="sb-body" role="group" aria-labelledby="sb-bucket-label"></div>
     </div>
   </div>
-  <section id="sb-filters" class="sb">
-    <h2>Filters</h2>
-    <div id="filter-ws" class="sb-row" hidden><button id="filter-workspace" type="button"></button></div>
-    <div id="triples" class="triples"></div>
-    <div class="sb-submit">
-      <button id="run-query" type="button" class="primary" title="apply the filters and search as typed and run the query (Enter in any field)">Search <span class="kbd" aria-hidden="true">↵</span></button>
-    </div>
-  </section>
   <section id="sb-columns" class="sb" data-views="samples heatmap">
     <h2>Columns</h2>
     <div id="columns" class="sb-row">

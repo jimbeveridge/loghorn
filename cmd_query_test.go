@@ -458,7 +458,7 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if r := run(opts{url: u}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
-	if b := f.queryBody(); !strings.Contains(b, `"focus":{"host":"laptop","branch":"fix-bids","run":"this"}`) {
+	if b := f.queryBody(); !strings.Contains(b, `"focus":{"host":"laptop","branch":"fix-bids","run":"all"}`) {
 		t.Errorf("located: request %s", b)
 	}
 	if n := len(f.locates()); n != 1 {
@@ -467,7 +467,7 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if b := f.queryBody(); !strings.Contains(b, `"app":"shop"`) {
 		t.Errorf("no app in the URL: request %s", b)
 	}
-	if r := run(opts{url: u}, dir); !strings.Contains(r.stderr, "loghorn: focus host=laptop branch=fix-bids run=this (this checkout; -focus run=all") {
+	if r := run(opts{url: u}, dir); !strings.Contains(r.stderr, "loghorn: focus host=laptop branch=fix-bids run=all (this checkout; -focus run=all") {
 		t.Errorf("no focus note: stderr %q", r.stderr)
 	}
 	if r := run(opts{url: u, focus: "run=all"}, dir); strings.Contains(r.stderr, "focus") {

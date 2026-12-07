@@ -220,11 +220,12 @@ export function syncNav() {
 }
 
 // lockSidebar makes the sidebar rows the view doesn't use inert and dim, and
-// says why; the view tabs and the Favorites list are locked too, since they change
-// only the results.
+// says why; the header's focus path, the view tabs and the Favorites list are
+// locked too, since they change only the results.
 function lockSidebar(view) {
   const keep = new Set(view ? LOCK_KEEP[view] : []);
   const rows = [
+    $("ctx-path"),
     $("sb-view"),
     ...document.querySelectorAll(".sb-form > .sb-field"),
     $("sb-filters"),

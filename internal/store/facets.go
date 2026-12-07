@@ -225,7 +225,7 @@ func (s *Store) Runs(ctx context.Context, f query.Focus) ([]query.Lane, error) {
 	return query.Lanes(f, rows, now), nil
 }
 
-// DefaultFocus is the workspace preset (This run) of the index row of app
+// DefaultFocus is the workspace preset (all runs) of the index row of app
 // with the latest last_time: the focus of a request that names none. It is
 // nil when app has no rows.
 func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, error) {
@@ -306,7 +306,7 @@ func eq(p *string, s string) bool { return p != nil && *p == s }
 // belongs to the checkout (relatedApp): an unrelated identity-less app on
 // the machine is not this checkout's. Within a step it prefers r.Host,
 // then the latest activity. The branch steps focus on the matched
-// workspace (host, repo, branch) with This run; the commit steps on {host,
+// workspace (host, repo, branch) with all runs; the commit steps on {host,
 // repo, commit} with run all. With no match the step is "none": the app
 // the checkout's records will most likely reach (noneApp) and r's own
 // values.
@@ -372,7 +372,7 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 	}
 	app := noneApp(all, r)
 	res := LocateResult{Step: StepNone, App: app}
-	f := query.Focus{App: app, Run: query.RunThis, Constraints: map[query.Facet]*string{}}
+	f := query.Focus{App: app, Run: query.RunAll, Constraints: map[query.Facet]*string{}}
 	set := func(fc query.Facet, v string) {
 		if v != "" {
 			f.Constraints[fc] = &v
@@ -384,7 +384,6 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 		set(query.FacetBranch, r.Branch)
 	} else if r.Commit != "" {
 		set(query.FacetCommit, r.Commit)
-		f.Run = query.RunAll
 	}
 	res.Focus = f
 	res.Candidates = candidates(all, "", nil, now)

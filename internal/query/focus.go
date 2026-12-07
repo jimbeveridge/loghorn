@@ -91,7 +91,7 @@ func knownFacet(s string) (Facet, bool) {
 // Focus is what a request looks at: the records of App whose facets equal
 // every constraint, narrowed to a run, as of At. A nil value is a NULL
 // constraint ("(no branch)"); a facet absent from Constraints is
-// unconstrained. Run "" means RunThis, and a zero At means now. App comes
+// unconstrained. Run "" means RunAll, and a zero At means now. App comes
 // from the request, not the focus's JSON: a client sending a located focus
 // must send its app with it, or the focus applies to the request's app.
 type Focus struct {
@@ -101,10 +101,11 @@ type Focus struct {
 	At          time.Time
 }
 
-// run is f.Run with "" read as RunThis.
+// run is f.Run with "" read as RunAll: with no run named, a focus reads
+// every run of its workspaces and the time range narrows it.
 func (f Focus) run() string {
 	if f.Run == "" {
-		return RunThis
+		return RunAll
 	}
 	return f.Run
 }
@@ -142,13 +143,13 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON reads a focus; an unknown key fails, and an absent run is
-// RunThis.
+// RunAll.
 func (f *Focus) UnmarshalJSON(data []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {
 		return fmt.Errorf("focus: %w", err)
 	}
-	out := Focus{App: f.App, Run: RunThis}
+	out := Focus{App: f.App, Run: RunAll}
 	for k, raw := range m {
 		switch k {
 		case "run":
@@ -156,7 +157,7 @@ func (f *Focus) UnmarshalJSON(data []byte) error {
 				return fmt.Errorf("focus: run: want a string")
 			}
 			if out.Run == "" {
-				out.Run = RunThis
+				out.Run = RunAll
 			}
 		case "at":
 			var s string
@@ -218,7 +219,7 @@ func (f Focus) Validate() error {
 // FocusFromValues reads a focus from URL parameters: the facet names, run
 // and at. It returns nil, nil when none of run, at or a facet other than
 // service is present: service alone is still the legacy alias of app. An
-// empty facet value is NULL.
+// empty facet value is NULL, and no run is RunAll.
 func FocusFromValues(v url.Values) (*Focus, error) {
 	present := v.Has("run") || v.Has("at")
 	for _, fc := range Facets {
@@ -229,7 +230,7 @@ func FocusFromValues(v url.Values) (*Focus, error) {
 	if !present {
 		return nil, nil
 	}
-	f := Focus{Run: RunThis}
+	f := Focus{Run: RunAll}
 	for _, fc := range Facets {
 		if v.Has(string(fc)) {
 			f.set(fc, v.Get(string(fc)))
@@ -282,9 +283,9 @@ func (f Focus) Values() url.Values {
 
 // ParseFocusFlag reads the -focus flag's form: comma-separated key=value
 // pairs of facets, run and at, as in "host=laptop,branch=,run=this". An
-// empty facet value is NULL.
+// empty facet value is NULL, and no run is RunAll.
 func ParseFocusFlag(s string) (Focus, error) {
-	f := Focus{Run: RunThis}
+	f := Focus{Run: RunAll}
 	if strings.TrimSpace(s) == "" {
 		return f, fmt.Errorf("focus: empty")
 	}
@@ -363,9 +364,9 @@ func (f Focus) String() string {
 }
 
 // WorkspaceFocus is the workspace preset: one checkout (host, repo, branch;
-// a nil one is NULL) of app, This run.
+// a nil one is NULL) of app, all runs.
 func WorkspaceFocus(app string, host, repo, branch *string) Focus {
-	f := Focus{App: app, Run: RunThis, Constraints: map[Facet]*string{}}
+	f := Focus{App: app, Run: RunAll, Constraints: map[Facet]*string{}}
 	for fc, v := range map[Facet]*string{FacetHost: host, FacetRepo: repo, FacetBranch: branch} {
 		if v != nil {
 			s := *v

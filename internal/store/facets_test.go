@@ -142,8 +142,8 @@ func TestDefaultFocusStore(t *testing.T) {
 	if err != nil || f == nil {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if got := f.Key(); got != query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main")).Key() {
-		t.Errorf("default = %s", got)
+	if got := f.Key(); got != query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main")).Key() || f.Run != query.RunAll {
+		t.Errorf("default = %s; want main's workspace, all runs", got)
 	}
 	f, err = s.DefaultFocus(context.Background(), "nope")
 	if f != nil || err != nil {
@@ -276,6 +276,10 @@ func TestLocateDetached(t *testing.T) {
 	// (NULL-branch) records are not a no-branch workspace.
 	if res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "laptop", App: "shop"}); res.Step != "none" || res.App != "shop" {
 		t.Errorf("another commit: %+v", res)
+	}
+	// Nothing on that branch: none, the branch's workspace, all runs.
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "brand-new", Host: "elsewhere", App: "shop"}); res.Step != "none" || res.Focus.Run != query.RunAll {
+		t.Errorf("none with a branch: %+v (%s)", res, res.Focus.Key())
 	}
 	// Nothing at that commit, nor on the host: none, with the commit and run all.
 	res = locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "elsewhere", App: "shop"})

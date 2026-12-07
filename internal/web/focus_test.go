@@ -46,9 +46,14 @@ func matched(t *testing.T, f *fixture, app, focus string) int {
 
 func TestDefaultFocus(t *testing.T) {
 	f := newRunsFixture(t)
-	// No focus: main@laptop (the latest record's workspace), This run: I1.
-	if n := matched(t, f, "shop-api", ""); n != 2 {
-		t.Errorf("no focus: %d; want 2", n)
+	// No focus: main@laptop (the latest record's workspace), all runs: I0
+	// and I1.
+	if n := matched(t, f, "shop-api", ""); n != 3 {
+		t.Errorf("no focus: %d; want 3", n)
+	}
+	// This run, asked for: I1.
+	if n := matched(t, f, "shop-api", `,"focus":{"host":"laptop","branch":"main","run":"this"}`); n != 2 {
+		t.Errorf("main this run: %d; want 2", n)
 	}
 	// An explicit focus wins.
 	if n := matched(t, f, "shop-api", `,"focus":{"run":"all"}`); n != 5 {
@@ -60,8 +65,8 @@ func TestDefaultFocus(t *testing.T) {
 	}
 	var agg struct{ Traces int }
 	f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all", &agg)
-	if agg.Traces != 2 {
-		t.Errorf("aggregate: %d traces; want 2", agg.Traces)
+	if agg.Traces != 3 {
+		t.Errorf("aggregate: %d traces; want 3", agg.Traces)
 	}
 }
 
@@ -190,10 +195,10 @@ func TestLocateNothing(t *testing.T) {
 		t.Errorf("located %+v", got)
 	}
 	if len(got.Focus) != 4 || *got.Focus["host"] != "laptop" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
-		*got.Focus["branch"] != "new" || *got.Focus["run"] != "this" {
+		*got.Focus["branch"] != "new" || *got.Focus["run"] != "all" {
 		t.Errorf("focus = %v", got.Focus)
 	}
-	const want = "/?app=shop-api&host=laptop&repo=git%40github.com%3Ame%2Fshop.git&branch=new&run=this"
+	const want = "/?app=shop-api&host=laptop&repo=git%40github.com%3Ame%2Fshop.git&branch=new&run=all"
 	if got.URL != want {
 		t.Errorf("url = %s; want %s", got.URL, want)
 	}
@@ -202,7 +207,7 @@ func TestLocateNothing(t *testing.T) {
 	}
 	// A match: the branch with a NULL repo, which the URL keeps empty.
 	f.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=fix-bids&host=laptop", &got)
-	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&host=laptop&repo=&branch=fix-bids&run=this" {
+	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&host=laptop&repo=&branch=fix-bids&run=all" {
 		t.Errorf("branch: %+v", got)
 	}
 	code, b := f.do(t, http.MethodGet, "/api/focus/locate?branch=x&app=*", "", "")

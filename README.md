@@ -413,9 +413,12 @@ are, and `loghorn open` reads them.
 ### Workspaces and runs
 
 The page, `ui` and `query` show one workspace at a time. A **workspace** is one
-checkout of an app: a host, a repo and a branch (the sidebar's Workspace row). Inside
-it, the **Run** row picks which runs of the app to read: This run (the default: the
-latest run of each service, and any run overlapping it), All, or one run or commit.
+checkout of an app: a host, a repo and a branch. The page's header shows the focus as
+a path after the title, `<app> › <workspace> › <run>`, and each segment picks its
+part. The run segment picks which runs of the app to read: all runs (the default; the
+time range does the narrowing), This run (the latest run of each service, and any run
+overlapping it, shown with its start: "This run · since 18:39"), or one run or commit;
+✕ beside a picked run goes back to all runs.
 Together they make the **focus**. The first time the page opens it picks the most
 recently active workspace; after that it remembers each app's focus.
 
@@ -456,8 +459,8 @@ text search, and lists favorites — saved queries, each with its count in the r
 duration); a value that does not fit its type is shown raw and flagged, and is
 left out of comparisons. `serve` loads the stored days when it starts.
 
-The sidebar holds the whole query: the mode tabs, the app, the favorites, the time range,
-and the filters, one row per field / operator / value (a bad value is flagged on
+The sidebar's Query tab holds the rest of the query: the mode, the view tabs, the time
+range and the filters, one row per field / operator / value (a bad value is flagged on
 its own row and the other filters keep working). Three modes share it:
 
 - **Samples** — the matching records themselves; click a row for the full
@@ -488,7 +491,8 @@ its own row and the other filters keep working). Three modes share it:
 
 The URL carries the query, and a favorite saves the mode with it.
 
-The favorites list starts with built-ins: one per span kind (SERVER, CLIENT,
+The sidebar's Favorites tab lists every favorite with its description and its count in
+the range, under a filter box (name or description). The list starts with built-ins: one per span kind (SERVER, CLIENT,
 …), Server · HTTP, Client · DB, Errors, Stack dumps and others, each a set of
 filters you can see once it is open. Click one to open it; its ⋯ menu pins it to
 the top, renames it, hides a built-in (Hidden lists them), resets an edited

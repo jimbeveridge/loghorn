@@ -67,7 +67,7 @@ run:
   WHERE s."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' AND run_key = (SELECT run_key FROM loghorn.instances WHERE branch = 'fix-bids' ORDER BY last_time DESC LIMIT 1))
   SQL
 Inside a git checkout, a URL with no focus (and -focus unset) reads the
-checkout's workspace, This run, as ui opens it, and a note on stderr names
+checkout's workspace, all runs, as ui opens it, and a note on stderr names
 it; -focus run=all reads every workspace.
 
 The join covers instance rows only; 'loghorn query -focus … -to-sql URL' prints

@@ -13,7 +13,7 @@ import (
 
 // focusFor is the focus a request applies: under All apps none, whatever
 // it sent; with no focus for a single app, that app's default (the most
-// recently active workspace, This run; nil when the app has no records);
+// recently active workspace, all runs; nil when the app has no records);
 // otherwise f. An app of "" is the default app.
 func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*query.Focus, error) {
 	app = orDefault(app)
@@ -73,7 +73,7 @@ func (s *server) focusFacets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f := query.Focus{App: app, Run: query.RunThis}
+	f := query.Focus{App: app, Run: query.RunAll}
 	if fp != nil {
 		f = *fp
 	}
@@ -132,7 +132,7 @@ func (s *server) focusRuns(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	f := query.Focus{App: app, Run: query.RunThis}
+	f := query.Focus{App: app, Run: query.RunAll}
 	if fp != nil {
 		f = *fp
 	}

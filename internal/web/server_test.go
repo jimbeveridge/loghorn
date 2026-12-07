@@ -1163,7 +1163,7 @@ func TestQueryEndpointFocus(t *testing.T) {
 		}
 		return res
 	}
-	// No focus: the default, main's This run (I1).
+	// No focus: the default, main's runs (only I1 here).
 	if r := run(""); r.Matched != 2 || r.Focus == nil {
 		t.Errorf("no focus: %+v", r)
 	}
@@ -1233,7 +1233,7 @@ func TestAggregateFocusParam(t *testing.T) {
 		f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all"+q, &got)
 		return got.Traces
 	}
-	if n := traces(""); n != 2 { // the default focus: main's This run
+	if n := traces(""); n != 2 { // the default focus: main, all runs
 		t.Errorf("no focus: %d traces; want 2", n)
 	}
 	if n := traces("&focus=" + url.QueryEscape(`{"run":"all"}`)); n != 3 {

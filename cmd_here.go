@@ -212,7 +212,7 @@ func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, r
 		line("host", "%s (serve's)", sess.Host)
 	}
 	if !inGit {
-		line("focus", "default: most recently active workspace, This run")
+		line("focus", "default: most recently active workspace, all runs")
 		line("url", "%s", u)
 		return
 	}
