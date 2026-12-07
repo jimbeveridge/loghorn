@@ -23,27 +23,28 @@ func TestSQLListsFavorites(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _ := sqlServerBase(t, 1, base)
-	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT id, scope, app_key FROM loghorn.favorites","format":"jsonl","limit":1000}`)
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT id, name, scope, app_key FROM loghorn.favorites","format":"jsonl","limit":1000}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
-	var app, global, builtin bool
+	got := map[string]string{} // id -> scope/app_key
+	var app, global bool
 	for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
-		var r struct{ ID, Scope, App_key string }
+		var r struct{ ID, Scope, App_key, Name string }
 		if err := json.Unmarshal([]byte(line), &r); err != nil {
 			t.Fatal(err)
 		}
-		switch {
-		case r.Scope == "app" && r.App_key == "shop-api":
-			app = true
-		case r.Scope == "global" && r.ID == "kind_server":
-			builtin = true
-		case r.Scope == "global" && r.App_key == "":
-			global = true
-		}
+		got[r.ID] = r.Scope
+		app = app || (r.Name == "Shop errors" && r.Scope == "app" && r.App_key == "shop-api")
+		global = global || (r.Name == "Everywhere" && r.Scope == "global" && r.App_key == "")
 	}
-	if !app || !global || !builtin {
-		t.Fatalf("app=%v global=%v builtin=%v in %s", app, global, builtin, body)
+	if !app || !global {
+		t.Fatalf("app=%v global=%v in %s", app, global, body)
+	}
+	for _, b := range favorites.Builtins() {
+		if got[b.ID] != "global" {
+			t.Errorf("built-in %s missing or not global: %q", b.ID, got[b.ID])
+		}
 	}
 }
 
