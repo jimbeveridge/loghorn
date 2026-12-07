@@ -108,6 +108,31 @@ export function rememberFocus(app) {
   }
 }
 
+// migrateRemembered runs once per browser, before any focus is recalled:
+// before the All runs default the page remembered run=this for every app it
+// visited, so those entries become run=all. The marker keeps it from running
+// again, so a This run picked afterwards stays. Entries that don't parse are
+// left alone.
+const MIGRATED = "loghorn.focus.migrated";
+function migrateRemembered() {
+  try {
+    if (localStorage.getItem(MIGRATED) !== null) return;
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+    for (const k of keys) {
+      if (!k.startsWith(KEY) || k === MIGRATED) continue;
+      const p = new URLSearchParams(localStorage.getItem(k) || "");
+      if (p.get("run") !== "this") continue;
+      p.set("run", "all");
+      localStorage.setItem(k, p.toString());
+    }
+    localStorage.setItem(MIGRATED, "all-runs-1");
+  } catch {
+    // the remembered focus is a per-browser convenience only
+  }
+}
+migrateRemembered();
+
 // recalledFocus is app's remembered focus, or null.
 export function recalledFocus(app) {
   if (!remembers(app)) return null;
