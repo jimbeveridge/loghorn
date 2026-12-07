@@ -64,6 +64,10 @@
   reaches SQL, inside the record query's innermost `WHERE`. A new record
   query must take a `*query.Resolved` and put its `Cond` there (`Relation`
   does it), or the focus doesn't narrow it.
+- Input that is deleted once recorded (the incoming spool) must go through
+  `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
+  records past the queue bound, and with no text logs a skipped record is
+  lost. A memory-fallback serve adopts nothing.
 
 ## Web view (`internal/web`)
 
@@ -210,3 +214,11 @@ float64 math.
   is upserted in `writeTx`, in the batch's transaction. The pid-session
   cache in `indexer` is writer state under `wmu`, and changes only after
   `COMMIT` (`assign` → `commit`).
+- Never publish or delete Parquet archive files by hand: every change goes
+  through `commit` (`internal/duckstore/commit.go`: journal, view swap,
+  recovery at open). A file of a finished commit can later be replaced or
+  evicted, so nothing may infer a commit's completeness from which of its
+  files exist.
+- A record added straight to an engine in a test needs
+  `Seq = DayNumber(day)<<32 + n`: the archive reads the arrival day from
+  `_id`'s high 32 bits, so a small `Seq` is day 0 and expires at once.
