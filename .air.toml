@@ -1,0 +1,28 @@
+# Rebuild and restart `loghorn serve` when the source changes: `air` from the
+# repo root (go install github.com/air-verse/air@latest). Uses the real data
+# folder and socket, so apps and `loghorn ui` reach it as usual.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+cmd = "go build -o ./tmp/loghorn ."
+entrypoint = ["./tmp/loghorn", "serve"]
+# The page is go:embed'ed, so its files need a rebuild too.
+include_ext = ["go", "js", "css", "html", "svg"]
+exclude_dir = ["tmp", "docs", "testdata", "images", ".config", ".claude", ".github",
+  ".playwright-mcp", ".superpowers", ".remember", ".loghorn"]
+exclude_regex = ["_test\\.go$"]
+# A file saved with the same bytes (a checkout back and forth) doesn't rebuild.
+exclude_unchanged = true
+# Wait after the first change, then drop the changes that queued meanwhile, so a
+# git checkout or rebase builds once rather than once per file.
+delay = 2000
+# A build that fails (say, mid-checkout) keeps the running serve.
+stop_on_error = true
+# serve shuts down on SIGINT and must release the data folder's lock before the
+# new one starts. air stops waiting for the old process after 5 s regardless.
+send_interrupt = true
+kill_delay = "5s"
+
+[misc]
+clean_on_exit = true

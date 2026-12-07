@@ -36,6 +36,9 @@ go.work.sum
 # Compiled binary (module name)
 /loghorn
 
+# air's build output (.air.toml)
+/tmp/
+
 # Local log samples used for manual testing
 /docs/backend.log
 

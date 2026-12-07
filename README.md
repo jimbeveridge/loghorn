@@ -49,6 +49,13 @@ Working on loghorn itself, run [air](https://github.com/air-verse/air) from the 
 restarts `serve` whenever a Go file or the web page changes. A relink takes about two
 seconds.
 
+air suits `serve`, which can restart without its clients noticing much, but probably not
+the other commands. air starts its command in the loghorn checkout, so `loghorn run`
+would run your app there, and every rebuild interrupts the whole process group, which
+would restart your dev server along with loghorn. Keep `serve` under air and start
+`loghorn run` from your app's directory as usual: it finds the restarted serve through
+the socket, and records to the data folder for serve to pick up while serve restarts.
+
 Your command's output reaches the terminal exactly as before: colours, prompts and
 `Ctrl-C` all behave normally. If your app already sends OpenTelemetry, `run` points it
 at Loghorn automatically.
