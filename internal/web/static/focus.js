@@ -267,6 +267,7 @@ export function renderWorkspaces(app, pairs) {
     sel.append(option("—", ""));
     sel.disabled = true;
     sel.title = "Choose an app to pick a workspace";
+    sel.style.width = "";
     note.hidden = true;
     syncBranchBanner(app);
     return;
@@ -449,6 +450,7 @@ export function renderRuns(app, ls) {
     sel.append(option("—", ""));
     sel.disabled = true;
     sel.title = "Choose an app to pick a run";
+    sel.style.width = "";
     syncRunSeg("");
     return;
   }
@@ -618,7 +620,7 @@ export function setFocusFromURL(app, f) {
   rememberFocus(app);
 }
 
-// initFocus wires the Workspace and Run rows. deps: api (app.js's), and onChange,
+// initFocus wires the header's workspace and run segments. deps: api (app.js's), and onChange,
 // called after the user changed the focus (write the URL, refresh).
 export function initFocus(deps) {
   d = deps;

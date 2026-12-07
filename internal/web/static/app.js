@@ -988,12 +988,11 @@ async function runHeatmapQuery(mine) {
 
 // ---- header ----
 
-// renderHeader draws the title, with the session's mode only when it is not
-// live (a file being viewed), and names This run's start in the run
-// segment ("This run · since 18:39").
+// renderHeader names This run's start in the run segment ("This run · since
+// 18:39"). The title is "loghorn" alone: the session's mode means nothing to
+// a reader, and the session does not name an opened file.
 function renderHeader() {
   if (!session) return;
-  $("title").textContent = session.mode === "live" ? "loghorn" : "loghorn · " + session.mode;
   noteSince(focusInfo && focusInfo.since ? shortLocal(focusInfo.since) : "");
 }
 
@@ -2881,11 +2880,6 @@ function flashSubmit() {
   b.classList.add("flash");
 }
 
-// wireSubmit makes Search the sidebar's default button: Enter in any of its
-// text fields runs it. It runs after the field's own Enter handling and the
-// change event Enter fires (Rows, a relative From, a field name), so it must
-// not cancel the key. The favorites filter only narrows that list, so its
-// Enter is its own.
 const RAIL_KEY = "loghorn.rail"; // localStorage: the sidebar tab, "query" or "favs"
 
 // setRail shows the sidebar's Query controls or its Favorites pane.
@@ -2921,6 +2915,11 @@ function wireRail() {
   setRail(tab);
 }
 
+// wireSubmit makes Search the sidebar's default button: Enter in any of its
+// text fields runs it. It runs after the field's own Enter handling and the
+// change event Enter fires (Rows, a relative From, a field name), so it must
+// not cancel the key. The favorites filter only narrows that list, so its
+// Enter is its own.
 function wireSubmit() {
   $("run-query").addEventListener("click", submitQuery);
   $("run-query").addEventListener("animationend", () => $("run-query").classList.remove("flash"));
