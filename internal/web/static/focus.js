@@ -463,8 +463,11 @@ export function renderRuns(app, ls) {
   sel.append(option("Browse runs…", BROWSE, "list every run in the Runs view"));
   const cur = runSelected();
   if (![...sel.options].some((o) => o.value === cur)) {
-    // a run or commit the list lacks (an old link): show it as it is
-    const text = cur.startsWith(COMMIT_PREFIX) ? "Commit " + short(cur.slice(COMMIT_PREFIX.length)) : "Run " + cur.slice(RUN_PREFIX.length);
+    // a run or commit the list lacks (an older run picked in Runs mode, an
+    // old link): a run of the lanes as its option reads, else as it is
+    const key = cur.slice(RUN_PREFIX.length);
+    const known = cur.startsWith(RUN_PREFIX) ? flatRuns(lanes).find(({ r }) => String(r.key) === key) : null;
+    const text = cur.startsWith(COMMIT_PREFIX) ? "Commit " + short(cur.slice(COMMIT_PREFIX.length)) : known ? runText(known.l, known.r) : "Run " + key;
     sel.insertBefore(option(text, cur), sel.children[1] || null); // after This run
   }
   sel.value = cur;

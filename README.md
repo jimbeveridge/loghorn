@@ -566,7 +566,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
   `loghorn.runs` lists every run, one row per run and lane, with its commit, times and
   record count; its `key` is what `-focus run=` takes:
   `loghorn query -sql 'SELECT key, service, "commit", first_time, records FROM loghorn.runs ORDER BY last_time DESC LIMIT 10'`,
-  then `loghorn query -focus run=<key> '/?q={"app":"shop","range":{"from":"all"}}'` for that run's spans.
+  then `loghorn query -focus run=<key> '/?q={"app":"shop","source":"otel","range":{"from":"all"}}'` for that run's spans.
   `loghorn help query` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than
   100,000, and a query that runs longer than 10 s is stopped. DESCRIBE, SHOW and
   SUMMARIZE are accepted. Text after a trailing `;` is refused.

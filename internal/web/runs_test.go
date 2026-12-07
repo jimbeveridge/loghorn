@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
 // TestRunsEndpoints: /api/query and GET /api/schema serve the runs source
@@ -40,7 +41,7 @@ func TestRunsEndpoints(t *testing.T) {
 	var sch struct {
 		Schema struct {
 			Source string
-			Fields []struct{ Path, Type string }
+			Fields []struct{ Path, Type, Visualizer string }
 		}
 		ReadOnly bool
 	}
@@ -49,8 +50,8 @@ func TestRunsEndpoints(t *testing.T) {
 		t.Fatalf("runs schema = %+v", sch)
 	}
 	for i, fl := range duckstore.RunsFields {
-		if g := sch.Schema.Fields[i]; g.Path != fl.Path || g.Type != string(fl.Type) {
-			t.Errorf("field %d = %+v; want %+v", i, g, fl)
+		if g := sch.Schema.Fields[i]; g.Path != fl.Path || g.Type != string(fl.Type) || g.Visualizer != schema.DefaultVisualizer(fl.Path, fl.Type) {
+			t.Errorf("field %d = %+v; want %+v with its default visualizer", i, g, fl)
 		}
 	}
 	f.getJSON(t, "/api/schema?source=otel&app=shop-api", &sch)

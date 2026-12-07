@@ -39,6 +39,9 @@ const SOURCES = ["otel", "log", "runs"];
 // RUNS_COLUMNS are Runs mode's default columns (loghorn.runs has no saved
 // settings); key is last, as it is what an agent or a URL needs.
 const RUNS_COLUMNS = ["service", "env", "branch", "commit", "first_time", "duration_ms", "records", "key"];
+// runsColumns are the default columns for app: RUNS_COLUMNS, with app_key
+// first under All (*), where the rows come from every app.
+const runsColumns = (app) => (app === "*" ? ["app_key"].concat(RUNS_COLUMNS) : RUNS_COLUMNS.slice());
 // PICK_FIELDS are what picking a run needs from its row; a Samples query in
 // Runs mode asks for the ones not shown too, and render takes them off.
 const PICK_FIELDS = ["key", "app_key", "host", "repo", "branch"];
@@ -818,7 +821,7 @@ const GROUPED_BY = ["name", "service.name"];
 function request(q) {
   // loghorn.runs has no saved settings, so Runs mode names its default
   // columns.
-  if (q.source === "runs" && !(Array.isArray(q.columns) && q.columns.length)) q = Object.assign({}, q, { columns: RUNS_COLUMNS });
+  if (q.source === "runs" && !(Array.isArray(q.columns) && q.columns.length)) q = Object.assign({}, q, { columns: runsColumns(q.app) });
   if (q.view !== "samples" && q.view !== "heatmap") return withFocus(q);
   const { groupBy, aggregates, plot, order, top, ...rest } = q;
   return withFocus(rest);
@@ -1853,7 +1856,7 @@ const sourceNoun = () => (state.source === "otel" ? "spans" : state.source === "
 // answer's pick to extra, and takePick removes them again.
 function withPick(body) {
   if (state.source !== "runs" || (body.view && body.view !== "samples")) return [body, []];
-  const cols = Array.isArray(body.columns) && body.columns.length ? body.columns : RUNS_COLUMNS;
+  const cols = Array.isArray(body.columns) && body.columns.length ? body.columns : runsColumns(body.app);
   const extra = PICK_FIELDS.filter((p) => !cols.includes(p));
   return [Object.assign({}, body, { columns: cols.concat(extra) }), extra];
 }
@@ -2465,9 +2468,9 @@ async function loadSchema() {
   }
   if (mine !== schemaSeq) return false;
   // The runs' schema is fixed and names no default columns: the page's are
-  // RUNS_COLUMNS.
+  // runsColumns.
   const s = data && data.schema;
-  if (s && source === "runs" && !(Array.isArray(s.columns) && s.columns.length)) s.columns = RUNS_COLUMNS.slice();
+  if (s && source === "runs" && !(Array.isArray(s.columns) && s.columns.length)) s.columns = runsColumns(state.app);
   schemaData = data;
   return true;
 }

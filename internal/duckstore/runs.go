@@ -9,22 +9,33 @@ import (
 )
 
 // RunsFields are the fields of the runs source: loghorn.runs's columns, in
-// order. They are fixed, not inferred.
-var RunsFields = []schema.Field{
-	{Path: "key", Type: schema.TString},
-	{Path: "app_key", Type: schema.TString},
-	{Path: "service", Type: schema.TString},
-	{Path: "env", Type: schema.TString},
-	{Path: "host", Type: schema.TString},
-	{Path: "repo", Type: schema.TString},
-	{Path: "branch", Type: schema.TString},
-	{Path: "commit", Type: schema.TString},
-	{Path: "pid", Type: schema.TInt},
-	{Path: "first_time", Type: schema.TTimestamp},
-	{Path: "last_time", Type: schema.TTimestamp},
-	{Path: "duration_ms", Type: schema.TFloat},
-	{Path: "records", Type: schema.TInt},
-	{Path: "instances", Type: schema.TInt},
+// order, each with its default visualizer (times local, numbers formatted,
+// pid plain). They are fixed, not inferred.
+var RunsFields = runsFields(
+	"key", schema.TString,
+	"app_key", schema.TString,
+	"service", schema.TString,
+	"env", schema.TString,
+	"host", schema.TString,
+	"repo", schema.TString,
+	"branch", schema.TString,
+	"commit", schema.TString,
+	"pid", schema.TInt,
+	"first_time", schema.TTimestamp,
+	"last_time", schema.TTimestamp,
+	"duration_ms", schema.TFloat,
+	"records", schema.TInt,
+	"instances", schema.TInt,
+)
+
+// runsFields makes RunsFields from path, type pairs.
+func runsFields(pt ...any) []schema.Field {
+	fs := make([]schema.Field, 0, len(pt)/2)
+	for i := 0; i+1 < len(pt); i += 2 {
+		p, t := pt[i].(string), pt[i+1].(schema.Type)
+		fs = append(fs, schema.Field{Path: p, Type: t, Visualizer: schema.DefaultVisualizer(p, t)})
+	}
+	return fs
 }
 
 // runsSelect is the body of loghorn.runs: one row per app, run and lane
