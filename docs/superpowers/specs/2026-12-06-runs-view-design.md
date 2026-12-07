@@ -156,3 +156,26 @@ no workspace constraint; fix if not).
 `/api/focus/runs` keeps its shape (the short select still uses it; it may
 take a `limit` later). This run's rules, the index, and storage are
 untouched.
+
+## Addendum (2026-12-07): `is_test`
+
+Runs carry only index facets, so a run can't be filtered by a record
+attribute. `is_test` flags test runs so the user can filter them out.
+
+- A record is a test record when any of its flat attribute keys starts with
+  `test.` or `otel.resource.test.` (the OTel semantic-convention `test.*`
+  namespace: `test.suite.name`, `test.case.name`, …). Nothing else counts:
+  app-namespaced keys such as `<app>.test.file` are deliberately not matched,
+  and no per-app setting is added.
+- `_instances` gains a column `test BOOLEAN`: true when any record of the
+  row is a test record (OR over its records), set by the live indexer and by
+  the rebuild (`rebuildSQL`). `all_instances` ORs it across parts;
+  `loghorn.instances` exposes it as `test`.
+- `loghorn.runs` gains `is_test BOOLEAN` (after `instances`): true when
+  any row of the run in that lane is a test row. `RunsFields` gains
+  `is_test` (bool), so the page filters it like any field.
+- Existing data: bumping the index meaning (`instancesConfig`'s
+  "instances 2" → "instances 3") makes every file rebuild its `_instances`
+  once at open, which fills the column from the stored records. The column
+  itself must exist before that rebuild in a file written by an older
+  loghorn.
