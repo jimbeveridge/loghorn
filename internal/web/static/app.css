@@ -258,16 +258,6 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 /* The rail's head: the Query and Favorites tabs, and Apply at the right. */
 .rail-head { display: flex; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--line); }
 .rail-head #run-query { margin: 0 0 4px auto; flex: none; }
-/* Mode and View share one row; From and To share one, until a custom or
-   relative time needs the width. */
-.sb-field.sb-modeview { display: flex; align-items: center; gap: 6px; }
-.sb-modeview .tabs { display: flex; flex: none; }
-.sb-modeview .tab { padding: 2px 6px; font-size: 12.5px; white-space: nowrap; }
-#sb-view { flex: 1 1 auto; min-width: 0; }
-.sb-form.sb-range { flex-direction: row; flex-wrap: wrap; gap: 8px 6px; }
-.sb-range > #sb-from { flex: 1 1 9rem; }
-.sb-range > #sb-to { flex: 1 1 6rem; grid-template-columns: auto minmax(0, 1fr); }
-.sb-range:has(#from-ago:not([hidden]), #from-custom:not([hidden]), #to-custom:not([hidden])) > .sb-field { flex-basis: 100%; grid-template-columns: 4.4rem minmax(0, 1fr); }
 button.primary { color: #fff; background: var(--accent); border-color: var(--accent); font-weight: 600; padding: 3px 14px; }
 button.primary:hover { filter: brightness(1.1); }
 .kbd { font-weight: 400; opacity: 0.8; margin-left: 2px; }
@@ -400,6 +390,9 @@ button.primary.flash { animation: submit-flash 0.35s ease-out; }
 .sb-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sb-body .field-pick { min-width: 0; font-family: var(--mono); font-size: 12.5px; }
 .sb-body .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Mode switch: a .tabs row inside a sidebar field body. */
+.sb-body.tabs { flex-direction: row; gap: 0; }
+#sb-mode .tab { padding: 2px 8px; font-size: 12.5px; white-space: nowrap; }
 .sb-body > button { align-self: flex-start; }
 .order-dir { flex: none; white-space: nowrap; }
 .metric { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -430,7 +423,6 @@ td .muted { color: var(--muted); }
 .menu-item:disabled { color: var(--muted); cursor: default; opacity: 0.6; }
 .menu-list { display: flex; flex-direction: column; gap: 1px; min-width: 160px; max-width: 280px; max-height: calc(60vh - 20px); overflow-y: auto; }
 .menu-empty { padding: 3px 6px; font-size: 12px; }
-/* Mode switch: a .tabs row inside a sidebar field body. */
 /* Favorites list: one row per favorite with its count in the interval. */
 .fav-list { display: flex; flex-direction: column; max-height: 22rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
 .fav-list:empty { display: none; }

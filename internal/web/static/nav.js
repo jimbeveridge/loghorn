@@ -226,7 +226,7 @@ function lockSidebar(view) {
   const keep = new Set(view ? LOCK_KEEP[view] : []);
   const rows = [
     $("ctx-path"),
-    $("run-query"), // the View select is in #sb-mode, a row below
+    $("run-query"),
     ...document.querySelectorAll(".sb-form > .sb-field"),
     $("sb-filters"),
     $("sb-columns"),
