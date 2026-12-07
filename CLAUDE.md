@@ -49,11 +49,14 @@
   `LOGHORN_SOCKET` and `LOGHORN_DATA_DIR` (the e2e helpers `loghornCmd` and
   `newServeEnv` do), and make socket paths under `os.MkdirTemp("/tmp", …)`:
   macOS `t.TempDir()` paths overflow sun_path (103 bytes).
-- `serve` refuses to start (and `run -serve` is ignored) under an AI agent
-  (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`), and the
-  tests run under one. Binary tests must append `noAgent` to the command's
-  environment, as `loghornCmd` and `serveEnv.environ` do; a hand smoke test
-  of `serve` needs `LOGHORN_ALLOW_AGENT=1`.
+- Only `serve` and `run -serve` check for an AI agent (`CLAUDECODE`,
+  `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`): `serve` refuses to
+  start and `run -serve` is ignored. Every client (`query`, `query -sql`,
+  `ui`, `here`, `status`, plain `run`) works under an agent as it is, so
+  never set `LOGHORN_ALLOW_AGENT` for one: it is only for starting a
+  scratch `serve` by hand. The tests run under an agent, so binary tests
+  that start serve must append `noAgent` to the command's environment, as
+  `loghornCmd` and `serveEnv.environ` do.
 - The page holds `/api/events` (an SSE stream) open while visible, so stop a
   web `http.Server` with `Close`: `Shutdown` would wait for the streams.
 - gRPC exporters retry `Unavailable` for about a minute. An e2e test child
