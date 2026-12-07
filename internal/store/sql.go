@@ -48,24 +48,30 @@ type SQLFavorite struct {
 // is part of the query, and a query it cannot wrap is refused.
 func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) (SQLResult, error) {
 	q = strings.TrimRight(q, "; \t\r\n\f\v")
-	tables, err := s.modelTables(favs)
+	// A favorite whose text no literal can hold is left out before its
+	// paths can reach the tables' DDL.
+	var valid []SQLFavorite
+	for _, f := range favs {
+		if favoriteTextOK(f) {
+			valid = append(valid, f)
+		} else {
+			s.warnFavorite(f.ID)
+		}
+	}
+	tables, err := s.modelTables(valid)
 	if err != nil {
 		return SQLResult{}, err
 	}
+	fields := map[string][]schema.Field{}
+	for _, t := range tables {
+		fields[t.Source] = t.Fields
+	}
 	model := duckstore.Model{Tables: tables}
-	for _, f := range favs {
-		var fields []schema.Field
-		for _, t := range tables {
-			if t.Source == sourceOf(f.Query) {
-				fields = t.Fields
-			}
+	for _, f := range valid {
+		src := sourceOf(f.Query)
+		if row, ok := favoriteRow(f, schema.Schema{Source: src, Fields: fields[src]}); ok {
+			model.Favorites = append(model.Favorites, row)
 		}
-		row, ok := favoriteRow(f, schema.Schema{Source: sourceOf(f.Query), Fields: fields})
-		if !ok {
-			s.warnFavorite(f.ID)
-			continue
-		}
-		model.Favorites = append(model.Favorites, row)
 	}
 	core, views := duckstore.ModelDDL(model)
 	ctx, cancel := context.WithTimeout(ctx, SQLTimeout)
@@ -174,20 +180,10 @@ func sourceOf(q query.Query) string {
 // It is false when a text of f is not valid UTF-8 or holds a NUL byte: no
 // literal can hold it, so the row is left out.
 func favoriteRow(f SQLFavorite, s schema.Schema) (duckstore.ModelFavorite, bool) {
+	if !favoriteTextOK(f) {
+		return duckstore.ModelFavorite{}, false
+	}
 	q := f.Query
-	texts := []string{f.ID, f.Name, f.Description, f.Scope, f.App, f.URL, q.Search, q.Range.From, q.Range.To}
-	texts = append(texts, q.Columns...)
-	for _, fl := range q.Filters {
-		for _, g := range append([]query.Filter{fl}, fl.Or...) {
-			texts = append(texts, g.Field, g.Op)
-			texts = append(texts, g.Values...)
-		}
-	}
-	for _, t := range texts {
-		if !duckstore.FavoriteText(t) {
-			return duckstore.ModelFavorite{}, false
-		}
-	}
 	row := duckstore.ModelFavorite{
 		ID: f.ID, Name: f.Name, Description: f.Description, Scope: f.Scope, App: f.App,
 		Table: "logs", RangeFrom: q.Range.From, RangeTo: q.Range.To, URL: f.URL,
@@ -206,6 +202,26 @@ func favoriteRow(f SQLFavorite, s schema.Schema) (duckstore.ModelFavorite, bool)
 		row.WhereSQL = w
 	}
 	return row, true
+}
+
+// favoriteTextOK reports whether every text of f (its paths, values and
+// saved columns included) can be a literal or identifier in the model's DDL.
+func favoriteTextOK(f SQLFavorite) bool {
+	q := f.Query
+	texts := []string{f.ID, f.Name, f.Description, f.Scope, f.App, f.URL, q.Search, q.Range.From, q.Range.To}
+	texts = append(texts, q.Columns...)
+	for _, fl := range q.Filters {
+		for _, g := range append([]query.Filter{fl}, fl.Or...) {
+			texts = append(texts, g.Field, g.Op)
+			texts = append(texts, g.Values...)
+		}
+	}
+	for _, t := range texts {
+		if !duckstore.FavoriteText(t) {
+			return false
+		}
+	}
+	return true
 }
 
 // warnFavorite warns, once per id, that favorite id was left out of

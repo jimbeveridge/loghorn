@@ -89,6 +89,9 @@ func TestFavoritesQuoting(t *testing.T) {
 		{ID: "q", Name: name, Description: desc, Scope: "global",
 			Query: query.Query{Search: search, Filters: []query.Filter{eqFilter("message", val)}}},
 		{ID: "nul", Name: "bad\x00name", Scope: "global"},
+		{ID: "nulfield", Name: "f", Scope: "global", Query: query.Query{Filters: []query.Filter{{Field: "a\x00b", Op: "not-empty"}}}},
+		{ID: "nulcol", Name: "c", Scope: "global", Query: query.Query{Source: record.SourceOtel, Columns: []string{"x\x00"}}},
+		{ID: "utf8", Name: "u", Scope: "global", Query: query.Query{Filters: []query.Filter{{Field: "b\xff", Op: "=", Values: []string{"v"}}}}},
 		{ID: "ok", Name: "fine", Scope: "global"},
 	}
 	for range 2 {
@@ -112,8 +115,8 @@ func TestFavoritesQuoting(t *testing.T) {
 			t.Errorf("logs count %v", n)
 		}
 	}
-	if len(warned) != 1 || !strings.Contains(warned[0], `"nul"`) {
-		t.Errorf("warnings %q, want one naming nul", warned)
+	if len(warned) != 4 {
+		t.Errorf("warnings %q, want one each for nul, nulfield, nulcol and utf8", warned)
 	}
 }
 
