@@ -99,8 +99,14 @@ func Builtins() []Builtin {
 			present("gen_ai.operation.name", "gen_ai.system", "gen_ai.provider.name")),
 		builtin("span_errors", "Errors", "Spans with error severity (error status included).", otel, true,
 			severe()),
-		builtin("span_stack_dumps", "Stack dumps", "Spans with an exception event carrying a stack trace.", otel, true,
-			query.Filter{Field: "events", Op: "contains", Values: []string{"exception.stacktrace"}}),
+		// Exporters put exception.stacktrace on an exception event (the
+		// OTel convention) or straight on the span's attributes.
+		builtin("span_stack_dumps", "Stack dumps", "Spans carrying a stack trace, as an attribute or on an exception event.", otel, true,
+			func() query.Filter {
+				f := present("exception.stacktrace")
+				f.Or = append(f.Or, query.Filter{Field: "events", Op: "contains", Values: []string{"exception.stacktrace"}})
+				return f
+			}()),
 		builtin("log_errors", "Errors", "Logs at ERROR severity or above.", log, true,
 			severe()),
 		builtin("log_stack_dumps", "Stack dumps", "Logs carrying a stack trace.", log, true,

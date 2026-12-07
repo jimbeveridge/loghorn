@@ -175,6 +175,7 @@ func parityStore(t *testing.T) *Store {
 		`"kind":"internal","status":"error","status_message":"boom"`,
 		`"kind":"internal","events":[{"name":"exception","attributes":{"exception.stacktrace":"panic: boom\n\tat x"}}]`,
 		`"kind":"internal","events":[{"name":"note","attributes":{"text":"fine"}}]`,
+		`"kind":"client","status":"error","attributes":{"exception.message":"nope","exception.stacktrace":"Error\n    at f (x.js:1)"}`,
 	}
 	for i, extra := range spans {
 		t0 := at.Add(time.Duration(i) * time.Second)
@@ -272,6 +273,23 @@ func TestBuiltinsWhereSQLParity(t *testing.T) {
 	if nonEmpty != len(favs) {
 		t.Errorf("%d of %d built-ins select rows", nonEmpty, len(favs))
 	}
+}
+
+// TestSpanStackDumpsBothForms: Stack dumps selects a span whose stack trace
+// is on an exception event and one whose stack trace is a span attribute
+// (as some exporters write it), and nothing else.
+func TestSpanStackDumpsBothForms(t *testing.T) {
+	s := parityStore(t)
+	for _, b := range favorites.Builtins() {
+		if b.ID != "span_stack_dumps" {
+			continue
+		}
+		if got := pageIDs(t, s, "*", b.Query); len(got) != 2 {
+			t.Errorf("span_stack_dumps selects %v, want 2 spans", got)
+		}
+		return
+	}
+	t.Fatal("span_stack_dumps missing")
 }
 
 func TestWhereSQLWidenedField(t *testing.T) {
