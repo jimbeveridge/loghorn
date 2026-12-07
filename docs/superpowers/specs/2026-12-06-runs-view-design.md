@@ -227,3 +227,13 @@ Decisions (user-approved):
    from the same attribute order, else the row's `key` (never NULL), so
    grouping by it collapses one test invocation, or one `loghorn run`, to a
    row. For a test row with a test run, `test_run_key` equals `key`.
+
+Revision (user, 2026-12-07): decision 2 is changed. The Samples/Table/Graph
+tabs stay in the sidebar (the results header must not take rows). The
+sidebar regains its Query | Favorites tabs (as in a842a65, removed in
+7184a0d): the Favorites pane is a full pane (descriptions, counts, an
+always-visible search, scrolling), never a dropdown; the Query pane holds
+Mode, the view tabs, From, To, search, filters and the view-specific rows.
+Decision 3: a non-live session shows the opened file's name, never the word
+"historical"; serve shows no mode. Selects in the header and Schema panel
+use the sidebar's font size.
