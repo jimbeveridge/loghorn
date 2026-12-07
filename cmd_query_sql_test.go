@@ -124,3 +124,11 @@ func TestQuerySQLLimitAboveMax(t *testing.T) {
 		t.Fatalf("exit %d; stderr %q", r.code, r.stderr)
 	}
 }
+
+func TestQuerySQLFavorites(t *testing.T) {
+	path := sqlSocket(t)
+	r := runCLI(t, opts{sql: "SELECT count(*) AS n FROM loghorn.favorites WHERE id = 'kind_server'"}, nil, path)
+	if r.code != 0 || r.stdout != "n\n1\n" || r.stderr != "" {
+		t.Fatalf("exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
+	}
+}

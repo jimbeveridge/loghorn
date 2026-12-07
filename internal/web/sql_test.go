@@ -19,6 +19,12 @@ import (
 // sqlServer serves a store of n app records on a unix socket.
 func sqlServer(t *testing.T, n int) (*http.Client, *store.Store) {
 	t.Helper()
+	return sqlServerBase(t, n, t.TempDir())
+}
+
+// sqlServerBase is sqlServer with the favorites under base.
+func sqlServerBase(t *testing.T, n int, base string) (*http.Client, *store.Store) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	st := store.New(store.ModeLive)
 	for i := 0; i < n; i++ {
@@ -34,7 +40,7 @@ func sqlServer(t *testing.T, n int) (*http.Client, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: New(Options{Store: st, ConfigBase: t.TempDir()})}
+	srv := &http.Server{Handler: New(Options{Store: st, ConfigBase: base})}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return unixClient(path), st

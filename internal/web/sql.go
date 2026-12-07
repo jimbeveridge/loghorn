@@ -62,7 +62,8 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	case req.Limit == 0:
 		req.Limit = DefaultSQLLimit
 	}
-	res, err := s.o.Store.SQL(r.Context(), req.SQL, req.Limit, nil)
+	favs, favNote := s.sqlFavorites()
+	res, err := s.o.Store.SQL(r.Context(), req.SQL, req.Limit, favs)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = fmt.Errorf("the query ran longer than %v and was stopped", store.SQLTimeout)
@@ -81,8 +82,15 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", f.ContentType())
 	w.Header().Set("Cache-Control", "no-store")
+	var notes []string
 	if res.Truncated {
-		w.Header().Set("X-Loghorn-Note", fmt.Sprintf("showing the first %d rows; add a LIMIT or pass -limit for more", len(res.Rows)))
+		notes = append(notes, fmt.Sprintf("showing the first %d rows; add a LIMIT or pass -limit for more", len(res.Rows)))
+	}
+	if favNote != "" {
+		notes = append(notes, favNote)
+	}
+	if len(notes) > 0 {
+		w.Header().Set("X-Loghorn-Note", strings.Join(notes, "; "))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b.Bytes())
