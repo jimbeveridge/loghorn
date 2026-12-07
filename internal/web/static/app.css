@@ -6,6 +6,8 @@
   --line: #e2e5ea;
   --row-hover: #f3f5f8;
   --panel: #f7f8fa;
+  --rail-bg: #f1f3f6; /* the left rail, set off from the results */
+  --rail-head: #e4e8ee; /* a section title inside the rail */
   --input-bg: #ffffff;
   --accent: #2f6fdb;
   --bad-fg: #9a4b00;
@@ -67,6 +69,8 @@
     --line: #2a2f37;
     --row-hover: #1e232a;
     --panel: #1b1f25;
+    --rail-bg: #1a1e24;
+    --rail-head: #252a32;
     --input-bg: #1e232a;
     --accent: #6fa0f0;
     --bad-fg: #f0b060;
@@ -267,7 +271,8 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .sidebar-closed .sidebar { overflow: hidden; visibility: hidden; transition: visibility 0s 0.2s; }
 @media (prefers-reduced-motion: reduce) { .layout { transition: none; } }
 .content { min-width: 0; }
-.sidebar { display: flex; flex-direction: column; gap: 14px; padding: 8px 0 16px; min-width: 0; }
+.sidebar { display: flex; flex-direction: column; gap: 14px; padding: 8px 10px 16px; min-width: 0; background: var(--rail-bg); border: 1px solid var(--line); border-radius: 6px; }
+.sidebar .sb h2 { background: var(--rail-head); }
 .sb { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sb-pane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 /* The rail's head: the Query and Favorites tabs, and Apply at the right. */
