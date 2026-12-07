@@ -44,7 +44,7 @@ const RUNS_COLUMNS = ["service", "env", "branch", "commit", "first_time", "durat
 const runsColumns = (app) => (app === "*" ? ["app_key"].concat(RUNS_COLUMNS) : RUNS_COLUMNS.slice());
 // PICK_FIELDS are what picking a run needs from its row; a Samples query in
 // Runs mode asks for the ones not shown too, and render takes them off.
-const PICK_FIELDS = ["key", "app_key", "host", "repo", "branch"];
+const PICK_FIELDS = ["key", "app_key", "host", "repo", "branch", "is_test"];
 const CHARTS = ["line", "stacked"];
 const DEFAULT_TOP = 10;
 const TOPS = [5, 10, 20, 50, 100, 500, 1000];
@@ -989,10 +989,14 @@ async function runHeatmapQuery(mine) {
 // ---- header ----
 
 // renderHeader names This run's start in the run segment ("This run · since
-// 18:39"). The title is "loghorn" alone: the session's mode means nothing to
-// a reader, and the session does not name an opened file.
+// 18:39"), and titles the page "loghorn · <name>" when the session opened a
+// log (session.source: a file's name, stdin, a GitHub job); serve and run
+// show "loghorn" alone. The session's mode is never shown.
 function renderHeader() {
   if (!session) return;
+  const title = session.source ? "loghorn · " + session.source : "loghorn";
+  $("title").textContent = title;
+  document.title = title;
   noteSince(focusInfo && focusInfo.since ? shortLocal(focusInfo.since) : "");
 }
 

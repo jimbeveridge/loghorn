@@ -485,6 +485,27 @@ func TestEmptyStore(t *testing.T) {
 	}
 }
 
+// TestSessionSource: /api/session names what a view opened (Options.Source),
+// and serve (no Source) sends no source key at all.
+func TestSessionSource(t *testing.T) {
+	f := newFixture(t)
+	code, b := f.do(t, http.MethodGet, "/api/session", "", "")
+	if code != 200 || bytes.Contains(b, []byte(`"source"`)) {
+		t.Fatalf("serve session = %d %s; want no source", code, b)
+	}
+	srv := httptest.NewServer(New(Options{Store: store.New(store.ModeHistorical), ConfigBase: t.TempDir(), Source: "in.log"}))
+	defer srv.Close()
+	resp, err := srv.Client().Get(srv.URL + "/api/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var sess struct{ Source string }
+	if err := json.NewDecoder(resp.Body).Decode(&sess); err != nil || sess.Source != "in.log" {
+		t.Fatalf("view session source = %q (%v); want in.log", sess.Source, err)
+	}
+}
+
 func TestIndexServed(t *testing.T) {
 	f := newFixture(t)
 	for _, p := range []string{"/", "/static/index.html"} {

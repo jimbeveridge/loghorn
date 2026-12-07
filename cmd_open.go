@@ -107,6 +107,7 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	// for the next record, not for a timer; stdin is live and keeps the
 	// default quiet flush.
 	var joinQuiet time.Duration
+	name := openName(src, ghjob.Ref{})
 	switch src.kind {
 	case "file":
 		f, err := os.Open(src.value)
@@ -125,7 +126,9 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	case "stdin":
 		data = env.stdin
 	case "gh-job", "gh-run":
-		data = bytes.NewReader(fetchGHLog(src))
+		ref, logBytes := fetchGHLog(src)
+		data = bytes.NewReader(logBytes)
+		name = openName(src, ref)
 		mode = store.ModeGHJob
 		joinQuiet = -1
 	}
@@ -133,7 +136,7 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	// Listen before reading, so a port in use fails before the work is done.
 	var ws *webServer
 	if view {
-		ws = startView(webPort, cwd, mode, cfg.Input)
+		ws = startView(webPort, cwd, name, mode, cfg.Input)
 		defer ws.close()
 	}
 	rec := recorder.New(recorder.Options{Store: ws.store(), Input: cfg.Input})
@@ -164,7 +167,7 @@ func storedLogName(path string) bool {
 // fetchGHLog fetches the whole log of the job src names (a run's first failed
 // job, for a run), so a missing gh, a failed login or a wrong ID is reported
 // before anything is served. Every failure exits.
-func fetchGHLog(src openSrc) []byte {
+func fetchGHLog(src openSrc) (ghjob.Ref, []byte) {
 	var ref ghjob.Ref
 	if src.kind == "gh-job" {
 		var err error
@@ -189,7 +192,25 @@ func fetchGHLog(src openSrc) []byte {
 		os.Exit(1)
 	}
 	fmt.Fprintln(os.Stderr, "loghorn:", job.Describe(ref.Job))
-	return logBytes
+	return ref, logBytes
+}
+
+// openName is what the view's title names for src: a file's base name,
+// "stdin", or the GitHub job ref names (its repository when known).
+func openName(src openSrc, ref ghjob.Ref) string {
+	switch src.kind {
+	case "file":
+		return filepath.Base(src.value)
+	case "stdin":
+		return "stdin"
+	}
+	if ref.Job == "" {
+		return "GitHub " + strings.TrimPrefix(src.kind, "gh-")
+	}
+	if ref.Repo != "" {
+		return ref.Repo + " job " + ref.Job
+	}
+	return "GitHub job " + ref.Job
 }
 
 // pickRunJob chooses the run's job to show: its only job, or else the first

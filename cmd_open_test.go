@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
@@ -54,6 +56,26 @@ func openFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// TestOpenName: the view's title names a file by its base name, stdin as
+// stdin, and a GitHub job by its repository and ID.
+func TestOpenName(t *testing.T) {
+	for _, c := range []struct {
+		src  openSrc
+		ref  ghjob.Ref
+		want string
+	}{
+		{openSrc{"file", "/var/log/app/build.log"}, ghjob.Ref{}, "build.log"},
+		{openSrc{"stdin", ""}, ghjob.Ref{}, "stdin"},
+		{openSrc{"gh-job", "123"}, ghjob.Ref{Job: "123"}, "GitHub job 123"},
+		{openSrc{"gh-run", "https://github.com/o/r/actions/runs/9"}, ghjob.Ref{Repo: "o/r", Job: "77"}, "o/r job 77"},
+		{openSrc{"gh-run", "9"}, ghjob.Ref{}, "GitHub run"},
+	} {
+		if got := openName(c.src, c.ref); got != c.want {
+			t.Errorf("openName(%+v, %+v) = %q; want %q", c.src, c.ref, got, c.want)
+		}
+	}
 }
 
 func TestOpenFileFilter(t *testing.T) {
@@ -109,6 +131,16 @@ func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("apps = %d", resp.StatusCode)
 	}
+	resp, err = http.Get(m[1] + "api/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sess struct{ Source string }
+	err = json.NewDecoder(resp.Body).Decode(&sess)
+	resp.Body.Close()
+	if err != nil || sess.Source != "in.log" {
+		t.Fatalf("session source = %q (%v); want the file's name in.log", sess.Source, err)
+	}
 	if socks, _ := filepath.Glob(filepath.Join(tmp, "loghorn", "*.sock")); len(socks) != 0 {
 		t.Fatalf("open made a socket: %v", socks)
 	}
@@ -137,7 +169,7 @@ func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 func TestOpenViewUsesTheInputConfig(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	in := config.Input{Severity: config.SeverityNumeric}
-	ws := startView(0, t.TempDir(), store.ModeHistorical, in)
+	ws := startView(0, t.TempDir(), "", store.ModeHistorical, in)
 	defer ws.srv.Close()
 	line := []byte(`{"labels":{"schema":"web"},"severity":"ERROR","message":"m"}`)
 	r, ok := record.Normalize(adapter.New(in).ParseLine(line), in)

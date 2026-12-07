@@ -69,7 +69,7 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 	}
 	cond, condArgs := rf.bound()
 	if x.runs {
-		cond = q.Focus.RunsCond(runsTestColumn)
+		cond, condArgs = q.Focus.RunsCond(runsTestColumn), nil // no placeholders
 	}
 	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "

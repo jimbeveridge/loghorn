@@ -65,7 +65,7 @@ func (w *webServer) close() {
 // socket: only serve is found that way, and query reaches this view by its
 // full URL. A config base or listen failure exits; open launches nothing, so
 // there is nothing to clean up.
-func startView(port int, cwd string, mode store.Mode, in config.Input) *webServer {
+func startView(port int, cwd, source string, mode store.Mode, in config.Input) *webServer {
 	base, err := svcconf.BaseFromEnv()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "loghorn: config dir:", err)
@@ -83,7 +83,7 @@ func startView(port int, cwd string, mode store.Mode, in config.Input) *webServe
 		os.Exit(1)
 	}
 	handler := web.New(web.Options{
-		Store: st, ConfigBase: base,
+		Store: st, ConfigBase: base, Source: source,
 		PID: os.Getpid(), Cwd: cwd, Port: ln.Addr().(*net.TCPAddr).Port, Started: time.Now(),
 		Logf: func(format string, a ...any) { fmt.Fprintf(os.Stderr, "loghorn: "+format+"\n", a...) },
 	})

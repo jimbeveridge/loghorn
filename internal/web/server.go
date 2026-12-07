@@ -65,6 +65,10 @@ type Options struct {
 	OTLPPort     int
 	OTLPGRPCPort int
 	OneShot      bool // started inside 'loghorn run -serve'
+	// Source names what a non-live view opened (a file's base name,
+	// "stdin", a GitHub job): /api/session reports it and the page shows it
+	// beside the title. Empty for serve.
+	Source string
 	// Host is serve's own host.name (what it gives OTLP that names none):
 	// /api/session reports it, and /api/focus/locate prefers it by default.
 	Host string
@@ -286,6 +290,7 @@ type sessionJSON struct {
 	OTLPGRPC   int        `json:"otlpGrpcPort,omitempty"`
 	OneShot    bool       `json:"oneShot,omitempty"`
 	Host       string     `json:"host"`
+	Source     string     `json:"source,omitempty"`
 	// Error is why the counts are missing (zero): the store couldn't be
 	// read.
 	Error string `json:"error,omitempty"`
@@ -305,7 +310,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		Latest: timePtr(in.Latest), Count: in.Count, ConfigBase: s.o.ConfigBase,
 		PID: s.o.PID, Cwd: s.o.Cwd, Port: s.o.Port, Started: s.o.Started,
 		Version: s.o.Version, DataDir: s.o.DataDir, Socket: s.o.Socket, OTLPPort: s.o.OTLPPort,
-		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host,
+		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host, Source: s.o.Source,
 	})
 }
 

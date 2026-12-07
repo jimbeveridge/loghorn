@@ -631,15 +631,17 @@ export function focusWorkspace() {
 }
 
 // focusRun focuses one run of the Runs mode: row is its fields (host, repo,
-// branch and key; NULL as null). The constraints become the row's
+// branch, key and is_test; NULL as null). The constraints become the row's
 // workspace, NULL kept as NULL so the focus still matches the run, the run
-// its key, and at is cleared. It reports false when the focus belongs to no
+// its key, the scope the run's (Tests for a test run: a run picked under All
+// apps may be of the other scope than its app's focus), and at is cleared. It reports false when the focus belongs to no
 // single app (All).
 export function focusRun(row) {
   if (!remembers(owner) || !row || !row.key) return false;
   const constraints = {};
   for (const fc of WORKSPACE) constraints[fc] = row[fc] ?? null;
-  setFocus({ constraints, run: String(row.key), tests: focus.tests, at: "" });
+  const tests = "is_test" in row ? (row.is_test ? TESTS_ONLY : "") : focus.tests;
+  setFocus({ constraints, run: String(row.key), tests, at: "" });
   rememberFocus(owner);
   renderWorkspaces(owner, shown);
   renderRuns(owner, lanes);
