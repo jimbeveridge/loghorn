@@ -261,7 +261,10 @@ const infoWait = time.Second
 var errBusy = errors.New("the store is busy (a day is being archived); counts are left out")
 
 // Records returns every record written so far, oldest first (for tests and
-// tools); it waits for records already added to be written.
+// tools); it waits for records already added to be written. It rebuilds each
+// record from its raw line, so a value the writer set only on the stored row
+// (a recorder's Attrs or RunID on a plain-text line) is missing here: a test
+// of such a value reads it with SQL after Flush.
 func (s *Store) Records() []record.Record {
 	s.e.Sync(time.Hour)
 	defer s.e.ReadLock()()

@@ -85,7 +85,8 @@ export function traceURLParams() {
 }
 
 // urlWith is the page URL with the table's q, the page's focus and params
-// (a traceURLParams string), and nothing else.
+// (a traceURLParams string), and nothing else. A new page-level URL parameter must
+// be added here, in the other view's urlWith and in nav.js urlFor.
 function urlWith(params) {
   const raw = new URLSearchParams(location.search).get("q");
   let s = (raw === null ? "" : "?q=" + encodeURIComponent(raw)) + focusParams() + params;

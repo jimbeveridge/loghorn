@@ -17,7 +17,9 @@ var serviceKeys = []string{"service.name", "service.namespace", "otel.resource.s
 // (attrs: host.name, vcs.*), so the stored record carries them as fields. A
 // record that already names a service keeps it, and one that has an attr's
 // key (top-level or under otel.resource) keeps its value; non-JSON lines are
-// returned as they are.
+// returned as they are. Plain-text lines get the same identity another way,
+// from their recorder's Options.Attrs (router.recorderFor, adopt.go): a new
+// attribute that run adds must be threaded through both paths.
 func tagRecord(rec []byte, service, runID string, attrs map[string]string) []byte {
 	c := bytes.TrimSpace(ingest.CompactRecord(rec))
 	if len(c) < 2 || c[0] != '{' {

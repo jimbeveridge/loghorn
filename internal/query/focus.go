@@ -92,7 +92,8 @@ func knownFacet(s string) (Facet, bool) {
 // every constraint, narrowed to a run, as of At. A nil value is a NULL
 // constraint ("(no branch)"); a facet absent from Constraints is
 // unconstrained. Run "" means RunThis, and a zero At means now. App comes
-// from the request, not the focus's JSON.
+// from the request, not the focus's JSON: a client sending a located focus
+// must send its app with it, or the focus applies to the request's app.
 type Focus struct {
 	App         string
 	Constraints map[Facet]*string

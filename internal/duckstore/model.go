@@ -229,6 +229,10 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 			}
 		}
 	}
+	// A field named like an identity column would read the record's
+	// top-level value where the identity column reads the resource first;
+	// the view keeps only the identity column (tosql's fieldIdent refuses
+	// such a field for the same reason).
 	for _, c := range record.IdentityColumns {
 		delete(best, strings.ToLower(c))
 	}

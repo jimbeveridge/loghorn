@@ -72,6 +72,9 @@ function crumbParams(c) {
   return "&agg=" + enc(c.name || "") + (c.app ? "&aggapp=" + enc(c.app) : "");
 }
 
+// urlFor is the page URL for crumb c, rebuilt from q and the page-level
+// parameters. A new page-level URL parameter must be added here and in
+// trace.js and agg.js urlWith, or opening a view drops it.
 function urlFor(c) {
   const raw = new URLSearchParams(location.search).get("q");
   let s = (raw === null ? "" : "?q=" + encodeURIComponent(raw)) + focusParams() + crumbParams(c);

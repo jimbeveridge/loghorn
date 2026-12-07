@@ -35,7 +35,9 @@ type Promoted struct {
 // attribute (otel.resource.<key>) wins over a record field of the same name.
 // SpanKind is the lower-cased kind of an otel-source record only: a log's own
 // "kind" field is not a span kind. ProcessPID is set only from an integer
-// json.Number.
+// json.Number. Only these are columns of records: host.name, vcs.* and
+// loghorn.run.id live in the attributes JSON alone, so SQL that needs them
+// reads JSON (resource first), as the index rebuild does.
 func PromotedOf(r Record) Promoted {
 	str := func(k string) string {
 		for _, p := range []string{"otel.resource." + k, k} {
