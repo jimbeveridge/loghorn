@@ -67,15 +67,28 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) 
 		fields[t.Source] = t.Fields
 	}
 	model := duckstore.Model{Tables: tables}
+	bodies := map[string]string{} // by id: the body of each favorite view
+	owner := map[string]int{}     // by id: the row whose view it is
 	for _, f := range valid {
 		src := sourceOf(f.Query)
-		if row, ok := favoriteRow(f, schema.Schema{Source: src, Fields: fields[src]}); ok {
-			model.Favorites = append(model.Favorites, row)
+		row, ok := favoriteRow(f, schema.Schema{Source: src, Fields: fields[src]})
+		if !ok {
+			continue
 		}
+		if body := favoriteView(f, row); body != "" {
+			if _, dup := bodies[f.ID]; !dup {
+				bodies[f.ID] = body
+				owner[f.ID] = len(model.Favorites)
+			}
+		}
+		model.Favorites = append(model.Favorites, row)
 	}
-	core, views := duckstore.ModelDDL(model)
 	ctx, cancel := context.WithTimeout(ctx, SQLTimeout)
 	defer cancel()
+	for id, body := range keepReadOnly(ctx, s.e.DB(), bodies, func(m string) { s.warnOnce("view "+m, m) }) {
+		model.Favorites[owner[id]].View = body
+	}
+	core, views := duckstore.ModelDDL(model)
 	defer s.read()()
 	var res SQLResult
 	err = s.e.WithModel(ctx, core, views, func() error {
@@ -227,14 +240,59 @@ func favoriteTextOK(f SQLFavorite) bool {
 // warnFavorite warns, once per id, that favorite id was left out of
 // loghorn.favorites.
 func (s *Store) warnFavorite(id string) {
+	s.warnOnce("text "+id, fmt.Sprintf("loghorn.favorites leaves out favorite %q: a text holds a NUL byte or is not valid UTF-8", id))
+}
+
+// warnOnce warns msg the first time it is called with key.
+func (s *Store) warnOnce(key, msg string) {
 	s.mu.Lock()
 	if s.favWarned == nil {
 		s.favWarned = map[string]bool{}
 	}
-	first := !s.favWarned[id]
-	s.favWarned[id] = true
+	first := !s.favWarned[key]
+	s.favWarned[key] = true
 	s.mu.Unlock()
 	if first {
-		s.warn(fmt.Sprintf("loghorn.favorites leaves out favorite %q: a text holds a NUL byte or is not valid UTF-8", id))
+		s.warn(msg)
 	}
+}
+
+// favoriteView is the body of f's view favorites."<id>" (row is f's row of
+// loghorn.favorites): seq, "time", app_key, "service.instance.id" and f's
+// saved columns, of the rows of row.Table that row.WhereSQL selects. A saved
+// column that is one of the first four (in any case), repeats one, or has no
+// column of its own (query.FieldIdent) is left out. Only a global favorite
+// with saved columns and a where_sql has a view; for any other it is "".
+func favoriteView(f SQLFavorite, row duckstore.ModelFavorite) string {
+	if f.Scope != "global" || len(f.Query.Columns) == 0 || row.WhereSQL == "" {
+		return ""
+	}
+	cols := []string{"seq", `"time"`, "app_key", `"service.instance.id"`}
+	seen := map[string]bool{"seq": true, "time": true, "app_key": true, "service.instance.id": true}
+	for _, c := range f.Query.Columns {
+		id, err := query.FieldIdent(c)
+		if err != nil || seen[strings.ToLower(c)] {
+			continue
+		}
+		seen[strings.ToLower(c)] = true
+		cols = append(cols, id)
+	}
+	return "SELECT " + strings.Join(cols, ", ") + " FROM memory.main." + row.Table + " WHERE (" + row.WhereSQL + ")"
+}
+
+// keepReadOnly is the bodies, by id, that duckstore.CheckReadOnly passes (it
+// parses them and binds nothing), so a favorite view can read only what a
+// query from the command line can. It calls warn once for each body it drops.
+func keepReadOnly(ctx context.Context, db *sql.DB, bodies map[string]string, warn func(string)) map[string]string {
+	out := map[string]string{}
+	for id, body := range bodies {
+		if err := duckstore.CheckReadOnly(ctx, db, body); err != nil {
+			if ctx.Err() == nil {
+				warn(fmt.Sprintf("SQL leaves out the view of favorite %q: %v", id, err))
+			}
+			continue
+		}
+		out[id] = body
+	}
+	return out
 }

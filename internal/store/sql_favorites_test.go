@@ -296,3 +296,132 @@ func TestWhereSQLWidenedField(t *testing.T) {
 		t.Fatalf("where_sql %s\nSQL ids  %v\npage ids %v", w, got, want)
 	}
 }
+
+// viewStore holds three spans of shop-api, one a second from viewAt:
+// /cart in 100 ms, /cart in 900 ms and /pay in 700 ms; and two log lines.
+func viewStore(t *testing.T) *Store {
+	t.Helper()
+	s := sqlStore(t, 2)
+	for i, sp := range []struct {
+		route string
+		ms    int
+	}{{"/cart", 100}, {"/cart", 900}, {"/pay", 700}} {
+		t0 := viewAt.Add(time.Duration(i) * time.Second)
+		line := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"op%d","kind":"server","start":%q,"end":%q,"duration_ms":%d,"service.name":"shop-api","attributes":{"http.route":%q}}`,
+			i+1, i+1, i, t0.Format(time.RFC3339Nano), t0.Add(time.Duration(sp.ms)*time.Millisecond).Format(time.RFC3339Nano), sp.ms, sp.route)
+		r, ok := record.NormalizeSpan([]byte(line))
+		if !ok {
+			t.Fatalf("bad span %s", line)
+		}
+		s.Add(r, time.Time{})
+	}
+	s.Flush()
+	return s
+}
+
+var viewAt = time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+
+func slowCart() SQLFavorite {
+	return SQLFavorite{ID: "slow_cart", Name: "Slow cart", Scope: "global", Query: query.Query{
+		Source: record.SourceOtel, Columns: []string{"http.route", "duration_ms"},
+		Filters: []query.Filter{{Field: "duration_ms", Op: ">", Values: []string{"500"}}}}}
+}
+
+// sqlErr is the error s.SQL gives q, failing the test when there is none.
+func sqlErr(t *testing.T, s *Store, q string, favs []SQLFavorite) error {
+	t.Helper()
+	_, err := s.SQL(context.Background(), q, 10, favs)
+	if err == nil {
+		t.Fatalf("%s: no error", q)
+	}
+	return err
+}
+
+func TestFavoriteView(t *testing.T) {
+	s := viewStore(t)
+	favs := []SQLFavorite{
+		slowCart(),
+		{ID: "app_cols", Name: "a", Scope: "app", App: "shop-api", Query: query.Query{Source: record.SourceOtel, Columns: []string{"http.route"}}},
+		{ID: "no_cols", Name: "n", Scope: "global", Query: query.Query{Source: record.SourceOtel}},
+	}
+	res := favSQL(t, s, `SELECT * FROM favorites.slow_cart ORDER BY seq`, favs)
+	if got := strings.Join(res.Columns, ","); got != "seq,time,app_key,service.instance.id,http.route,duration_ms" {
+		t.Fatalf("columns %s", got)
+	}
+	if len(res.Rows) != 2 || res.Rows[0][4] != "/cart" || res.Rows[1][4] != "/pay" || fmt.Sprint(res.Rows[0][5], res.Rows[1][5]) != "900 700" {
+		t.Fatalf("rows %v", res.Rows)
+	}
+	res = favSQL(t, s, `SELECT "http.route" FROM favorites.slow_cart WHERE "time" >= TIMESTAMPTZ '2026-11-17 12:00:02Z'`, favs)
+	if fmt.Sprint(res.Rows) != "[[/pay]]" {
+		t.Fatalf("narrowed by time: %v", res.Rows)
+	}
+	for _, id := range []string{"app_cols", "no_cols"} {
+		if err := sqlErr(t, s, `SELECT * FROM favorites.`+id, favs); !strings.Contains(err.Error(), id) {
+			t.Errorf("favorites.%s: %v", id, err)
+		}
+	}
+}
+
+func TestFavoriteViewKeywordID(t *testing.T) {
+	s := viewStore(t)
+	favs := []SQLFavorite{{ID: "select", Name: "s", Scope: "global", Query: query.Query{Columns: []string{"message"}}}}
+	if got := fmt.Sprint(favSQL(t, s, `SELECT count(*) FROM favorites."select"`, favs).Rows); got != "[[2]]" {
+		t.Fatalf("count %s", got)
+	}
+}
+
+func TestFavoriteViewAbsentColumn(t *testing.T) {
+	s := viewStore(t)
+	favs := []SQLFavorite{{ID: "carts", Name: "c", Scope: "global", Query: query.Query{Columns: []string{"cart.size"}}}}
+	res := favSQL(t, s, `SELECT count(*), count("cart.size") FROM favorites.carts`, favs)
+	if got := fmt.Sprint(res.Rows); got != "[[2 0]]" {
+		t.Fatalf("count, count(cart.size) = %s", got)
+	}
+}
+
+func TestFavoriteViewSkipsBadFavorite(t *testing.T) {
+	s := viewStore(t)
+	favs := []SQLFavorite{
+		{ID: "bad", Name: "b", Scope: "global", Query: query.Query{Columns: []string{"message"}, Filters: []query.Filter{eqFilter("host.name", "x")}}},
+		slowCart(),
+	}
+	res := favSQL(t, s, `SELECT name FROM loghorn.tables WHERE name LIKE 'favorites.%' ORDER BY name`, favs)
+	if got := fmt.Sprint(res.Rows); got != "[[favorites.slow_cart]]" {
+		t.Fatalf("favorite views %s", got)
+	}
+	if got := fmt.Sprint(favSQL(t, s, `SELECT id, where_sql IS NULL FROM loghorn.favorites ORDER BY id`, favs).Rows); got != "[[bad true] [slow_cart false]]" {
+		t.Fatalf("loghorn.favorites %s", got)
+	}
+}
+
+func TestFavoriteViewBodyChecked(t *testing.T) {
+	s := viewStore(t)
+	var warned []string
+	kept := keepReadOnly(context.Background(), s.e.DB(), map[string]string{
+		"ok":  "SELECT seq FROM memory.main.logs",
+		"bad": "SELECT * FROM read_text('x')",
+	}, func(m string) { warned = append(warned, m) })
+	if len(kept) != 1 || kept["ok"] != "SELECT seq FROM memory.main.logs" {
+		t.Fatalf("kept %v", kept)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], `"bad"`) {
+		t.Fatalf("warnings %q", warned)
+	}
+}
+
+func TestTablesListsModel(t *testing.T) {
+	s := viewStore(t)
+	favs := []SQLFavorite{
+		slowCart(),
+		{ID: "select", Name: "s", Scope: "global", Query: query.Query{Columns: []string{"message"}}},
+	}
+	res := favSQL(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, favs)
+	want := `[[favorites."select"] [favorites.slow_cart] [loghorn.favorites] [loghorn.instances] [logs] [spans]]`
+	if got := fmt.Sprint(res.Rows); got != want {
+		t.Fatalf("names %s\nwant  %s", got, want)
+	}
+	res = favSQL(t, s, `SELECT columns FROM loghorn.tables WHERE name = 'favorites.slow_cart'`, favs)
+	if got := fmt.Sprint(res.Rows); got != `[[seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, "service.instance.id" VARCHAR, "http.route" VARCHAR, duration_ms BIGINT]]` {
+		t.Fatalf("columns %s", got)
+	}
+}

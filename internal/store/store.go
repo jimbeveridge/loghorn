@@ -63,7 +63,7 @@ type Store struct {
 	fallback  string          // service of records that name none
 	liveDay   int             // the latest arrival day given out
 	timedOut  time.Time       // when a read's wait last timed out
-	favWarned map[string]bool // favorites already warned as left out of loghorn.favorites
+	favWarned map[string]bool // keys of favorite warnings already given (warnOnce)
 
 	cacheMu sync.Mutex
 	cache   map[[2]string]cached

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -68,8 +69,8 @@ func TestModelViews(t *testing.T) {
 		if n := g.one(`SELECT count(*) FROM spans`); n != int64(0) {
 			t.Fatalf("spans has %v rows, want 0", n)
 		}
-		if v := g.one(`SELECT string_agg(name, ',' ORDER BY name) FROM loghorn.tables`); v != "logs,spans" {
-			t.Fatalf("loghorn.tables = %v, want logs,spans", v)
+		if v := g.one(`SELECT string_agg(name, ',' ORDER BY name) FROM loghorn.tables`); v != "loghorn.favorites,loghorn.instances,logs,spans" {
+			t.Fatalf("loghorn.tables = %v", v)
 		}
 		if n := g.one(`SELECT count(*) FROM information_schema.schemata WHERE catalog_name = 'memory' AND schema_name IN ('logs', 'spans')`); n != int64(0) {
 			t.Fatalf("%v logs/spans schemas, want none", n)
@@ -134,7 +135,7 @@ func str(v any) string { return fmt.Sprint(v) }
 func TestModelTablesView(t *testing.T) {
 	g := newRig(t)
 	withModel(t, g, func() {
-		rows, err := g.e.DB().Query(`SELECT name, columns FROM loghorn.tables`)
+		rows, err := g.e.DB().Query(`SELECT name, columns FROM loghorn.tables WHERE name IN ('logs', 'spans') ORDER BY name`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -344,4 +345,47 @@ func TestModelFixedColumnCaseClash(t *testing.T) {
 			t.Fatalf("severity columns = %v, want [severity]", names)
 		}
 	}, tbl)
+}
+
+// TestFavoriteViewBindFailure: a favorite view that fails to bind is left
+// out with a warning naming it; the model, the other views and fn are not.
+func TestFavoriteViewBindFailure(t *testing.T) {
+	var warned []string
+	e, err := OpenMemory(config.Input{}, func(m string) { warned = append(warned, m) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	g := &rig{t: t, e: e}
+	g.add(logRec(t, "api", "app", ``))
+	m := Model{Tables: []ModelTable{appTable()}, Favorites: []ModelFavorite{
+		{ID: "bad", Name: "b", Scope: "global", Table: "logs", RangeFrom: "all", RangeTo: "now", View: "SELECT nope FROM memory.main.logs"},
+		{ID: "good one", Name: "g", Scope: "global", Table: "logs", RangeFrom: "all", RangeTo: "now", View: "SELECT seq FROM memory.main.logs"},
+	}}
+	core, views := ModelDDL(m)
+	ran := false
+	for range 2 {
+		err = e.WithModel(context.Background(), core, views, func() error {
+			ran = true
+			if n := g.one(`SELECT count(*) FROM favorites."good one"`); n != int64(1) {
+				t.Errorf("good view has %v rows", n)
+			}
+			if n := g.one(`SELECT count(*) FROM logs`); n != int64(1) {
+				t.Errorf("logs has %v rows", n)
+			}
+			if n := g.one(`SELECT count(*) FROM duckdb_views() WHERE database_name = 'memory' AND schema_name = 'favorites'`); n != int64(1) {
+				t.Errorf("%v favorite views, want 1", n)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !ran {
+		t.Fatal("fn did not run")
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], `favorites."bad"`) {
+		t.Fatalf("warnings %q, want one naming favorites.\"bad\"", warned)
+	}
 }

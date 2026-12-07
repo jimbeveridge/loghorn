@@ -3,6 +3,7 @@ package duckstore
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -155,6 +156,66 @@ func TestGuardCTEScope(t *testing.T) {
 	} {
 		if err := CheckReadOnly(context.Background(), g.e.DB(), q); err != nil {
 			t.Errorf("%s: refused: %v", q, err)
+		}
+	}
+}
+
+// TestCheckReadOnlyFavorites: favorites."<id>" is read only from the memory
+// catalog's favorites schema.
+func TestCheckReadOnlyFavorites(t *testing.T) {
+	g := newRig(t)
+	for _, q := range []string{
+		`SELECT * FROM favorites.x`,
+		`FROM memory.favorites."x"`,
+		`SELECT loghorn.attr(attributes, 'k') FROM logs`,
+	} {
+		if err := CheckReadOnly(context.Background(), g.e.DB(), q); err != nil {
+			t.Errorf("%s: refused: %v", q, err)
+		}
+	}
+	for _, q := range []string{
+		`SELECT * FROM loghorn_db.favorites.x`,
+		`SELECT * FROM loghorn_db.main.favorites`,
+		`SELECT * FROM main.favorites`,
+		`SELECT * FROM favorites`,
+		`WITH favorites AS (SELECT 1) SELECT * FROM favorites.x JOIN all_records USING (seq)`,
+		`SELECT * FROM favorites.read_text('x')`,
+	} {
+		err := CheckReadOnly(context.Background(), g.e.DB(), q)
+		if err == nil {
+			t.Errorf("%s: allowed", q)
+			continue
+		}
+		if !strings.Contains(err.Error(), "is not allowed") {
+			t.Errorf("%s: error %q lacks %q", q, err, "is not allowed")
+		}
+	}
+}
+
+// TestNoCatalogShadowsModelSchemas: a two-part name such as favorites.x
+// could resolve to a catalog of that name, so none is ever attached.
+func TestNoCatalogShadowsModelSchemas(t *testing.T) {
+	e := openFiles(t, t.TempDir(), func(string) {})
+	defer e.Close()
+	rows, err := e.DB().Query(`SELECT database_name FROM duckdb_databases()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	if !slices.Contains(names, fileAlias) {
+		t.Fatalf("databases %v: the file is not attached", names)
+	}
+	for _, n := range names {
+		if s := strings.ToLower(n); s == "loghorn" || s == "favorites" {
+			t.Fatalf("databases %v: a catalog shadows the %s schema", names, s)
 		}
 	}
 }

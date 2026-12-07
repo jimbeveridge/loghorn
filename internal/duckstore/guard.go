@@ -33,10 +33,12 @@ var allowedTableFunctions = map[string]bool{
 	"range": true, "generate_series": true, "unnest": true, "json_each": true, "json_tree": true,
 }
 
-// modelSchemas are the schemas a query may read any table from: the table
-// model's loghorn schema and DuckDB's catalog views.
+// modelSchemas are the schemas a query may read any table from, in the
+// memory catalog only: the table model's loghorn and favorites schemas and
+// DuckDB's catalog views. No attached catalog is ever named like one of
+// them, so a two-part name such as favorites.x always means this schema.
 var modelSchemas = map[string]bool{
-	"loghorn": true, "information_schema": true, "pg_catalog": true,
+	"loghorn": true, "favorites": true, "information_schema": true, "pg_catalog": true,
 }
 
 // modelTables are the table model's tables, in the session database's main

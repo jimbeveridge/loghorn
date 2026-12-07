@@ -50,14 +50,17 @@ func WithFixed(s schema.Schema) schema.Schema {
 	return out
 }
 
-// ModelDDL is the statements that make the table model m. core makes views
-// memory.main.logs and memory.main.spans over the records and their
-// archives (one per table of m.Tables), and the schema loghorn with the
-// views loghorn.tables, loghorn.instances and loghorn.favorites (m.Favorites).
-// Everything is dropped and made again, so a table that is gone loses its
-// view. views are statements applied after core, one by one; none yet.
+// ModelDDL is the statements that make the table model m. core makes the
+// schema favorites, empty; views memory.main.logs and memory.main.spans over
+// the records and their archives (one per table of m.Tables); and the schema
+// loghorn with the views loghorn.tables, loghorn.instances and
+// loghorn.favorites (m.Favorites). Everything is dropped and made again, so
+// a table that is gone loses its view. views makes favorites."<id>" for each
+// favorite with a View body; WithModel applies them after core, one by one.
 func ModelDDL(m Model) (core, views []string) {
 	core = []string{
+		"DROP SCHEMA IF EXISTS memory.favorites CASCADE",
+		"CREATE SCHEMA memory.favorites",
 		"DROP VIEW IF EXISTS memory.main.logs",
 		"DROP VIEW IF EXISTS memory.main.spans",
 		"DROP SCHEMA IF EXISTS memory.loghorn CASCADE",
@@ -72,7 +75,12 @@ func ModelDDL(m Model) (core, views []string) {
 			core = append(core, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t))
 		}
 	}
-	return append(core, favoritesView(m.Favorites), tablesView), nil
+	for _, f := range m.Favorites {
+		if f.View != "" && favoriteOK(f) {
+			views = append(views, "CREATE VIEW memory.favorites."+ident(f.ID)+" AS "+f.View)
+		}
+	}
+	return append(core, favoritesView(m.Favorites), tablesView), views
 }
 
 // modelTable is the model's table name for source: spans for spans, logs
@@ -119,18 +127,29 @@ func promotedIdentity() []string {
 	return out
 }
 
-// tablesView lists the model's tables for discovery: name, ready to paste,
-// and columns, each as "name TYPE" with the name quoted where SQL needs it.
-const tablesView = `CREATE VIEW memory.loghorn.tables AS
-SELECT c.table_name AS name,
-  string_agg(CASE WHEN regexp_full_match(c.column_name, '[a-z_][a-z0-9_]*')
-      AND c.column_name NOT IN (SELECT keyword_name FROM duckdb_keywords() WHERE keyword_category <> 'unreserved')
-    THEN c.column_name ELSE '"' || replace(c.column_name, '"', '""') || '"' END
+// tablesView lists the model's tables for discovery: logs, spans, every
+// view of the loghorn schema but this one, and every favorite view. name is
+// ready to paste (schema-qualified but for logs and spans), and columns are
+// each "name TYPE"; every name is quoted where SQL needs it.
+var tablesView = `CREATE VIEW memory.loghorn.tables AS
+SELECT CASE c.schema_name WHEN 'main' THEN '' ELSE c.schema_name || '.' END || ` + sqlName("c.table_name") + ` AS name,
+  string_agg(` + sqlName("c.column_name") + `
     || ' ' || replace(c.data_type, 'TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ'), ', ' ORDER BY c.column_index) AS columns
 FROM duckdb_columns() c
-WHERE c.database_name = 'memory' AND c.schema_name = 'main' AND c.table_name IN ('logs', 'spans')
-GROUP BY c.table_name
-ORDER BY c.table_name`
+WHERE c.database_name = 'memory' AND (c.schema_name = 'main' AND c.table_name IN ('logs', 'spans')
+  OR c.schema_name = 'loghorn' AND c.table_name <> 'tables'
+  OR c.schema_name = 'favorites')
+GROUP BY c.schema_name, c.table_name
+ORDER BY name`
+
+// sqlName is the SQL expression that writes the name in x as SQL reads it:
+// bare when it is a plain lower-case name and no keyword that needs quotes,
+// else double-quoted.
+func sqlName(x string) string {
+	return "CASE WHEN regexp_full_match(" + x + ", '[a-z_][a-z0-9_]*')" +
+		" AND " + x + " NOT IN (SELECT keyword_name FROM duckdb_keywords() WHERE keyword_category <> 'unreserved')" +
+		` THEN ` + x + ` ELSE '"' || replace(` + x + `, '"', '""') || '"' END`
+}
 
 // modelSelect is the body of t's view.
 func modelSelect(t ModelTable) string {
@@ -214,7 +233,9 @@ func (e *Engine) ReadOnly(ctx context.Context, fn func(conn *sql.Conn) error) er
 
 // WithModel makes the table model of core and views (ModelDDL), unless it
 // is what was made last, and runs fn while no other call can replace it.
-// core runs in one transaction; views run after it, one statement each.
+// core runs in one transaction; views run after it, one statement each. A
+// view that fails (a favorite view that doesn't bind) is left out with a
+// warning naming it, once per model text; fn runs either way.
 func (e *Engine) WithModel(ctx context.Context, core, views []string, fn func() error) error {
 	text := strings.Join(core, ";\n") + ";\n-- views\n" + strings.Join(views, ";\n")
 	e.modelMu.Lock()
@@ -248,8 +269,29 @@ func (e *Engine) applyModel(ctx context.Context, core, views []string) error {
 	}
 	for _, s := range views {
 		if _, err := e.db.ExecContext(ctx, s); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			msg, _, _ := strings.Cut(err.Error(), "\n")
+			e.Warn("SQL leaves out the favorite view " + viewName(s) + ": " + msg)
 		}
 	}
 	return nil
+}
+
+// viewName is the name a "CREATE VIEW memory.<schema>.<name> AS" statement
+// makes, as SQL reads it (favorites."my id"): the text up to the first
+// space outside double quotes.
+func viewName(stmt string) string {
+	s := strings.TrimPrefix(strings.TrimPrefix(stmt, "CREATE VIEW "), "memory.")
+	quoted := false
+	for i, r := range s {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case r == ' ' && !quoted:
+			return s[:i]
+		}
+	}
+	return s
 }

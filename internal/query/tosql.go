@@ -935,6 +935,10 @@ func sqlOrder(so Sort, s schema.Schema) (string, error) {
 	return id + dir + " NULLS LAST, seq" + dir, nil
 }
 
+// FieldIdent is the model column of field path, quoted, or an error when
+// the path has no column of its own (see fieldIdent).
+func FieldIdent(path string) (string, error) { return fieldIdent(path) }
+
 // fieldIdent quotes a field path as a column name. A path that is one of
 // the model's own columns has no column of its own.
 func fieldIdent(path string) (string, error) {
