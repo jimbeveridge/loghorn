@@ -31,6 +31,12 @@ var (
 
 // exportRowOverhead is added to each row's _raw and attributes for its other
 // columns when sizing row groups and ranges.
+//
+// When the _raw column is removed, revisit the archive parameters: the row
+// width here (exportParquet's size query reads _raw), and so the row-group
+// and range sizes, roughly halves for rows like today's, where _raw and
+// attributes hold the same text; compareRows and dedup's callers hash _raw
+// too. Re-measure memory and time on a wide day before changing the sizes.
 const exportRowOverhead = 256
 
 // exportParquet writes the rows of src (the tables' columns), one per _id,
