@@ -44,6 +44,11 @@ From a checkout, `go build -trimpath -ldflags="-s -w" -o loghorn .` instead of
 `go install`. The flags drop debug information and cut the binary from about 99 MB to
 76 MB; leave them off for a debug build.
 
+Working on loghorn itself, run [air](https://github.com/air-verse/air) from the checkout
+(`go install github.com/air-verse/air@latest`, then `air`): `.air.toml` rebuilds and
+restarts `serve` whenever a Go file or the web page changes. A relink takes about two
+seconds.
+
 Your command's output reaches the terminal exactly as before: colours, prompts and
 `Ctrl-C` all behave normally. If your app already sends OpenTelemetry, `run` points it
 at Loghorn automatically.
@@ -304,6 +309,8 @@ severity     = "auto"   # auto | string | numeric
 web-port       = 4380
 otlp-http-port = 4318
 otlp-grpc-port = 4317
+keep-days      = 60        # days before today the archive keeps; 1–3650
+archive-cap    = "10GiB"   # the archive's size limit; "0" = none
 
 [run]                   # read from the user-level file only
 serve-down = "record"   # record | skip | fail
@@ -320,6 +327,9 @@ serve-down = "record"   # record | skip | fail
 - **`[serve]`** — the ports `serve` binds; `serve -web-port`, `-otlp-http-port` and
   `-otlp-grpc-port` override them for one start. Clients ask `serve` which ports it bound, so they follow
   an override.
+- **`keep-days`, `archive-cap`** — how much of the Parquet archive `serve` keeps (see
+  [Where data lives](#where-data-lives)). The cap takes bytes with an optional `KiB`, `MiB`, `GiB` or
+  `TiB` suffix.
 - **`[run] serve-down`** — what `run` does when `serve` isn't running (see above).
 
 `serve` and `serve-down` read only the user-level file
@@ -355,17 +365,21 @@ loghorn config
 `serve` keeps everything in a per-user data folder, whatever directory it starts in:
 `~/Library/Application Support/loghorn` on macOS, `$XDG_STATE_HOME/loghorn` (default
 `~/.local/state/loghorn`) on Linux, `%LOCALAPPDATA%\loghorn` on Windows. `serve -data`
-or `$LOGHORN_DATA_DIR` moves it. Records go to `loghorn.log` and spans to
-`loghorn.traces.jsonl`; each finished day is kept as `loghorn-YYYY-MM-DD.log` (and
-`.traces.jsonl`), and days before the last three are deleted. The folder is
-owner-only, because a dev server's logs can carry tokens and auth headers, and a lock
-in it keeps a second `serve` out.
+or `$LOGHORN_DATA_DIR` moves it. The folder is owner-only, because a dev server's
+logs can carry tokens and auth headers, and a lock in it keeps a second `serve` out.
 
-Inside it, `loghorn.duckdb` holds every record in one `records` table. Each finished
-day moves to a Parquet file in `duckdb-archive/`. `loghorn.duckdb.imported` marks
-the database as complete, so the next start does not import the text files again;
-without it (after a crash, say) `serve` imports them again, and is unreachable
-until that finishes.
+Inside it, `loghorn.duckdb` holds every record, logs and spans, in one `records`
+table, and is the only copy: `serve` writes no text logs. Each finished day moves to
+a Parquet file in `duckdb-archive/`; days older than `keep-days` (60) are deleted. A
+producer (an app and service) with a million records in a day gets that day in a file of
+its own; small days of the rest merge into weekly files. When the archive grows past
+`archive-cap` (10 GiB), `serve` deletes whole files until it fits: first the oldest file
+of the producer with the most bytes in files of its own, never a producer's newest; with
+none left, the oldest shared file, never the newest. Each deletion is logged, and
+`loghorn status` shows the archive's size and the producers the cap cut short
+(`GET /api/storage` on the socket has the same as JSON). Text logs an older
+`serve` left in the folder (`loghorn.log`, `loghorn.traces.jsonl` and their dated
+copies) are imported if the database lacks them, then deleted, at the first start.
 
 Runs recorded while `serve` was down wait in `incoming/<run id>/` until `serve`
 adopts them.
