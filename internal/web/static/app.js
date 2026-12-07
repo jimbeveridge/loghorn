@@ -4249,7 +4249,7 @@ async function init() {
   });
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
   initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
-  initFocus({ api, onChange: focusChanged });
+  initFocus({ api, onChange: focusChanged, onBrowse: () => setMode("runs") });
   await refresh();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views

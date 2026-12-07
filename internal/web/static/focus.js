@@ -401,9 +401,41 @@ function runSelected() {
   return RUN_PREFIX + run;
 }
 
-// renderRuns draws the Run row: This run; each lane's runs under the lane
-// (not under All workspaces); a Commit option per commit; All runs. Under
-// All apps the row is disabled.
+const RECENT_RUNS = 5; // the newest runs the Run select lists
+const RECENT_COMMITS = 3; // and the newest commits
+const PREV = "prev"; // the Run select's Previous run
+const BROWSE = "browse"; // and Browse runs…
+
+const firstMs = (p) => {
+  const t = Date.parse(p.first);
+  return isNaN(t) ? 0 : t;
+};
+
+// flatRuns is every run of ls's lanes with its lane, [{l, r}].
+function flatRuns(ls) {
+  const all = [];
+  for (const l of ls) for (const r of l.runs) all.push({ l, r });
+  return all;
+}
+
+// previousRun is the newest run (by first, then key) that started before
+// This run's earliest first, across lanes, or null when there is none or
+// This run lists no run.
+function previousRun(all) {
+  const mine = all.filter((x) => x.r.this).map((x) => firstMs(x.r));
+  if (!mine.length) return null;
+  const before = Math.min(...mine);
+  let best = null;
+  for (const x of all) {
+    if (x.r.this || firstMs(x.r) >= before) continue;
+    if (!best || firstMs(x.r) > firstMs(best.r) || (firstMs(x.r) === firstMs(best.r) && String(x.r.key) > String(best.r.key))) best = x;
+  }
+  return best;
+}
+
+// renderRuns draws the Run row: This run; Previous run; the newest few runs
+// (neither under All workspaces); the newest commits; All runs; Browse
+// runs…. Under All apps the row is disabled.
 export function renderRuns(app, ls) {
   const sel = $("run");
   sel.replaceChildren();
@@ -420,20 +452,20 @@ export function renderRuns(app, ls) {
   sel.append(option("This run", "this", "the latest run of each lane, resolved at every refresh"));
   const allWs = !present || WORKSPACE.every((fc) => !has(focus.constraints, fc));
   if (!allWs) {
-    for (const l of lanes) {
-      const g = document.createElement("optgroup");
-      g.label = laneText(l);
-      for (const r of l.runs) g.append(option(runText(l, r), RUN_PREFIX + r.key, r.this ? "in This run" : ""));
-      if (g.children.length) sel.append(g);
-    }
+    const all = flatRuns(lanes);
+    const prev = previousRun(all);
+    if (prev) sel.append(option("Previous run — " + runText(prev.l, prev.r), PREV, "the run before This run"));
+    all.sort((a, b) => lastMs(b.r) - lastMs(a.r));
+    for (const { l, r } of all.slice(0, RECENT_RUNS)) sel.append(option(runText(l, r), RUN_PREFIX + r.key, r.this ? "in This run" : ""));
   }
-  for (const c of laneCommits(lanes)) sel.append(option("Commit " + short(c), COMMIT_PREFIX + c, c));
+  for (const c of laneCommits(lanes).slice(0, RECENT_COMMITS)) sel.append(option("Commit " + short(c), COMMIT_PREFIX + c, c));
   sel.append(option("All runs", "all"));
+  sel.append(option("Browse runs…", BROWSE, "list every run in the Runs view"));
   const cur = runSelected();
   if (![...sel.options].some((o) => o.value === cur)) {
     // a run or commit the list lacks (an old link): show it as it is
     const text = cur.startsWith(COMMIT_PREFIX) ? "Commit " + short(cur.slice(COMMIT_PREFIX.length)) : "Run " + cur.slice(RUN_PREFIX.length);
-    sel.insertBefore(option(text, cur), sel.children[1] || null); // after This run, outside any optgroup
+    sel.insertBefore(option(text, cur), sel.children[1] || null); // after This run
   }
   sel.value = cur;
 }
@@ -444,10 +476,23 @@ export function renderRuns(app, ls) {
 function pickRun() {
   const v = $("run").value;
   if (!remembers(owner) || !v) return;
+  if (v === BROWSE) {
+    renderRuns(owner, lanes); // put the select back on the focus's value
+    if (d.onBrowse) d.onBrowse();
+    return;
+  }
+  let key = "";
+  if (v === PREV) {
+    const prev = previousRun(flatRuns(lanes));
+    if (!prev) return;
+    key = String(prev.r.key);
+  }
   const constraints = present ? Object.assign({}, focus.constraints) : defaultConstraints();
   delete constraints.commit;
   let run = v;
-  if (v.startsWith(COMMIT_PREFIX)) {
+  if (key) {
+    run = key; // a run, not a new kind of focus
+  } else if (v.startsWith(COMMIT_PREFIX)) {
     constraints.commit = v.slice(COMMIT_PREFIX.length);
     run = "all";
   } else if (v.startsWith(RUN_PREFIX)) {
