@@ -729,6 +729,9 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 		}
 		tokens[f.Path] = sqlcolor.Tokens(sql[f.Path], system)
 	}
+	if src == record.SourceOtel {
+		eventText(text, rec.Raw)
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Raw       string                      `json:"raw"`
 		RawTokens []sqlcolor.Token            `json:"rawTokens,omitempty"`
@@ -736,6 +739,29 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 		SQLTokens map[string][]sqlcolor.Token `json:"sqlTokens"`
 		Text      map[string]string           `json:"text"`
 	}{raw, jsoncolor.Tokens(raw), sql, tokens, text})
+}
+
+// eventText adds to text each multi-line stack trace on the span events of
+// raw (exception.stacktrace on an "exception" event, the OTel convention),
+// keyed events[i].<attribute>, so the span's detail shows it as a block as it
+// does a stack trace that is a span attribute.
+func eventText(text map[string]string, raw []byte) {
+	var span struct {
+		Events []struct {
+			Attributes map[string]any `json:"attributes"`
+		} `json:"events"`
+	}
+	if json.Unmarshal(raw, &span) != nil {
+		return
+	}
+	for i, ev := range span.Events {
+		for k, v := range ev.Attributes {
+			s, ok := v.(string)
+			if ok && schema.Multiline(s) && schema.DefaultVisualizer(k, schema.TString) == schema.VMultiline {
+				text["events["+strconv.Itoa(i)+"]."+k] = s
+			}
+		}
+	}
 }
 
 // contextItem is one record of /api/context.

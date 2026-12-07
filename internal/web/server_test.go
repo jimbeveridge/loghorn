@@ -303,6 +303,24 @@ func TestRecordMultilineText(t *testing.T) {
 	}
 }
 
+// TestRecordEventStackText: a span's exception event with a multi-line
+// stack trace gets a text block; a one-line one and other attributes don't.
+func TestRecordEventStackText(t *testing.T) {
+	spanf := filepath.Join(t.TempDir(), "spans.jsonl")
+	line := `{"trace_id":"0000000000000000000000000000000a","span_id":"000000000000000a","parent_span_id":"","name":"op","kind":"client","start":"2026-11-17T17:00:01.000Z","end":"2026-11-17T17:00:01.005Z","duration_ms":5,"status":"error","service.name":"shop-api",` +
+		`"events":[{"time":"2026-11-17T17:00:01.004Z","name":"exception","attributes":{"exception.type":"Error","exception.message":"two\nlines","exception.stacktrace":"Error\n    at f (x.js:1)"}},` +
+		`{"time":"2026-11-17T17:00:01.004Z","name":"exception","attributes":{"exception.stacktrace":"one line"}}]}` + "\n"
+	if err := os.WriteFile(spanf, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, spanf)
+	var got struct{ Text map[string]string }
+	f.getJSON(t, "/api/record?seq=1", &got)
+	if got.Text["events[0].exception.stacktrace"] != "Error\n    at f (x.js:1)" || len(got.Text) != 1 {
+		t.Fatalf("text = %q", got.Text)
+	}
+}
+
 func TestRecordSQLFormatted(t *testing.T) {
 	f := newFixture(t, pino)
 	sdir := f.svcDir("default")
