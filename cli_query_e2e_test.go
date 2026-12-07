@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -143,6 +144,58 @@ func TestCLIQueryE2E(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("server did not exit on SIGINT")
+	}
+}
+
+// TestQueryFocusRunKey: -focus run=<key>, the key loghorn.runs lists, reads
+// that run's records only, outside a git checkout and inside one (a given
+// focus replaces the checkout's).
+func TestQueryFocusRunKey(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	lines := `{"message":"a1","service.instance.id":"A"}
+{"message":"a2","service.instance.id":"A"}
+{"message":"b1","service.instance.id":"B"}
+`
+	if r := e.run(t, strings.NewReader(lines), nil, "run"); r.code != 0 {
+		t.Fatalf("run: exit %d %s", r.code, r.stderr)
+	}
+	var app string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r := e.run(t, nil, nil, "query", "-sql", "SELECT app_key, records FROM loghorn.runs WHERE key IN ('A', 'B') ORDER BY key")
+		rows := strings.Split(strings.TrimRight(r.stdout, "\n"), "\n")
+		if r.code == 0 && len(rows) == 3 && strings.HasSuffix(rows[1], "\t2") && strings.HasSuffix(rows[2], "\t1") {
+			app, _, _ = strings.Cut(rows[1], "\t")
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("loghorn.runs: exit %d stdout %q stderr %q; want runs A (2) and B (1)", r.code, r.stdout, r.stderr)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	q := "/?q=" + url.QueryEscape(`{"app":"`+app+`","range":{"from":"all"}}`)
+	repo := namedRepo(t, "shop", "other")
+	for _, dir := range []string{t.TempDir(), repo} {
+		for key, want := range map[string][]string{"A": {"a1", "a2"}, "B": {"b1"}} {
+			cmd := e.cmd(t, context.Background(), "query", "-focus", "run="+key, q)
+			cmd.Dir = dir
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%s: query -focus run=%s: %v %s", dir, key, err, stderr.String())
+			}
+			rows := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
+			if len(rows) != len(want)+1 {
+				t.Errorf("%s: run=%s: %d rows, want %d: %q", dir, key, len(rows)-1, len(want), stdout.String())
+				continue
+			}
+			for _, m := range []string{"a1", "a2", "b1"} {
+				if strings.Contains(stdout.String(), m) != slices.Contains(want, m) {
+					t.Errorf("%s: run=%s: output %q (want %v)", dir, key, stdout.String(), want)
+				}
+			}
+		}
 	}
 }
 

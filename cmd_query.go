@@ -52,9 +52,14 @@ Both tables also have identity columns, read from the resource first:
 "deployment.environment.name", "host.name", "vcs.repository.url.full",
 "vcs.ref.head.name" and "vcs.ref.head.revision".
 loghorn.instances indexes them: one row per instance, process, launch or
-group, with run_key, its first and last time and its record count. A
-worktree's runs, and the spans of its latest run:
-  loghorn query -sql 'SELECT run_key, service, "commit", min(first_time) AS started, sum(n) AS n FROM loghorn.instances WHERE branch = '\''fix-bids'\'' GROUP BY ALL ORDER BY started DESC'
+group, with run_key, its first and last time and its record count.
+loghorn.runs has one row per run and lane (key, app_key, service, env,
+host, repo, branch, "commit", pid, first_time, last_time, duration_ms,
+records, instances), as the page's Run list groups them; key is what
+-focus run= takes. A worktree's runs, a run's spans by its key, and the
+spans of the worktree's latest run:
+  loghorn query -sql 'SELECT key, service, "commit", first_time, records FROM loghorn.runs WHERE branch = '\''fix-bids'\'' ORDER BY last_time DESC LIMIT 10'
+  loghorn query -focus run=<key> '/?q={"app":"shop","range":{"from":"all"}}'
   loghorn query -sql @- <<'SQL'
   SELECT s.seq, s."time", s.raw FROM spans s
   WHERE s."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' AND run_key = (SELECT run_key FROM loghorn.instances WHERE branch = 'fix-bids' ORDER BY last_time DESC LIMIT 1))

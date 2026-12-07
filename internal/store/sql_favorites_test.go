@@ -434,7 +434,7 @@ func TestTablesListsModel(t *testing.T) {
 		{ID: "select", Name: "s", Scope: "global", Query: query.Query{Columns: []string{"message"}}},
 	}
 	res := favSQL(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, favs)
-	want := `[[favorites."select"] [favorites.slow_cart] [loghorn.favorites] [loghorn.fields] [loghorn.instances] [logs] [spans]]`
+	want := `[[favorites."select"] [favorites.slow_cart] [loghorn.favorites] [loghorn.fields] [loghorn.instances] [loghorn.runs] [logs] [spans]]`
 	if got := fmt.Sprint(res.Rows); got != want {
 		t.Fatalf("names %s\nwant  %s", got, want)
 	}

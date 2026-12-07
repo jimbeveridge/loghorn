@@ -49,7 +49,8 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   deployment.environment.name, host.name, vcs.repository.url.full,
 --   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
 --   Table loghorn.instances indexes the instances, launches and groups of
---   records by their identity.
+--   records by their identity. Table loghorn.runs has one row per run and
+--   lane (key, the run= of a focus, with its bounds and counts).
 --   Table loghorn.favorites lists the favorites (id, name, source, where_sql,
 --   columns, url); favorites."<id>" is a view of each global favorite with
 --   saved columns, with no range and no focus. Table loghorn.fields counts
