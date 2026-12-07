@@ -296,13 +296,17 @@ func TestModelAttributesColumn(t *testing.T) {
 
 func TestFieldsView(t *testing.T) {
 	s := New(ModeLive)
-	s.Add(logRecord(t, sqlLine(1, "api", `,"http.route":"/a","seq":7`)), time.Time{})
+	s.Add(logRecord(t, sqlLine(1, "api", `,"http.route":"/a","seq":7,"process.pid":5`)), time.Time{})
 	s.Add(logRecord(t, sqlLine(2, "web", "")), time.Time{})
 	s.Flush()
 	res := sqlRows(t, s, `SELECT source, app_key, path, sql_name, sql_type, sum(n) FROM loghorn.fields WHERE path IN ('http.route', 'code') GROUP BY ALL ORDER BY ALL`, 20)
 	want := `[[logs api code code BIGINT 1] [logs api http.route "http.route" VARCHAR 1] [logs web code code BIGINT 1]]`
 	if got := fmt.Sprint(res.Rows); got != want {
 		t.Fatalf("rows %s\nwant %s", got, want)
+	}
+	res = sqlRows(t, s, `SELECT path, sql_name, sql_type FROM loghorn.fields WHERE path IN ('service.name', 'process.pid') GROUP BY ALL ORDER BY ALL`, 20)
+	if got := fmt.Sprint(res.Rows); got != `[[process.pid "process.pid" BIGINT] [service.name "service.name" VARCHAR]]` {
+		t.Fatalf("identity rows %s", got)
 	}
 	// seq is the model's own column: tallied, but no column of its own.
 	res = sqlRows(t, s, `SELECT sql_name IS NULL, sql_type IS NULL FROM loghorn.fields WHERE path = 'seq'`, 20)
@@ -337,7 +341,7 @@ func TestAttrMacro(t *testing.T) {
 func TestStoreSQLServiceNameTrap(t *testing.T) {
 	s := viewStore(t)
 	sqlRows(t, s, `SELECT "service.name" FROM spans`, 5)
-	if _, err := s.SQL(context.Background(), `SELECT service.name FROM spans`, 5, nil); err == nil {
-		t.Fatal("unquoted service.name worked")
+	if _, err := s.SQL(context.Background(), `SELECT service.name FROM spans`, 5, nil); err == nil || !strings.Contains(err.Error(), "service") {
+		t.Fatalf("unquoted service.name: err = %v; want DuckDB's error naming service", err)
 	}
 }

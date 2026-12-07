@@ -52,9 +52,9 @@ func WithFixed(s schema.Schema) schema.Schema {
 
 // ModelDDL is the statements that make the table model m. core makes the
 // schema favorites, empty; views memory.main.logs and memory.main.spans over
-// the records and their archives (one per table of m.Tables); and // loghorn with the macro loghorn.attr and the views loghorn.tables,
-// loghorn.fields, loghorn.instances and
-// loghorn.favorites (m.Favorites). Everything is dropped and made again, so
+// the records and their archives (one per table of m.Tables); and the schema
+// loghorn with the macro loghorn.attr and the views loghorn.tables,
+// loghorn.fields, loghorn.instances and loghorn.favorites (m.Favorites). Everything is dropped and made again, so
 // a table that is gone loses its view. views makes favorites."<id>" for each
 // favorite with a View body; WithModel applies them after core, one by one.
 func ModelDDL(m Model) (core, views []string) {
@@ -132,6 +132,14 @@ func fieldsView(m Model) string {
 			continue
 		}
 		seen[name] = true
+		// The identity columns are in every table, tallied or not.
+		for _, a := range record.IdentityColumns {
+			typ := "VARCHAR"
+			if a == "process.pid" {
+				typ = "BIGINT"
+			}
+			rows = append(rows, "("+lit(t.Source)+", "+lit(a)+", "+lit(typ)+")")
+		}
 		for _, f := range modelColumnsOf(t) {
 			rows = append(rows, "("+lit(t.Source)+", "+lit(f.Path)+", "+lit(modelSQLType(f.Type))+")")
 		}
