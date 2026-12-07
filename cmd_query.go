@@ -72,6 +72,7 @@ it; -focus run=all reads every workspace.
 
 The join covers instance rows only; 'loghorn query -focus … -to-sql URL' prints
 the exact filter for a focus.
+
 loghorn.favorites lists every favorite (id, name, description, scope, app_key,
 source, where_sql, range_from, range_to, columns, url): source is the table to
 query and where_sql the favorite's filter over it, ready to paste (NULL when
@@ -82,6 +83,7 @@ field path per arrival day, with its SQL name and type. loghorn.attr(attributes,
 'key') reads a flat dotted key of attributes. attributes->>'$.a.b' reads the
 nested form, which is not stored, and service.name unquoted is table service:
 write "service.name".
+
 Investigating an incident: find the favorite, count by minute, break down,
 compare with a baseline, then read samples.
 1. Which favorites are there, and what do they select?
@@ -118,6 +120,7 @@ covers instance rows only, as above):
     AND f."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' AND run_key = (SELECT run_key FROM loghorn.instances WHERE branch = 'fix-bids' ORDER BY last_time DESC LIMIT 1))
   ORDER BY f.duration_ms DESC
   SQL
+
 SQL string literals take single quotes, so pass such SQL on stdin:
   loghorn query -sql @- <<'SQL'
   SELECT "time", message FROM logs WHERE severity = 'ERROR' ORDER BY seq DESC LIMIT 20
