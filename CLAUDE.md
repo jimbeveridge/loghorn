@@ -28,6 +28,10 @@
 
 ## Commands and serve
 
+- The user's `serve` runs under air (`.air.toml`), which rebuilds and
+  restarts it when the code on main changes. After landing a change, don't
+  ask the user to rebuild or restart `serve`; at most, an open page needs
+  its RELOAD link (bright red in the header when serve has restarted).
 - Each command is a `cmdX(args, cliEnv) int` in `cmd_x.go` with its own
   `flag.FlagSet` (`newFlagSet`, `parseCmd` in `dispatch.go`). `run` parses
   flags only before the command; the others accept them anywhere. A removed
