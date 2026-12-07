@@ -4,6 +4,8 @@ Date: 2026-11-23 | Revised: 2026-11-24 (v2)
 
 Status: Decided (2026-11-25) and built on branch `duckdb-v2`. Jim's review of this v2 proposal settled its layout and owner: one `records` table in one file, `loghorn.duckdb`, in serve's data folder, written only by `loghorn serve` (`docs/DECISIONS.md` D-030). The first import from text is D-027, the Parquet archive of closed days D-028. This revision supersedes the earlier proposal for this implementation slice. The text below is the proposal as reviewed; where it still says "proposed" or "open", the resolutions under "Decisions and open questions" apply.
 
+Later changes, built since: schema v2 (`2026-12-03-schema-v2-favorites-design.md`) renamed `_service` to `_app_key`, removed `_stream`, promoted common OTel attributes to columns and versions the schema with migrations; archive retention (`2026-12-05-archive-retention-design.md`) removed serve's text logs and replaced the 3-day, one-file-per-day archive with per-producer files, weekly merges, `keep-days` and `archive-cap`. Where this document differs from them, they apply.
+
 ## Intent
 
 Loghorn currently holds session records in a Go in-memory store and scans them for web queries. Historical text files are reparsed at startup. Spike 2 reported Table and Graph queries of 716 ms and 520 ms, compared with approximately 5 ms using DuckDB, and roughly 3 GB of RAM for the existing run. These are preliminary engine measurements, not results from the integrated implementation.
@@ -49,6 +51,8 @@ The `records` table has the following fixed columns, with NULL where a field doe
 | `attributes` | JSON; other normalized field paths and values |
 | `_raw` | Original captured record, preserved losslessly |
 
+*(Schema v2 supersedes this table: `_service` is `_app_key`, `_stream` is gone, OTel attributes have columns, and `_raw` is BLOB. See `2026-12-03-schema-v2-favorites-design.md`, "The version-2 records schema".)*
+
 Use `all_records`, a logical UNION ALL view with explicit compatible columns over the `records` table and the Parquet archives. Filter by service and stream values rather than creating new physical tables or per-stream views. *(D-031 overrides this for the `-sql` surface: there, each stream gets a view over `records`.)* The existing Go `record.Record` remains the application-level representation. Custom fields are extracted and converted safely from JSON; values that fail conversion remain available in the raw data.
 
 ### Original records and schema discovery
@@ -93,8 +97,8 @@ Confirm with Jim: exact storage directory and owner model; the need for separate
 Resolved (2026-11-25 to 2026-11-27):
 
 - **Storage directory and owner model:** resolved by D-030. `loghorn.duckdb` lives in serve's data folder, and `loghorn serve` is its only writer; other processes send it OpenTelemetry.
-- **Separate original text files:** kept for now. serve still writes the text logs, and they are what the database is filled from when it is new or was not closed cleanly (D-007, D-027). The mark is the file `loghorn.duckdb.imported`, removed when serve opens the database and written again only by a clean close of complete files. Whether text files can go later stays open (O-3).
-- **Retention and archive boundaries:** resolved by D-028 and D-030. Each closed day goes to one Parquet file for all records, `duckdb-archive/records-YYYY-MM-DD.parquet`; archives older than 3 days before today are deleted, as the text is.
+- **Separate original text files:** kept for now. serve still writes the text logs, and they are what the database is filled from when it is new or was not closed cleanly (D-007, D-027). The mark is the file `loghorn.duckdb.imported`, removed when serve opens the database and written again only by a clean close of complete files. Whether text files can go later stays open (O-3). *(Since decided: serve writes no text logs; see `2026-12-05-archive-retention-design.md`, decision 1.)*
+- **Retention and archive boundaries:** resolved by D-028 and D-030. Each closed day goes to one Parquet file for all records, `duckdb-archive/records-YYYY-MM-DD.parquet`; archives older than 3 days before today are deleted, as the text is. *(Superseded by `2026-12-05-archive-retention-design.md`: per-producer files, merged shared files, `keep-days` default 60, `archive-cap` default 10 GiB.)*
 - **Numerical and latency expectations:** the known value differences are recorded in D-025 and D-032. Every representative request measured under the ~500 ms target at 770k records (`docs/PROJECT_STATUS.md`, Measurements).
 - **Earlier decisions:** reconciled. D-001 to D-006, D-014, D-017, D-018, D-021, D-022 and D-024 are marked superseded in `docs/DECISIONS.md`.
 
