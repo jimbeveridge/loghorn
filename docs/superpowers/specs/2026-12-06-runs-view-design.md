@@ -179,3 +179,48 @@ attribute. `is_test` flags test runs so the user can filter them out.
   once at open, which fills the column from the stored records. The column
   itself must exist before that rebuild in a file written by an older
   loghorn.
+
+## Addendum (2026-12-07): header context path, All runs default, Tests scope
+
+Decisions (user-approved):
+
+1. **Header context path.** App, Workspace and Run leave the sidebar and
+   become a path in the header after the title:
+   `loghorn  <app> ▾ › <host · repo · branch> ▾ › <run> ▾   [ App | Tests ]`.
+   The run segment is muted when it reads "all runs" and prominent when a
+   run, This run or a commit is picked (with ✕ to go back to all runs). In
+   Runs mode the workspace and run segments are hidden (as the rows were).
+   Long labels truncate with the full text in `title`. The path is locked
+   with the sidebar while a trace or aggregate view is on top (`nav.js`).
+2. **Sidebar order:** Mode first, then Favorites, From, To, search,
+   filters, then the view-specific rows. The Samples/Table/Graph(/Heatmap)
+   tabs move to the results header, before the summary.
+3. **Title:** "live run" and the store-wide record count go. The session
+   mode is shown only when it is not `live` (e.g. viewing a file). This
+   run's "since <time>" moves into the run segment ("This run · since 18:39").
+4. **Default run is All runs**, not This run: a page with no `run=` (and
+   `loghorn ui`'s located focus, and `DefaultFocus`) reads all runs of
+   the workspace, and the time range does the narrowing. This run stays a
+   pick in the run segment. Remembered per-app focus keeps what the user
+   picked.
+5. **Tests scope.** A switch `App | Tests` in the header, default App.
+   App excludes test instances (`_instances.test`, from `test.*`
+   attributes) from every mode; Tests shows only them. It is a focus
+   setting: URL parameter `tests` (absent = App, `only` = Tests),
+   remembered per app with the rest of the focus, sent in `focusJSON()`,
+   resolved on the server with the focus through the index (`resolveFocus`
+   / `query.Resolve`, `/api/focus/*`, `DefaultFocus`, Runs mode).
+   Group rows (no process identity) count as app rows. Runs mode ignores
+   the rest of the focus but honours this switch.
+6. **Test run identity.** A test instance's run is its test run when it has
+   one: the first non-empty of `cicd.pipeline.run.id`,
+   `test.run.id`, `test.run_id`, `loghorn.run.id` (each read resource
+   first, strings only, as the identity attributes are). `_instances`
+   gains `test_run VARCHAR` (first non-NULL in `first_id` order, like the
+   other facets). The run key is `run:<run_value>` when the app's
+   run_attribute gives one, else `test:<test_run>` when the row is a test
+   row with a test run, else the row's key — in `InstanceRow.RunKey` and
+   in `loghorn.instances.run_key` alike, so This run, `run=<key>`,
+   `query.Lanes` and `loghorn.runs` agree. Non-test instances under
+   `loghorn run air` keep one run per process. `loghorn.runs` gains
+   `test_run`.
