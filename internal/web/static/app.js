@@ -2638,7 +2638,7 @@ function fieldPicker(path, onPick) {
       fieldMenu.active = fieldMenu.active < 0 ? (step > 0 ? 0 : n - 1) : (fieldMenu.active + step + n) % n;
       drawFieldMenu();
     } else if (e.key === "Enter" && fieldMenu.active >= 0) {
-      // Choosing from the menu picks the field only; it doesn't run Search.
+      // Choosing from the menu picks the field only; it doesn't run Apply.
       e.preventDefault();
       e.stopPropagation();
       pickFromFieldMenu(fieldMenu.items[fieldMenu.active].path);
@@ -2876,7 +2876,7 @@ async function commitTriple(t, quiet = false) {
   run();
 }
 
-// submitQuery is the sidebar's default button (Search): it takes every filter
+// submitQuery is the sidebar's default button (Apply): it takes every filter
 // row and the search box as typed, then runs the query once.
 async function submitQuery(e) {
   if (e) flashSubmit(); // a click; an Enter flashed already
@@ -2890,7 +2890,7 @@ async function submitQuery(e) {
   runQuery();
 }
 
-// flashSubmit presses the Search button for a moment, so an Enter that ran
+// flashSubmit presses the Apply button for a moment, so an Enter that ran
 // the query shows where it went.
 function flashSubmit() {
   const b = $("run-query");
@@ -2934,7 +2934,7 @@ function wireRail() {
   setRail(tab);
 }
 
-// wireSubmit makes Search the sidebar's default button: Enter in any of its
+// wireSubmit makes Apply the sidebar's default button: Enter in any of its
 // text fields runs it. It runs after the field's own Enter handling and the
 // change event Enter fires (Rows, a relative From, a field name), so it must
 // not cancel the key. The favorites filter only narrows that list, so its
@@ -3108,7 +3108,7 @@ function drawValue(t) {
     t.value = input.value;
     commitTriple(t);
   });
-  // Enter runs the Search button (wireSubmit), which commits this row; no
+  // Enter runs the Apply button (wireSubmit), which commits this row; no
   // change event besides, which would validate the row a second time.
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") e.preventDefault();
