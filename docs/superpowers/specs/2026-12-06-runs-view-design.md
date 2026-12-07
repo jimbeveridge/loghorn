@@ -223,4 +223,7 @@ Decisions (user-approved):
    in `loghorn.instances.run_key` alike, so This run, `run=<key>`,
    `query.Lanes` and `loghorn.runs` agree. Non-test instances under
    `loghorn run air` keep one run per process. `loghorn.runs` gains
-   `test_run`.
+   `test_run` and `test_run_key`: on every row, test or not, `test:<id>`
+   from the same attribute order, else the row's `key` (never NULL), so
+   grouping by it collapses one test invocation, or one `loghorn run`, to a
+   row. For a test row with a test run, `test_run_key` equals `key`.
