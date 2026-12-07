@@ -54,6 +54,8 @@
   tests run under one. Binary tests must append `noAgent` to the command's
   environment, as `loghornCmd` and `serveEnv.environ` do; a hand smoke test
   of `serve` needs `LOGHORN_ALLOW_AGENT=1`.
+- The page holds `/api/events` (an SSE stream) open while visible, so stop a
+  web `http.Server` with `Close`: `Shutdown` would wait for the streams.
 - gRPC exporters retry `Unavailable` for about a minute. An e2e test child
   that may hit the wrong port (or a closed one) needs a bounded context, or
   the test waits out the retries.

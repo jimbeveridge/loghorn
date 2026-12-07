@@ -1,7 +1,9 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1243,30 +1245,38 @@ func TestSessionNoRunStart(t *testing.T) {
 	}
 }
 
-// TestInstanceHeader: every response carries the handler's instance, which
-// /api/instance also answers, and another handler (a restarted serve) has
+// TestInstanceEvents: every response carries the handler's instance, which
+// /api/events streams first, and another handler (a restarted serve) has
 // another, so the page can tell that serve restarted.
-func TestInstanceHeader(t *testing.T) {
-	get := func(f *fixture, path string) (string, map[string]string) {
+func TestInstanceEvents(t *testing.T) {
+	stream := func(f *fixture) (header, data string) {
 		t.Helper()
-		resp, err := f.srv.Client().Get(f.srv.URL + path)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel() // ends the stream before the fixture's server closes
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+"/api/events", nil)
+		resp, err := f.srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		var body map[string]string
-		_ = json.NewDecoder(resp.Body).Decode(&body)
-		return resp.Header.Get("X-Loghorn-Instance"), body
+		if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+			t.Fatalf("Content-Type = %q", ct)
+		}
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if v, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				return resp.Header.Get("X-Loghorn-Instance"), v
+			}
+		}
+		t.Fatalf("no data line: %v", sc.Err())
+		return "", ""
 	}
 	a := newFixture(t)
-	h, body := get(a, "/api/instance")
-	if h == "" || body["instance"] != h {
-		t.Fatalf("header %q, body %v: want equal and non-empty", h, body)
+	h, d := stream(a)
+	if h == "" || d != h {
+		t.Fatalf("header %q, data %q: want equal and non-empty", h, d)
 	}
-	if h2, _ := get(a, "/api/nope"); h2 != h {
-		t.Errorf("404 header = %q, want %q", h2, h)
-	}
-	if h3, _ := get(newFixture(t), "/api/instance"); h3 == h {
+	if _, d2 := stream(newFixture(t)); d2 == h {
 		t.Errorf("a second handler has the same instance %q", h)
 	}
 }

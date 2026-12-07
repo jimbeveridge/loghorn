@@ -121,7 +121,7 @@ async function apiCall(method, path, body) {
     opts.body = JSON.stringify(body);
   }
   const resp = await fetch(path, opts);
-  noteInstance(resp);
+  noteInstance(resp.headers.get("X-Loghorn-Instance"));
   let data = null;
   try {
     data = await resp.json();
@@ -1554,7 +1554,7 @@ async function fetchExport(format) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(Object.assign({}, listQuery(), { format }, batchPart())),
   });
-  noteInstance(resp);
+  noteInstance(resp.headers.get("X-Loghorn-Instance"));
   if (!resp.ok) {
     let msg = resp.status + " " + resp.statusText;
     try {
@@ -3994,36 +3994,52 @@ function rootLabel() {
 }
 
 // ---- serve restarts ----
-// serve stamps every response with its instance (X-Loghorn-Instance), new
-// at each start. When it changes (air rebuilt and restarted serve) this page
-// is stale, and the header's red RELOAD link shows. The page also asks
-// /api/instance every few seconds while it is visible, when the tab shows
-// and when the window gains focus, so the link shows without a click.
+// serve has an instance id, new at each start: every response carries it
+// (X-Loghorn-Instance) and /api/events streams it. When it changes (air
+// rebuilt and restarted serve) this page is stale, and the header's red
+// RELOAD link shows. The stream is held only while the tab is visible:
+// Chrome allows six HTTP/1.1 connections per host across every tab, so
+// hidden tabs mustn't hold one each. A tab that shows again reconnects and
+// learns of a restart it missed.
 
 let instance = "";
-const INSTANCE_POLL_MS = 5000;
+let events = null; // the EventSource while the tab is visible
 
-function noteInstance(resp) {
-  const id = resp.headers.get("X-Loghorn-Instance");
+function noteInstance(id) {
   if (!id) return;
   if (!instance) instance = id;
   else if (id !== instance) $("reload").hidden = false;
 }
 
+// syncEvents opens the stream when the tab is visible and the link is not
+// shown yet, and closes it otherwise.
+function syncEvents() {
+  const want = !document.hidden && $("reload").hidden;
+  if (!want) {
+    if (events) events.close();
+    events = null;
+    return;
+  }
+  if (events) return;
+  const es = new EventSource("/api/events");
+  events = es;
+  es.addEventListener("instance", (e) => {
+    noteInstance(e.data);
+    if (!$("reload").hidden) syncEvents();
+  });
+  // EventSource retries a dropped stream itself (serve down: connection
+  // refused); it gives up only on a bad answer. Start over a little later.
+  es.addEventListener("error", () => {
+    if (es.readyState !== EventSource.CLOSED || events !== es) return;
+    events = null;
+    setTimeout(syncEvents, 2000);
+  });
+}
+
 function watchInstance() {
   $("reload").addEventListener("click", () => location.reload());
-  const check = async () => {
-    if (document.hidden || !$("reload").hidden) return;
-    try {
-      noteInstance(await fetch("/api/instance", { cache: "no-store" }));
-    } catch {
-      // serve is down (restarting): ask again on the next tick
-    }
-  };
-  setInterval(check, INSTANCE_POLL_MS);
-  document.addEventListener("visibilitychange", check);
-  // Cmd-Tab back to the browser fires focus, not visibilitychange.
-  window.addEventListener("focus", check);
+  document.addEventListener("visibilitychange", syncEvents);
+  syncEvents();
 }
 
 async function init() {

@@ -81,8 +81,9 @@ type server struct {
 	book    *favorites.Book
 	writeMu sync.Mutex // serialises field settings writes
 	// instance is new for every handler, so for every serve process: each
-	// response carries it (instanceHeader), and the page offers a reload
-	// when it changes (serve restarted, say by air after a rebuild).
+	// response carries it (instanceHeader), /api/events streams it, and the
+	// page offers a reload when it changes (serve restarted, say by air
+	// after a rebuild).
 	instance string
 }
 
@@ -115,7 +116,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
-	mux.HandleFunc("GET /api/instance", s.instanceID)
+	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/apps", s.apps)
 	mux.HandleFunc("GET /api/schema", s.getSchema)
@@ -308,11 +309,23 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// instanceID answers GET /api/instance with the handler's instance: a cheap
-// request (unlike /api/session, which counts the store) the page polls to
-// notice that serve restarted.
-func (s *server) instanceID(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"instance": s.instance})
+// events answers GET /api/events with a Server-Sent Events stream: an
+// "instance" event at once, then nothing until the client leaves or serve
+// closes. The page holds it while visible; when serve restarts the stream
+// drops, EventSource reconnects after retry, and the new instance arrives.
+// Callers stop the HTTP server with Close, which ends open streams;
+// Shutdown would wait for them.
+func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if _, err := fmt.Fprintf(w, "retry: 1000\nevent: instance\ndata: %s\n\n", s.instance); err != nil {
+		return
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		return
+	}
+	<-r.Context().Done()
 }
 
 type appCountJSON struct {
