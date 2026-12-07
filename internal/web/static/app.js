@@ -667,6 +667,7 @@ function syncView() {
   for (const s of document.querySelectorAll("[data-views]")) {
     s.hidden = !s.dataset.views.split(" ").includes(state.view);
   }
+  syncSortRow();
   $("table").hidden = state.view === "graph";
   $("graph").hidden = state.view !== "graph";
   $("heatmap").hidden = state.view !== "heatmap";
@@ -793,6 +794,13 @@ function syncHeatTabs() {
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", String(on));
   }
+  syncSortRow();
+}
+
+// syncSortRow hides the Order control on the Heatmap's Grouped tab, whose
+// list has a fixed order (slowest p90 first) and ignores state.sort.
+function syncSortRow() {
+  $("sb-sort").hidden = !$("sb-sort").dataset.views.split(" ").includes(state.view) || groupedList();
 }
 
 function setHeatTab(t) {
@@ -1832,6 +1840,7 @@ export function render(result) {
   head.replaceChildren();
   const names = shortNames(result.columns.map((c) => c.path));
   for (const c of result.columns) head.append(headerCell(c, names));
+  drawSort(); // the headers' arrows and the Order control show one order
   $("body").replaceChildren();
   appendRows(result.rows, result.columns);
   renderSamplesFooter(result);
@@ -3139,6 +3148,7 @@ function clearExplore() {
   $("sb-metrics-body").replaceChildren();
   $("sb-plot-body").replaceChildren();
   $("sb-order-body").replaceChildren();
+  $("sb-sort-body").replaceChildren();
 }
 
 function rebuildExplore() {
@@ -3148,6 +3158,7 @@ function rebuildExplore() {
   drawMetrics();
   drawPlot();
   drawOrder();
+  drawSort();
   drawTop();
   drawBucket();
 }
@@ -3311,6 +3322,55 @@ function drawOrder() {
     drawOrder();
     runQuery();
   });
+  row.append(sel, dir);
+  box.replaceChildren(row);
+}
+
+// drawSort fills the Order control of Samples (and the Heatmap list): the
+// field the rows are sorted by and a direction toggle. It shows listSort, so
+// with no sort chosen it reads as the default (timestamp, newest first; the
+// Heatmap list by duration, longest first). The column headers' arrows set
+// the same state.sort, and render redraws this control, so the two agree.
+// The shown columns come first, then the schema's other fields.
+function drawSort() {
+  const box = $("sb-sort-body");
+  const s = listSort();
+  const sel = el("select", "m-field");
+  sel.setAttribute("aria-label", "order rows by");
+  const shown = currentColumns();
+  const add = (parent, path) => {
+    const f = fieldByPath(path);
+    const o = el("option", "", f && f.label ? f.label : path);
+    o.value = path;
+    o.title = path;
+    parent.append(o);
+  };
+  const first = shown.includes(s.field) ? shown : [s.field, ...shown];
+  for (const p of first) add(sel, p);
+  const rest = schemaFields().map((f) => f.path).filter((p) => !first.includes(p)).sort();
+  if (rest.length) {
+    const g = el("optgroup");
+    g.label = "other fields";
+    for (const p of rest) add(g, p);
+    sel.append(g);
+  }
+  sel.value = s.field;
+  // Both handlers read the order when they fire: a click while a query is
+  // in flight must not put back the field this control was drawn with.
+  sel.addEventListener("change", () => {
+    state.sort = { field: sel.value, desc: listSort().desc };
+    runQuery();
+  });
+  const dir = el("button", "order-dir", s.desc ? "↓ desc" : "↑ asc");
+  dir.type = "button";
+  dir.title = s.desc ? "descending; click for ascending" : "ascending; click for descending";
+  dir.setAttribute("aria-label", s.desc ? "descending; switch to ascending" : "ascending; switch to descending");
+  dir.addEventListener("click", () => {
+    const now = listSort();
+    state.sort = { field: now.field, desc: !now.desc };
+    runQuery();
+  });
+  const row = el("div", "metric");
   row.append(sel, dir);
   box.replaceChildren(row);
 }
