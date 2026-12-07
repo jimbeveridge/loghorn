@@ -8,6 +8,11 @@
 // pushed: whether its view added a history entry, so going down to a lower
 // crumb can use Back.
 //
+// Runs mode is a crumb too, { kind: "runs", from, q }: the mode it was
+// entered from and that mode's q, so Back (or picking a run) returns there.
+// It is a mode, not a view over the results: it draws no breadcrumb and
+// locks nothing, and its URL is the results' own (q's source is runs).
+//
 // syncNav draws what follows from the stack: the breadcrumb, the back
 // buttons, the sidebar's lock and the layer edges.
 
@@ -38,7 +43,26 @@ function crumbFromURL() {
     return c;
   }
   if (p.get("agg")) return { kind: "agg", name: p.get("agg"), app: p.get("aggapp") ?? p.get("aggsvc") ?? "" };
+  if (runsInURL(p)) return { kind: "runs", from: "otel" };
   return null;
+}
+
+// runsInURL reports whether the URL's q is in Runs mode.
+function runsInURL(p) {
+  try {
+    const q = JSON.parse(p.get("q") || "{}");
+    return !!q && q.source === "runs";
+  } catch {
+    return false;
+  }
+}
+
+// runsCrumb is the Runs mode's crumb of the current entry, or null when the
+// page is not in Runs mode.
+export function runsCrumb() {
+  const cs = currentCrumbs();
+  const top = cs[cs.length - 1];
+  return top && top.kind === "runs" ? top : null;
 }
 
 // currentCrumbs is the stack of the current entry; [] when no view is open.
@@ -120,6 +144,7 @@ function clip(s, n) {
 // crumbLabel is the short name of crumb c (-1: the results).
 function crumbLabel(c) {
   if (!c) return d.rootLabel();
+  if (c.kind === "runs") return "Runs";
   if (c.kind === "trace" && c.focus) return "Focus " + clip(c.focusName || shortId(c.focus), 40);
   if (c.kind === "trace") return c.trace ? "Trace " + shortId(c.trace) : "Span " + shortId(c.span);
   return "Σ " + clip(c.name || "(unnamed)", 40);
@@ -127,6 +152,7 @@ function crumbLabel(c) {
 
 function crumbTitle(c) {
   if (!c) return "the query results; the sidebar's controls apply to them";
+  if (c.kind === "runs") return "every run of the app";
   if (c.kind === "trace" && c.focus) return "span " + (c.focusName ? c.focusName + " (" + c.focus + ")" : c.focus) + " of trace " + c.trace;
   if (c.kind === "trace") return c.trace ? "trace " + c.trace : "span " + c.span;
   return "aggregate of operation " + (c.name || "(unnamed)") + (c.app ? " in " + (c.app === "*" ? "every app" : c.app) : "");

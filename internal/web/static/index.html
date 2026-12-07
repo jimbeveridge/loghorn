@@ -43,6 +43,7 @@
       <div class="sb-body tabs" role="group" aria-labelledby="sb-mode-label">
         <button type="button" class="tab" data-source="otel">Spans<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h7"/><path d="M5 8h8"/><path d="M7 12.5h5"/></svg></button>
         <button type="button" class="tab" data-source="log">Logs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3"/><path d="M6 8h4.5"/><path d="M6 11h4.5"/></svg></button>
+        <button type="button" class="tab" data-source="runs" title="every run of the app, one row per run; click a run to focus it">Runs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5l8 5.5-8 5.5z"/><path d="M2.5 2.5v11"/></svg></button>
       </div>
     </div>
     <div id="sb-app" class="sb-field">
@@ -127,6 +128,7 @@
   </div>
   <section id="sb-filters" class="sb">
     <h2>Filters</h2>
+    <div id="filter-ws" class="sb-row" hidden><button id="filter-workspace" type="button"></button></div>
     <div id="triples" class="triples"></div>
     <div class="sb-submit">
       <button id="run-query" type="button" class="primary" title="apply the filters and search as typed and run the query (Enter in any field)">Search <span class="kbd" aria-hidden="true">↵</span></button>

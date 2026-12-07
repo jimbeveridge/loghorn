@@ -180,7 +180,7 @@ export function adoptDefault(app, pairs) {
 }
 
 // repoName is a repo URL's last path element without .git.
-function repoName(repo) {
+export function repoName(repo) {
   if (repo === null || repo === undefined) return "(no repo)";
   const parts = String(repo).replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/);
   return parts[parts.length - 1] || String(repo);
@@ -433,7 +433,7 @@ export function renderRuns(app, ls) {
   if (![...sel.options].some((o) => o.value === cur)) {
     // a run or commit the list lacks (an old link): show it as it is
     const text = cur.startsWith(COMMIT_PREFIX) ? "Commit " + short(cur.slice(COMMIT_PREFIX.length)) : "Run " + cur.slice(RUN_PREFIX.length);
-    sel.insertBefore(option(text, cur), sel.options[1] || null);
+    sel.insertBefore(option(text, cur), sel.children[1] || null); // after This run, outside any optgroup
   }
   sel.value = cur;
 }
@@ -489,6 +489,40 @@ function pickWorkspace() {
   renderWorkspaces(owner, shown);
   renderRuns(owner, lanes);
   d.onChange();
+}
+
+// focusWorkspace is the focus's workspace constraints ({host, repo, branch},
+// only those it sets; NULL as null), or null when it sets none of them.
+export function focusWorkspace() {
+  if (!present) return null;
+  const ws = {};
+  for (const fc of WORKSPACE) if (has(focus.constraints, fc)) ws[fc] = focus.constraints[fc];
+  return Object.keys(ws).length ? ws : null;
+}
+
+// focusRun focuses one run of the Runs mode: row is its fields (host, repo,
+// branch and key; NULL as null). The constraints become the row's
+// workspace, NULL kept as NULL so the focus still matches the run, the run
+// its key, and at is cleared. It reports false when the focus belongs to no
+// single app (All).
+export function focusRun(row) {
+  if (!remembers(owner) || !row || !row.key) return false;
+  const constraints = {};
+  for (const fc of WORKSPACE) constraints[fc] = row[fc] ?? null;
+  setFocus({ constraints, run: String(row.key), at: "" });
+  rememberFocus(owner);
+  renderWorkspaces(owner, shown);
+  renderRuns(owner, lanes);
+  d.onChange();
+  return true;
+}
+
+// setFocusFromURL gives app the focus a page URL names (Back or Forward to
+// another entry), or the remembered one when it names none.
+export function setFocusFromURL(app, f) {
+  if (!remembers(app) || owner !== app) return;
+  setFocus(f || recalledFocus(app));
+  rememberFocus(app);
 }
 
 // initFocus wires the Workspace and Run rows. deps: api (app.js's), and onChange,

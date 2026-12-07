@@ -600,3 +600,8 @@ tr:hover > td.has-copy > .cell-copy, .cell-copy:focus-visible, .cell-copy.copied
 .sb-note .link { padding: 0; font: inherit; text-decoration: underline; }
 .inline-link { padding: 0; font: inherit; text-decoration: underline; }
 .sb-body > .sb-note.ws-others { padding: 0 2px; background: none; border: 0; color: var(--muted); }
+
+/* Runs mode ignores the focus (app.js syncMode): no Workspace or Run row, no focus banner. */
+.mode-runs #sb-workspace, .mode-runs #sb-run, .mode-runs #focus-banner { display: none !important; }
+#filter-ws { margin-bottom: 6px; }
+.mode-runs #body tr.row { cursor: pointer; }
