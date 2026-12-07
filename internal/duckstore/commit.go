@@ -330,7 +330,7 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 			kv = append(kv, kvProducerKey, string(pj))
 		}
 		os.Remove(tmp)
-		if err := e.exec("COPY (" + dedup(f.src) + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(SchemaVersion, kv...) + ")"); err != nil {
+		if err := e.exportParquet(f.src, tmp, kvMetadata(SchemaVersion, kv...)); err != nil {
 			removeTmps()
 			return nil, err
 		}
@@ -341,7 +341,7 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 	}
 	// The files together hold the sources' rows, each _id once.
 	got := archiveSelect(tmps)
-	err = e.compareRows(dedup(strings.Join(srcs, " UNION ALL ")), got, true)
+	err = e.compareRows(strings.Join(srcs, " UNION ALL "), got, true, true)
 	if err == nil {
 		var n, distinct int64
 		if err = e.wc.QueryRowContext(bg, "SELECT count(*), count(DISTINCT _id) FROM ("+got+")").Scan(&n, &distinct); err == nil && n != distinct {

@@ -345,7 +345,7 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	}
 	heavy, total, err := e.heavyProducers(src)
 	if err != nil {
-		return err
+		return fmt.Errorf("counting producers: %w", err)
 	}
 	gen := e.nextGen()
 	var out []newFile
@@ -405,27 +405,37 @@ func (e *Engine) heavyProducers(src string) (heavy []heavyProducer, total int, e
 // attrs is set (a migration may change attributes, so it doesn't compare
 // them).
 func (e *Engine) validateRows(src, file string, attrs bool) error {
-	return e.compareRows(src, archiveSelect([]string{file}), attrs)
+	return e.compareRows(src, archiveSelect([]string{file}), attrs, false)
 }
 
-// compareRows compares the rows of queries src and dst as validateRows does.
-func (e *Engine) compareRows(src, dst string, attrs bool) error {
+// compareRows compares the rows of queries src and dst as validateRows does;
+// with once, src's rows count once per _id (dedup). Each row is reduced to
+// its _id and hashes before any dedup, so the dedup sorts narrow rows: over
+// whole rows it spilled, and took ~10 s for a day of 1M wide rows under 1 GB.
+func (e *Engine) compareRows(src, dst string, attrs, once bool) error {
 	if e.failArchive {
 		return errors.New("validation refused (test)")
 	}
-	agg := "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hash(_raw))"
+	hashed := func(q string) string {
+		return "SELECT _id, hash(_raw) AS hr, hash(CAST(attributes AS VARCHAR)) AS ha FROM (" + q + ")"
+	}
+	from := hashed(src)
+	if once {
+		from = dedup(from)
+	}
+	agg := "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hr)"
 	if attrs {
-		agg += ", bit_xor(hash(CAST(attributes AS VARCHAR)))"
+		agg += ", bit_xor(ha)"
 	} else {
 		agg += ", NULL"
 	}
 	agg += " FROM "
 	var a, b [6]any
-	if err := e.wc.QueryRowContext(bg, agg+"("+src+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
-		return err
+	if err := e.wc.QueryRowContext(bg, agg+"("+from+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
+		return fmt.Errorf("validating, reading the source: %w", err)
 	}
-	if err := e.wc.QueryRowContext(bg, agg+"("+dst+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
-		return err
+	if err := e.wc.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
+		return fmt.Errorf("validating, reading the copy: %w", err)
 	}
 	if fmt.Sprint(a) != fmt.Sprint(b) {
 		return fmt.Errorf("rows don't match their source: %v, want %v", b, a)

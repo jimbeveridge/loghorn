@@ -199,6 +199,13 @@ DuckDB's agent mode changes the `-json` output (see
 `0.95` is a DECIMAL; cast it to DOUBLE wherever the SQL must match Go's
 float64 math.
 
+- Write every Parquet archive through `exportParquet`
+  (`internal/duckstore/export.go`), never one `COPY (… ORDER BY …)`:
+  DuckDB holds about a row group per thread and does not spill a sort of
+  whole rows, so a day of wide rows ran out of memory. It sorts by
+  `(_time, _id)` in bounded `_time` ranges and sizes row groups from
+  `memoryLimit`. Likewise dedup or sort only narrow rows (`_id` and
+  hashes, as `compareRows` does), never `_raw` or `attributes`.
 - Generated SQL holds a **resolved** focus: literal index keys and bounds,
   over the model views' identity columns. There is no SQL form of This run to
   keep equal to `query.Resolve`.

@@ -204,7 +204,7 @@ func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) er
 		kv, err = e.archiveKV(f.path, kvCommitKey, kvProducerKey)
 	}
 	if err == nil {
-		err = e.exec("COPY (SELECT " + columnList() + " FROM " + ref + " ORDER BY _id) TO " + lit(tmp) + " (FORMAT parquet, COMPRESSION zstd" + kvMetadata(m.target, kv...) + ")")
+		err = e.exportParquet("SELECT "+columnList()+" FROM "+ref, tmp, kvMetadata(m.target, kv...))
 	}
 	if err == nil {
 		err = e.validateRows(old, tmp, false)
@@ -291,7 +291,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err := m.failHere(i); err != nil {
 		return err
 	}
-	if err := e.compareRows(old, "SELECT * FROM "+newRef, false); err != nil {
+	if err := e.compareRows(old, "SELECT * FROM "+newRef, false, false); err != nil {
 		return err
 	}
 	for _, q := range []string{

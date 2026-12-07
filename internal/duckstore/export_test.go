@@ -1,0 +1,112 @@
+package duckstore
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/adapter"
+	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/record"
+)
+
+// wideRec is a log record of about 3 KB (_raw and attributes each hold the
+// payload) at time at, or untimed when at is zero.
+func wideRec(t *testing.T, seq int, at time.Time, width int) record.Record {
+	t.Helper()
+	ts := ""
+	if !at.IsZero() {
+		ts = fmt.Sprintf(`"timestamp":%q,`, at.UTC().Format(time.RFC3339Nano))
+	}
+	line := fmt.Sprintf(`{%s"severity":"INFO","message":"m%d","service":{"name":"svc"},"payload":%q}`, ts, seq, strings.Repeat("x", width))
+	r, ok := record.Normalize(adapter.New(config.Input{}).ParseLine([]byte(line)), config.Input{})
+	if !ok {
+		t.Fatalf("not a record: %s", line)
+	}
+	r.AppKey = "svc"
+	r.Seq = seq
+	return r
+}
+
+func lowMemory(t *testing.T, limit int64) {
+	old := memoryLimit
+	memoryLimit = limit
+	t.Cleanup(func() { memoryLimit = old })
+}
+
+// TestArchiveWideDayUnderLowMemory: a day of wide rows several times the
+// memory limit is archived. One COPY with ORDER BY over whole rows, and
+// DuckDB's default row groups, ran out of memory.
+func TestArchiveWideDayUnderLowMemory(t *testing.T) {
+	lowMemory(t, 256<<20)
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	base := time.Date(2025, 11, 22, 0, 0, 0, 0, time.UTC)
+	const n = 90_000 // ~300 MB
+	recs := make([]record.Record, n)
+	for i := range recs {
+		recs[i] = wideRec(t, (archDay-1)<<32+i+1, base.Add(time.Duration(i)*time.Millisecond), 1500)
+	}
+	addSync(t, e, recs...)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	if h := hotCount(t, e); h != 0 {
+		t.Errorf("hot rows = %d, want 0", h)
+	}
+	var got int
+	if err := e.DB().QueryRow("SELECT count(DISTINCT _id) FROM read_parquet(" + lit(archivePath(dir, archDay-1)) + ")").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != n {
+		t.Errorf("archived %d rows, want %d", got, n)
+	}
+}
+
+// TestArchiveSortsByTime: the archive is in (_time, _id) order, untimed rows
+// first, across several sort ranges, whatever the order of _id.
+func TestArchiveSortsByTime(t *testing.T) {
+	oldRange, oldGroup := exportRangeBytes, exportRowGroupBytes
+	exportRangeBytes, exportRowGroupBytes = 1, 1 // 512 rows a range and a row group
+	t.Cleanup(func() { exportRangeBytes, exportRowGroupBytes = oldRange, oldGroup })
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	base := time.Date(2025, 11, 22, 0, 0, 0, 0, time.UTC)
+	const n = 5000
+	var recs []record.Record
+	for i := range n {
+		// Later _id, earlier _time; every 7th has the same time as the one before.
+		at := base.Add(time.Duration(n-i-i%7) * time.Millisecond)
+		if i%1000 == 3 {
+			at = time.Time{}
+		}
+		recs = append(recs, wideRec(t, (archDay-1)<<32+i+1, at, 10))
+	}
+	addSync(t, e, recs...)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	q := `SELECT count(*), count(DISTINCT _id),
+		count(*) FILTER (WHERE pt IS NOT NULL AND (t IS NULL OR t < pt OR (t = pt AND _id < pid))),
+		count(*) FILTER (WHERE t IS NULL AND r >= 5)
+		FROM (SELECT _id, _time AS t, file_row_number AS r,
+			lag(_time) OVER (ORDER BY file_row_number) AS pt, lag(_id) OVER (ORDER BY file_row_number) AS pid
+			FROM read_parquet(` + lit(archivePath(dir, archDay-1)) + `, file_row_number = true))`
+	var rows, ids, outOfOrder, lateUntimed int
+	if err := e.DB().QueryRow(q).Scan(&rows, &ids, &outOfOrder, &lateUntimed); err != nil {
+		t.Fatal(err)
+	}
+	if rows != n || ids != n || outOfOrder != 0 || lateUntimed != 0 {
+		t.Errorf("rows %d, ids %d, out of order %d, untimed after the first rows %d; want %d, %d, 0, 0", rows, ids, outOfOrder, lateUntimed, n, n)
+	}
+	var groups int
+	if err := e.DB().QueryRow("SELECT count(DISTINCT row_group_id) FROM parquet_metadata(" + lit(archivePath(dir, archDay-1)) + ")").Scan(&groups); err != nil {
+		t.Fatal(err)
+	}
+	if groups < 9 {
+		t.Errorf("row groups = %d, want 512 rows each", groups)
+	}
+}

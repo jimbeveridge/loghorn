@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,10 +30,12 @@ const (
 	MaxQueue = 200_000
 	// maxBatch caps the records written in one batch.
 	maxBatch = 20_000
-	// memoryLimit caps DuckDB's buffer pool (its default is 80% of RAM);
-	// past it DuckDB spills to temporary files.
-	memoryLimit = "1GB"
 )
+
+// memoryLimit caps DuckDB's buffer pool in bytes (its default is 80% of
+// RAM); past it DuckDB spills to temporary files. exportParquet sizes its
+// work from it. A variable so tests can lower it.
+var memoryLimit int64 = 2 << 30
 
 // item is one queued write: a record, or a time to give records already
 // queued or written.
@@ -175,7 +178,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 	e.cond = sync.NewCond(&e.mu)
 	e.ix = newIndexer(e.loadSession)
 	e.maxQueue = MaxQueue
-	if err := e.exec("SET memory_limit = " + lit(memoryLimit)); err != nil {
+	if err := e.exec("SET memory_limit = " + lit(strconv.FormatInt(memoryLimit>>20, 10)+"MiB")); err != nil {
 		e.closeDB()
 		return nil, err
 	}

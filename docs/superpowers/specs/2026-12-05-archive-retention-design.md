@@ -228,7 +228,8 @@ After export and expiry, in `archive()`:
   that isn't a candidate (hot or yesterday's), so a merged file's range
   holds no current shared file it didn't consume (see Superseded files).
 - Output: one file `records-<first>_<last>.g<gen>.parquet` (or without
-  `_<last>` if one day), `ORDER BY _id`, deduped and validated as above,
+  `_<last>` if one day), in `(_time, _id)` order (`exportParquet`, as every
+  archive is written), deduped and validated as above,
   committed with R = the group.
 
 ## Part 4: the cap
