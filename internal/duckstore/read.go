@@ -50,8 +50,8 @@ func relation(source, app string, cols []schema.Field, cond string, extra []stri
 	from := sessionSchema + "all_records"
 	if source == record.SourceRuns {
 		// The runs rows (runsRelation), with _first for the range's
-		// overlap test. A runs relation never has a cond: runs resolve
-		// no focus.
+		// overlap test. Runs resolve no focus: a runs cond is only a
+		// focus's Tests scope over _test (query.Focus.RunsCond).
 		base += ", _first"
 		from = "(" + runsRelation + ")"
 	}

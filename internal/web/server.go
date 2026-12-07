@@ -566,9 +566,13 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 	}
 	if src == record.SourceRuns {
 		// Runs list every run of the app, whatever the focus but its
-		// Tests scope.
-		if q.Focus != nil {
+		// Tests scope; with no focus, a single app's runs take the default
+		// scope (App), as its records do.
+		switch {
+		case q.Focus != nil:
 			q.Focus = &query.Focus{App: q.App, Tests: q.Focus.Tests}
+		case q.App != allApps:
+			q.Focus = &query.Focus{App: q.App}
 		}
 	} else if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -958,9 +962,13 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		key := ""
 		switch {
 		case src == record.SourceRuns:
-			// Runs take only the Tests scope of the focus sent.
-			if focus != nil {
+			// Runs take only the Tests scope of the focus sent (none: a
+			// single app's default, App).
+			switch {
+			case focus != nil:
 				eff, key = &query.Focus{App: app, Tests: focus.Tests}, "tests="+focus.Tests
+			case app != allApps:
+				eff, key = &query.Focus{App: app}, "tests="
 			}
 		case page != nil:
 			// Favorites have no rule yet: the zero rule follows the page.

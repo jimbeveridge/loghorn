@@ -98,9 +98,9 @@ func knownFacet(s string) (Facet, bool) {
 // unconstrained. Run "" means RunAll, and a zero At means now. Tests is
 // the scope: "" the app (every row but test instances; a group of records
 // with no identity counts as the app's) or TestsOnly (only test instances).
-// App comes
-// from the request, not the focus's JSON: a client sending a located focus
-// must send its app with it, or the focus applies to the request's app.
+// App comes from the request, not the focus's JSON: a client sending a
+// located focus must send its app with it, or the focus applies to the
+// request's app.
 type Focus struct {
 	App         string
 	Constraints map[Facet]*string

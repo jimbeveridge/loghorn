@@ -60,6 +60,23 @@ func TestTestsScope(t *testing.T) {
 	if got := runs(`,"tests":"only"`); !slices.Equal(got, []string{"test:T1"}) {
 		t.Errorf("Tests runs %v; want test:T1", got)
 	}
-	code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"otel","app":"shop-api","focus":{"tests":"all"}}`, "")
+	// No focus: a single app's runs take the default scope, App.
+	code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"runs","app":"shop-api","range":{"from":"all"},"columns":["key"]}`, "")
+	if code != 200 || strings.Contains(string(b), "test:T1") || !strings.Contains(string(b), "I1") {
+		t.Errorf("runs with no focus = %d %s; want I1 only", code, b)
+	}
+	// A runs favorite counts in the same scope.
+	fav := `{"name":"All runs","scope":"app","query":{"source":"runs"}}`
+	if code, b := f.do(t, http.MethodPost, "/api/favorites?app=shop-api", fav, ""); code != 200 {
+		t.Fatalf("save runs favorite = %d %s", code, b)
+	}
+	for focus, want := range map[string]int{"": 1, "&focus=%7B%22tests%22%3A%22only%22%7D": 1, "&focus=%7B%22run%22%3A%22all%22%7D": 1} {
+		var got struct{ Favorites []listedResp }
+		f.getJSON(t, "/api/favorites?app=shop-api&source=runs&from=all"+focus, &got)
+		if len(got.Favorites) != 1 || got.Favorites[0].Count == nil || *got.Favorites[0].Count != want {
+			t.Errorf("runs favorite count with focus %q = %+v; want %d", focus, got.Favorites, want)
+		}
+	}
+	code, b = f.do(t, http.MethodPost, "/api/query", `{"source":"otel","app":"shop-api","focus":{"tests":"all"}}`, "")
 	wantError(t, code, 400, b)
 }
