@@ -1,7 +1,7 @@
 # Schema v2: versioned migrations, OTel columns, favorites instead of streams — design
 
 Date: 2026-12-03
-Status: draft for review
+Status: approved 2026-12-03 (`docs/DECISIONS.md` D-034) and built in plans 1–3
 
 ## Intent
 
