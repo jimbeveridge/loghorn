@@ -59,7 +59,8 @@ type Aggregate struct {
 
 // Query is the saved/serialised query model.
 type Query struct {
-	// Source is record.SourceLog or record.SourceOtel; "" means log.
+	// Source is record.SourceLog, record.SourceOtel or record.SourceRuns
+	// (ParseQuerySource); "" means log.
 	Source string `json:"source,omitempty" toml:"source,omitempty"`
 	// App restricts a run to one app's records (record.Record.AppKey, the
 	// _app_key column); "" and "*" mean every app. It is not saved with a
@@ -236,10 +237,21 @@ func parseTime(v string) (time.Time, error) {
 	return time.ParseInLocation("2006-01-02 15:04:05", v, time.Local)
 }
 
+// ParseQuerySource validates a query's source: record.ParseSource's, or
+// record.SourceRuns (loghorn.runs, one row per run). Only a query's source
+// is parsed with it; everything that names records keeps
+// record.ParseSource.
+func ParseQuerySource(s string) (string, bool) {
+	if s == record.SourceRuns {
+		return s, true
+	}
+	return record.ParseSource(s)
+}
+
 // Validate rejects an unknown source, an operator that does not fit the
 // field's type, a value that does not parse for it, and an unparseable range.
 func (q Query) Validate(s schema.Schema) error {
-	if _, ok := record.ParseSource(q.Source); !ok {
+	if _, ok := ParseQuerySource(q.Source); !ok {
 		return fmt.Errorf("unknown source %q", q.Source)
 	}
 	if err := validateFilters(s, q.Filters); err != nil {
@@ -309,7 +321,7 @@ func (q Query) validateExplore(s schema.Schema) error {
 	switch q.View {
 	case "", "samples", "table", "graph":
 	case "heatmap":
-		if src, _ := record.ParseSource(q.Source); src != record.SourceOtel {
+		if src, _ := ParseQuerySource(q.Source); src != record.SourceOtel {
 			return fmt.Errorf("view heatmap needs spans (source otel)")
 		}
 	default:

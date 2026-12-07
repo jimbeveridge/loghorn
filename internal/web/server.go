@@ -348,7 +348,7 @@ func (s *server) rangeParam(w http.ResponseWriter, r *http.Request) (from, to ti
 // apps counts the records of every app, for one source, within the
 // ?from=&to= range.
 func (s *server) apps(w http.ResponseWriter, r *http.Request) {
-	src, ok := sourceParam(w, r)
+	src, ok := sourceParam(w, r, "record counts")
 	if !ok {
 		return
 	}
@@ -374,11 +374,15 @@ func (s *server) apps(w http.ResponseWriter, r *http.Request) {
 // the inferred schema (cached by the store until the data changes) with the
 // app's saved field settings applied. For allApps it infers over every app
 // and applies no saved settings. source must already be
-// parsed (record.ParseSource).
+// parsed (query.ParseQuerySource). The runs source's schema is fixed, as
+// the store gives it: no saved settings are read for it.
 func (s *server) effective(app, source string) (schema.Schema, error) {
 	inferred, err := s.o.Store.Schema(app, source)
 	if err != nil {
 		return schema.Schema{}, err
+	}
+	if source == record.SourceRuns {
+		return inferred, nil // fixed, in loghorn.runs' column order
 	}
 	if app == allApps {
 		return schema.Effective(inferred, nil), nil
@@ -392,9 +396,13 @@ func (s *server) effective(app, source string) (schema.Schema, error) {
 
 var allTypes = []schema.Type{schema.TInt, schema.TFloat, schema.TBool, schema.TString, schema.TDuration, schema.TTimestamp, schema.TJSON}
 
-// sourceParam parses the optional ?source= (default log). On an unknown
-// source it writes a 400 and returns false.
-func sourceParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+// sourceParam parses the optional ?source= (default log) of an endpoint
+// over records. On an unknown source, or runs (which has no what), it
+// writes a 400 and returns false.
+func sourceParam(w http.ResponseWriter, r *http.Request, what string) (string, bool) {
+	if !noRuns(w, r, what) {
+		return "", false
+	}
 	v := r.URL.Query().Get("source")
 	src, ok := record.ParseSource(v)
 	if !ok {
@@ -403,8 +411,33 @@ func sourceParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return src, ok
 }
 
+// querySourceParam parses the optional ?source= (default log) of an
+// endpoint over a query's source, runs included (query.ParseQuerySource).
+// On an unknown source it writes a 400 and returns false.
+func querySourceParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	v := r.URL.Query().Get("source")
+	src, ok := query.ParseQuerySource(v)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source %q", v))
+	}
+	return src, ok
+}
+
+// noRuns refuses ?source=runs on an endpoint that cannot serve runs: it
+// writes a 400 "runs has no <what>" and returns false.
+func noRuns(w http.ResponseWriter, r *http.Request, what string) bool {
+	if r.URL.Query().Get("source") == record.SourceRuns {
+		writeError(w, http.StatusBadRequest, record.SourceRuns+" has no "+what)
+		return false
+	}
+	return true
+}
+
+// getSchema answers the effective schema of ?source= within ?app=, with the
+// operators of each type. ReadOnly is true for runs, whose fields are fixed
+// and have no saved settings.
 func (s *server) getSchema(w http.ResponseWriter, r *http.Request) {
-	src, ok := sourceParam(w, r)
+	src, ok := querySourceParam(w, r)
 	if !ok {
 		return
 	}
@@ -418,16 +451,17 @@ func (s *server) getSchema(w http.ResponseWriter, r *http.Request) {
 		ops[t] = query.OpsFor(t)
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Schema schema.Schema            `json:"schema"`
-		Ops    map[schema.Type][]string `json:"ops"`
-	}{sch, ops})
+		Schema   schema.Schema            `json:"schema"`
+		Ops      map[schema.Type][]string `json:"ops"`
+		ReadOnly bool                     `json:"readOnly"`
+	}{sch, ops, src == record.SourceRuns})
 }
 
 // putSchema merges the body's fields, by path, into the app's saved
 // field settings for the source; other saved fields are kept. Field
 // settings apply to every kind of the source.
 func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
-	src, ok := sourceParam(w, r)
+	src, ok := sourceParam(w, r, "field settings")
 	if !ok {
 		return
 	}
@@ -515,7 +549,7 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 		}
 		format = f
 	}
-	src, ok := record.ParseSource(q.Source)
+	src, ok := query.ParseQuerySource(q.Source)
 	if !ok {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source %q", q.Source))
 		return
@@ -530,7 +564,9 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
+	if src == record.SourceRuns {
+		q.Focus = nil // runs list every run of the app, whatever the focus
+	} else if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -631,6 +667,9 @@ func (s *server) trace(w http.ResponseWriter, r *http.Request) {
 // range values. ?focus=<focus JSON> narrows the roots too, for a single app
 // (with none, the app's default focus: see focusFor).
 func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
+	if !noRuns(w, r, "traces") {
+		return
+	}
 	q := r.URL.Query()
 	name := q.Get("name")
 	if name == "" {
@@ -677,6 +716,9 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 // coloured, each sql field formatted and coloured, and each multiline field
 // that holds more than one line (text) as it is, for the page's row detail.
 func (s *server) record(w http.ResponseWriter, r *http.Request) {
+	if !noRuns(w, r, "records") {
+		return
+	}
 	seq, err := strconv.Atoi(r.URL.Query().Get("seq"))
 	if err != nil || seq < 1 {
 		writeError(w, http.StatusBadRequest, "seq must be a positive integer")
@@ -794,6 +836,9 @@ func contextItems(recs []record.Record) []contextItem {
 // 10 by default and at most 200): those of the record's run, or of its
 // service when it has no run id.
 func (s *server) context(w http.ResponseWriter, r *http.Request) {
+	if !noRuns(w, r, "context") {
+		return
+	}
 	q := r.URL.Query()
 	seq, err := strconv.Atoi(q.Get("seq"))
 	if err != nil || seq < 1 {
@@ -856,7 +901,7 @@ type listedJSON struct {
 // Store.Counts call per distinct effective focus. Hidden built-ins are
 // listed and not counted.
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
-	src, ok := sourceParam(w, r)
+	src, ok := querySourceParam(w, r)
 	if !ok {
 		return
 	}
@@ -894,7 +939,7 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	var groups []*countGroup
 	byKey := map[string]*countGroup{}
 	for _, l := range ls {
-		if fs, ok := record.ParseSource(l.Query.Source); !ok || fs != src {
+		if fs, ok := query.ParseQuerySource(l.Query.Source); !ok || fs != src {
 			continue
 		}
 		out = append(out, listedJSON{Listed: l})
@@ -907,7 +952,7 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		}
 		var eff *query.Focus
 		key := ""
-		if page != nil {
+		if page != nil && src != record.SourceRuns { // runs take no focus
 			// Favorites have no rule yet: the zero rule follows the page.
 			f := query.FocusRule{}.Apply(*page)
 			eff, key = &f, f.Key()
@@ -975,7 +1020,7 @@ func (s *server) readFavorite(w http.ResponseWriter, r *http.Request, app string
 		writeError(w, http.StatusBadRequest, favorites.ErrNeedApp.Error())
 		return body, false
 	}
-	src, ok := record.ParseSource(body.Query.Source)
+	src, ok := query.ParseQuerySource(body.Query.Source)
 	if !ok {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source %q", body.Query.Source))
 		return body, false

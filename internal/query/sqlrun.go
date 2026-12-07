@@ -25,6 +25,7 @@ type Backend interface {
 // groups and metrics; what is shown is built from the records rebuilt from
 // their raw lines. A non-nil rf narrows every statement to its records (its
 // Cond inside the relation); the caller resolved it for q.App, a single app.
+// A runs query (record.SourceRuns) never takes a focus: rf is ignored.
 func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time, rf *Resolved) (Result, error) {
 	if err := q.Validate(s); err != nil {
 		return Result{}, err
@@ -37,9 +38,12 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 	if src == "" {
 		src = s.Source
 	}
-	src, _ = record.ParseSource(src)
+	src, _ = ParseQuerySource(src)
+	if src == record.SourceRuns {
+		rf = nil
+	}
 
-	x := &sqlRun{ctx: ctx, b: b, s: s, q: q}
+	x := &sqlRun{ctx: ctx, b: b, s: s, q: q, runs: src == record.SourceRuns}
 	conds := x.where(from, to)
 	view := q.view()
 	switch view {
@@ -105,6 +109,9 @@ type sqlRun struct {
 	aggs           []int // per q.Aggregates, the value column (-1 for none)
 	order          int   // value column of the order metric (-1 for count/error_rate)
 	plot           int
+	// runs is true over loghorn.runs (record.SourceRuns): the range is an
+	// overlap test (rangeConds).
+	runs bool
 }
 
 // need adds a projected field and returns its index.
@@ -159,8 +166,26 @@ func (x *sqlRun) where(from, to time.Time) func() string {
 
 // rangeConds is the time range as conditions, its arguments added to x.args.
 // A record with no time is outside any range with a from, and inside one
-// with only a to.
+// with only a to. A run is in the range when it overlaps it: its last
+// time at or after from, its first at or before to; a run with no times is
+// in a range only when it has no from.
 func (x *sqlRun) rangeConds(from, to time.Time) []string {
+	if x.runs {
+		var conds []string
+		if !from.IsZero() {
+			conds = append(conds, "_time >= "+nsArg(from))
+			x.args = append(x.args, from.UnixNano())
+		}
+		if !to.IsZero() {
+			c := "_first <= " + nsArg(to)
+			if from.IsZero() {
+				c = "(_first IS NULL OR " + c + ")"
+			}
+			conds = append(conds, c)
+			x.args = append(x.args, to.UnixNano())
+		}
+		return conds
+	}
 	var conds []string
 	if from.IsZero() {
 		if !to.IsZero() {

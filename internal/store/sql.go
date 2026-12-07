@@ -71,7 +71,11 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) 
 	owner := map[string]int{}     // by id: the row whose view it is
 	for _, f := range valid {
 		src := sourceOf(f.Query)
-		row, ok := favoriteRow(f, schema.Schema{Source: src, Fields: fields[src]})
+		sch := schema.Schema{Source: src, Fields: fields[src]}
+		if src == record.SourceRuns {
+			sch.Fields = duckstore.RunsFields // loghorn.runs' columns
+		}
+		row, ok := favoriteRow(f, sch)
 		if !ok {
 			continue
 		}
@@ -180,10 +184,11 @@ func (s *Store) modelTables(favs []SQLFavorite) ([]duckstore.ModelTable, error) 
 	return out, nil
 }
 
-// sourceOf is q's source: record.SourceOtel or record.SourceLog.
+// sourceOf is q's source: record.SourceOtel, record.SourceRuns or
+// record.SourceLog.
 func sourceOf(q query.Query) string {
-	if src, ok := record.ParseSource(q.Source); ok && src == record.SourceOtel {
-		return record.SourceOtel
+	if src, ok := query.ParseQuerySource(q.Source); ok && src != record.SourceLog {
+		return src
 	}
 	return record.SourceLog
 }
@@ -202,8 +207,11 @@ func favoriteRow(f SQLFavorite, s schema.Schema) (duckstore.ModelFavorite, bool)
 		Table: "logs", RangeFrom: q.Range.From, RangeTo: q.Range.To, URL: f.URL,
 		Columns: q.Columns,
 	}
-	if sourceOf(q) == record.SourceOtel {
+	switch sourceOf(q) {
+	case record.SourceOtel:
 		row.Table = "spans"
+	case record.SourceRuns:
+		row.Table = "runs" // loghorn.runs; the source column reads runs
 	}
 	if row.RangeFrom == "" || row.RangeFrom == "this-run" {
 		row.RangeFrom = "all"
@@ -263,8 +271,10 @@ func (s *Store) warnOnce(key, msg string) {
 // column that is one of the first four (in any case), repeats one, or has no
 // column of its own (query.FieldIdent) is left out. Only a global favorite
 // with saved columns and a where_sql has a view; for any other it is "".
+// A runs favorite has none: its where_sql after FROM loghorn.runs WHERE
+// does the same.
 func favoriteView(f SQLFavorite, row duckstore.ModelFavorite) string {
-	if f.Scope != "global" || len(f.Query.Columns) == 0 || row.WhereSQL == "" {
+	if f.Scope != "global" || len(f.Query.Columns) == 0 || row.WhereSQL == "" || sourceOf(f.Query) == record.SourceRuns {
 		return ""
 	}
 	cols := []string{"seq", `"time"`, "app_key", `"service.instance.id"`}

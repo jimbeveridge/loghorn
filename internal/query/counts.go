@@ -39,9 +39,12 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 	if src == "" {
 		src = s.Source
 	}
-	src, _ = record.ParseSource(src)
+	src, _ = ParseQuerySource(src)
+	if src == record.SourceRuns {
+		rf = nil // runs resolve no focus
+	}
 
-	x := &sqlRun{ctx: ctx, b: b, s: s}
+	x := &sqlRun{ctx: ctx, b: b, s: s, runs: src == record.SourceRuns}
 	var sel []string
 	var at []int // out index of each select column
 	for i, sp := range specs {

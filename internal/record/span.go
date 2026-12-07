@@ -22,6 +22,17 @@ func (r Record) SourceOrLog() string {
 	return r.Source
 }
 
+// SourceRuns is the source of a query over loghorn.runs, one row per run
+// (query.ParseQuerySource). No record has it: ParseSource refuses it, so it
+// never names field settings, an ingest path or a stored record's source.
+const SourceRuns = "runs"
+
+// RunsJSONSQL is the SQL of a loghorn.runs row as its JSON object's text,
+// over the view's column names: every column, NULL as null, times as
+// RFC 3339 UTC strings. It is what a runs query's search matches (RunSQL's
+// _text, ToSQL's search) and what a runs row is rebuilt from.
+const RunsJSONSQL = `CAST(json_object('key', key, 'app_key', app_key, 'service', service, 'env', env, 'host', host, 'repo', repo, 'branch', branch, 'commit', "commit", 'pid', pid, 'first_time', strftime(timezone('UTC', first_time), '%Y-%m-%dT%H:%M:%S.%fZ'), 'last_time', strftime(timezone('UTC', last_time), '%Y-%m-%dT%H:%M:%S.%fZ'), 'duration_ms', duration_ms, 'records', records, 'instances', instances) AS VARCHAR)`
+
 // ParseSource validates a source value; "" means SourceLog.
 func ParseSource(s string) (string, bool) {
 	switch s {

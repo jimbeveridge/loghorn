@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -389,8 +390,12 @@ func sortedCounts(m map[string]int) []Count {
 
 // Schema is the inferred schema of source's records (every kind) within
 // app ("" or "*": every app), exactly as FromTallies gives it for DuckDB's
-// tallies, cached until the data changes.
+// tallies, cached until the data changes. The runs source's schema is
+// fixed: loghorn.runs' columns (duckstore.RunsFields), with no tallies.
 func (s *Store) Schema(app, source string) (schema.Schema, error) {
+	if source == record.SourceRuns {
+		return schema.Schema{Source: record.SourceRuns, Fields: slices.Clone(duckstore.RunsFields)}, nil
+	}
 	defer s.read()()
 	k := [2]string{app, source}
 	v := s.e.Version()
@@ -419,12 +424,15 @@ func (s *Store) Schema(app, source string) (schema.Schema, error) {
 // Its statements (counts, then the page or groups) run in one read-only
 // transaction, so records written meanwhile don't make them disagree.
 // q.Focus narrows them when q.App is a single app: it is resolved through
-// the index in the same transaction, as of now (see focusOf).
+// the index in the same transaction, as of now (see focusOf). A runs query
+// (record.SourceRuns) lists every run of its app: its focus is ignored.
 func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now time.Time) (res query.Result, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 		var rf *query.Resolved
-		if f, ok := focusOf(q.Focus, q.App); ok {
+		if q.Source == record.SourceRuns {
+			q.Focus = nil
+		} else if f, ok := focusOf(q.Focus, q.App); ok {
 			if rf, err = resolveFocus(ctx, conn, f, now); err != nil {
 				return err
 			}
@@ -438,12 +446,12 @@ func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now
 
 // Counts answers query.Counts over the store with the effective schema sch:
 // one statement, in a read-only transaction like Query's. f, when its App
-// is a single app, narrows every spec to its focus.
+// is a single app, narrows every spec to its focus; runs ignore it.
 func (s *Store) Counts(ctx context.Context, sch schema.Schema, source string, specs []query.CountSpec, from, to time.Time, f *query.Focus) (res []query.CountResult, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 		var rf *query.Resolved
-		if f != nil {
+		if f != nil && source != record.SourceRuns {
 			if ff, ok := focusOf(f, f.App); ok {
 				if rf, err = resolveFocus(ctx, conn, ff, s.now()); err != nil {
 					return err

@@ -1,6 +1,12 @@
 package duckstore
 
-import "github.com/jimbeveridge/loghorn/internal/schema"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/schema"
+)
 
 // RunsFields are the fields of the runs source: loghorn.runs's columns, in
 // order. They are fixed, not inferred.
@@ -47,6 +53,35 @@ FROM (
   )
   GROUP BY run_key, app_key, service, env, host, repo, branch
 )`
+
+// runsRelation is loghorn.runs (runsSelect) with all_records' columns, as
+// Relation reads them for the runs source: _id numbers the rows in the
+// order (last_time NULLS FIRST, key, app_key, then the lane's facets NULLS
+// FIRST), stable within one statement; _time is last_time and _first
+// first_time (TIMESTAMP_NS, UTC); _raw and attributes are the row as its
+// JSON object (record.RunsJSONSQL).
+const runsRelation = `SELECT row_number() OVER (ORDER BY last_time ASC NULLS FIRST, key ASC, app_key ASC, service ASC NULLS FIRST, env ASC NULLS FIRST, host ASC NULLS FIRST, repo ASC NULLS FIRST, branch ASC NULLS FIRST) AS _id,
+  CAST(timezone('UTC', last_time) AS TIMESTAMP_NS) AS _time, false AS _time_inherited, app_key AS _app_key, '` + record.SourceRuns + `' AS _source,
+  encode(_j) AS _raw, CAST(_j AS JSON) AS attributes, CAST(timezone('UTC', first_time) AS TIMESTAMP_NS) AS _first
+FROM (SELECT *, ` + record.RunsJSONSQL + ` AS _j FROM (` + runsSelect + `))`
+
+// runsRecord is the record a runs row (its JSON object, raw) stands for:
+// its columns as Fields, NULL left out, numbers as json.Number and times
+// as their RFC 3339 text.
+func runsRecord(raw string) record.Record {
+	f := map[string]any{}
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.UseNumber()
+	var m map[string]any
+	if d.Decode(&m) == nil {
+		for k, v := range m {
+			if v != nil {
+				f[k] = v
+			}
+		}
+	}
+	return record.Record{Source: record.SourceRuns, Fields: f, Raw: []byte(raw)}
+}
 
 // runsView is loghorn.runs (runsSelect).
 const runsView = `CREATE VIEW memory.loghorn.runs AS
