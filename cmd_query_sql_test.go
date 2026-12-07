@@ -1,13 +1,20 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/favorites"
+	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/web"
 )
 
 // sqlSocket serves the pino fixture on a fresh socket and returns its path.
@@ -100,6 +107,8 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		"printed in UTC",
 		`"span.kind"`,
 		"attributes",
+		"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields",
+		"loghorn.attr(attributes,", "Investigating an incident", `"service.name"`,
 	} {
 		if !strings.Contains(queryUsage, want) {
 			t.Errorf("help lacks %q", want)
@@ -130,5 +139,75 @@ func TestQuerySQLFavorites(t *testing.T) {
 	r := runCLI(t, opts{sql: "SELECT count(*) AS n FROM loghorn.favorites WHERE id = 'kind_server'"}, nil, path)
 	if r.code != 0 || r.stdout != "n\n1\n" || r.stderr != "" {
 		t.Fatalf("exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// helpExamples are the SQL statements queryUsage teaches: each -sql '...'
+// one-liner (its '\” quoting undone) and each -sql @- heredoc block.
+func helpExamples(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	lines := strings.Split(queryUsage, "\n")
+	for i := 0; i < len(lines); i++ {
+		l := strings.TrimSpace(lines[i])
+		switch {
+		case strings.HasPrefix(l, "loghorn query -sql '") && strings.HasSuffix(l, "'"):
+			q := strings.TrimSuffix(strings.TrimPrefix(l, "loghorn query -sql '"), "'")
+			out = append(out, strings.ReplaceAll(q, `'\''`, "'"))
+		case strings.HasPrefix(l, "loghorn query -sql @- <<'SQL'"):
+			var b []string
+			for i++; i < len(lines) && strings.TrimSpace(lines[i]) != "SQL"; i++ {
+				b = append(b, lines[i])
+			}
+			out = append(out, strings.Join(b, "\n"))
+		}
+	}
+	return out
+}
+
+func TestQueryUsageExamplesRun(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	base := t.TempDir()
+	book := &favorites.Book{Base: base}
+	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Slow cart", Query: query.Query{
+		Source: record.SourceOtel, Columns: []string{"http.route", "duration_ms"},
+		Filters: []query.Filter{{Field: "duration_ms", Op: ">", Values: []string{"500"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(store.ModeLive)
+	at := time.Now().Add(-10 * time.Minute)
+	for i, kind := range []string{"server", "client", "server"} {
+		t0 := at.Add(time.Duration(i) * time.Second)
+		line := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"op%d","kind":%q,"start":%q,"end":%q,"duration_ms":%d,"service.name":"shop-api","service.instance.id":"i1","attributes":{"http.route":"/cart"}}`,
+			i+1, i+1, i, kind, t0.Format(time.RFC3339Nano), t0.Add(time.Second).Format(time.RFC3339Nano), 700+i)
+		r, ok := record.NormalizeSpan([]byte(line))
+		if !ok {
+			t.Fatalf("bad span %s", line)
+		}
+		st.Add(r, time.Time{})
+	}
+	st.Flush()
+	now := time.Now()
+	h := web.New(web.Options{Store: st, ConfigBase: base, Now: func() time.Time { return now }, PID: 4001, Port: 5001, Started: now})
+	path := sockPath(t)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+
+	ex := helpExamples(t)
+	if len(ex) < 8 {
+		t.Fatalf("found only %d examples in the help", len(ex))
+	}
+	for _, q := range ex {
+		if r := runCLI(t, opts{sql: "@-"}, strings.NewReader(q), path); r.code != 0 {
+			t.Errorf("exit %d for\n%s\nstderr %q", r.code, q, r.stderr)
+		}
+	}
+	if r := runCLI(t, opts{sql: `SELECT count(*) AS n FROM favorites.slow_cart`}, nil, path); r.stdout != "n\n3\n" {
+		t.Errorf("slow_cart view: %q %q", r.stdout, r.stderr)
 	}
 }

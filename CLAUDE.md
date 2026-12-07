@@ -35,6 +35,10 @@
 - `topHelp` in `dispatch.go` is copied into README.md between the
   `<!-- loghorn help -->` markers; `TestReadmeUsageMatchesHelp` keeps them
   equal, so edit both.
+- `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*")`); favorite
+  views are applied after the model's core DDL, one by one, so a bad one is
+  skipped; `where_sql` and the views are compiled against the model's own
+  schema (`WithFixed`, every app).
 - Clients find serve only through its socket (`sock.DefaultPath()`:
   `$LOGHORN_SOCKET`, else `/tmp/loghorn.sock`) and ask `/api/session` for its
   ports. Never assume 4380/4318 in a client.

@@ -65,9 +65,55 @@ it; -focus run=all reads every workspace.
 
 The join covers instance rows only; 'loghorn query -focus … -to-sql URL' prints
 the exact filter for a focus.
+loghorn.favorites lists every favorite (id, name, description, scope, app_key,
+source, where_sql, range_from, range_to, columns, url): source is the table to
+query and where_sql the favorite's filter over it, ready to paste (NULL when
+it cannot be written for every app). favorites."<id>" is a view of each global
+favorite with saved columns, its source filtered and cut to those columns; it
+has no range and no focus, so add WHERE "time" …. loghorn.fields counts each
+field path per arrival day, with its SQL name and type. loghorn.attr(attributes,
+'key') reads a flat dotted key of attributes. attributes->>'$.a.b' reads the
+nested form, which is not stored, and service.name unquoted is table service:
+write "service.name".
+Investigating an incident: find the favorite, count by minute, break down,
+compare with a baseline, then read samples.
+1. Which favorites are there, and what do they select?
+  loghorn query -sql 'SELECT id, name, source, where_sql FROM loghorn.favorites'
+2. The rate of what kind_server selects (its where_sql, pasted), per minute:
+  loghorn query -sql @- <<'SQL'
+  SELECT time_bucket(INTERVAL 1 MINUTE, "time") AS minute, count(*) AS n FROM spans
+  WHERE "time" >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY minute
+  SQL
+3. Which fields can break it down, then the breakdown:
+  loghorn query -sql @- <<'SQL'
+  SELECT path, sum(n) AS n FROM loghorn.fields WHERE source = 'spans' GROUP BY ALL ORDER BY n DESC LIMIT 20
+  SQL
+  loghorn query -sql @- <<'SQL'
+  SELECT "http.route", count(*) AS n, avg(duration_ms) AS avg_ms FROM spans
+  WHERE "time" >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY n DESC
+  SQL
+4. The same breakdown for the hour a day earlier, as a baseline:
+  loghorn query -sql @- <<'SQL'
+  SELECT "http.route", count(*) AS n, avg(duration_ms) AS avg_ms FROM spans
+  WHERE "time" >= now() - INTERVAL 25 HOUR AND "time" < now() - INTERVAL 24 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY n DESC
+  SQL
+5. The slowest samples of the hour:
+  loghorn query -sql @- <<'SQL'
+  SELECT "time", trace_id, "http.route", duration_ms, message FROM spans
+  WHERE "time" >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
+  SQL
+6. A favorite view (here favorites.slow_cart), narrowed to the latest run of a
+worktree by joining loghorn.instances on "service.instance.id" (the join
+covers instance rows only, as above):
+  loghorn query -sql @- <<'SQL'
+  SELECT f."time", f."http.route", f.duration_ms FROM favorites.slow_cart f
+  WHERE f."time" >= now() - INTERVAL 1 DAY
+    AND f."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' AND run_key = (SELECT run_key FROM loghorn.instances WHERE branch = 'fix-bids' ORDER BY last_time DESC LIMIT 1))
+  ORDER BY f.duration_ms DESC
+  SQL
 SQL string literals take single quotes, so pass such SQL on stdin:
   loghorn query -sql @- <<'SQL'
-  SELECT "time", message FROM logs WHERE level = 'error' ORDER BY seq DESC LIMIT 20
+  SELECT "time", message FROM logs WHERE severity = 'ERROR' ORDER BY seq DESC LIMIT 20
   SQL
 `
 

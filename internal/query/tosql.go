@@ -50,6 +50,13 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
 --   Table loghorn.instances indexes the instances, launches and groups of
 --   records by their identity.
+--   Table loghorn.favorites lists the favorites (id, name, source, where_sql,
+--   columns, url); favorites."<id>" is a view of each global favorite with
+--   saved columns, with no range and no focus. Table loghorn.fields counts
+--   the field paths per arrival day. loghorn.attr(attributes, 'a.b') reads
+--   a flat dotted key of attributes; attributes->>'$.a.b' reads the nested
+--   form, which is not stored, and an unquoted service.name is table service:
+--   write "service.name".
 `
 
 // percentileNote explains the pNN expression.
