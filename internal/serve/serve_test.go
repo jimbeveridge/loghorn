@@ -255,6 +255,113 @@ func TestGRPCPortInUse(t *testing.T) {
 	start(t, o)
 }
 
+// skipNoIPv6 skips the test when this machine cannot listen on [::1].
+func skipNoIPv6(t *testing.T) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	ln.Close()
+}
+
+func postV6(port int) (int, error) {
+	b, err := proto.Marshal(otlpLogReq("", "over ipv6"))
+	if err != nil {
+		return 0, err
+	}
+	u := "http://" + net.JoinHostPort("::1", strconv.Itoa(port)) + "/v1/logs"
+	resp, err := http.Post(u, "application/x-protobuf", bytes.NewReader(b))
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+func TestServeListensOnIPv6Loopback(t *testing.T) {
+	skipNoIPv6(t)
+	s := start(t, testOpts(t))
+	sess := s.Session()
+	if code, err := postV6(sess.OTLPPort); err != nil || code != 200 {
+		t.Fatalf("POST to [::1]: %d, %v", code, err)
+	}
+	waitFor(t, "the IPv6 record", func() bool { return strings.Contains(stored(s), "over ipv6") })
+	cc, err := grpc.NewClient(net.JoinHostPort("::1", strconv.Itoa(sess.OTLPGRPCPort)),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cc.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := collogspb.NewLogsServiceClient(cc).Export(ctx, otlpLogReq("", "grpc over ipv6")); err != nil {
+		t.Fatalf("gRPC to [::1]: %v", err)
+	}
+	waitFor(t, "the IPv6 gRPC record", func() bool { return strings.Contains(stored(s), "grpc over ipv6") })
+	if sess.OTLPEndpoint() != fmt.Sprintf("http://127.0.0.1:%d", sess.OTLPPort) {
+		t.Fatalf("advertised endpoint = %s", sess.OTLPEndpoint())
+	}
+	// Close frees the ::1 ports too.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []int{sess.OTLPPort, sess.OTLPGRPCPort} {
+		ln, err := net.Listen("tcp", net.JoinHostPort("::1", strconv.Itoa(p)))
+		if err != nil {
+			t.Fatalf("[::1]:%d still bound after Close: %v", p, err)
+		}
+		ln.Close()
+	}
+}
+
+func TestServeStartsWhenIPv6PortTaken(t *testing.T) {
+	skipNoIPv6(t)
+	var s *Server
+	var o Options
+	var blockers []net.Listener
+	t.Cleanup(func() {
+		for _, b := range blockers {
+			b.Close()
+		}
+	})
+	// Take a port on ::1 only; retry in the unlikely case 127.0.0.1 has it.
+	for i := 0; i < 20 && s == nil; i++ {
+		b, err := net.Listen("tcp", "[::1]:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		blockers = append(blockers, b)
+		o = testOpts(t)
+		o.OTLPPort = b.Addr().(*net.TCPAddr).Port
+		s, err = Start(o)
+		var pe *PortError
+		if errors.As(err, &pe) {
+			s = nil
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s == nil {
+		t.Skip("could not find a port free on 127.0.0.1 and taken on ::1")
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := grpcExport(s.Session().OTLPGRPCPort, "", "v4 still works"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the IPv4 record", func() bool { return strings.Contains(stored(s), "v4 still works") })
+	log := o.Log.(*syncBuf).String()
+	want := fmt.Sprintf("not listening on [::1]:%d for otlp-http", o.OTLPPort)
+	if !strings.Contains(log, want) {
+		t.Fatalf("log = %q; want it to contain %q", log, want)
+	}
+	if n := strings.Count(log, "not listening on"); n != 1 {
+		t.Fatalf("%d 'not listening' lines, want 1: %q", n, log)
+	}
+}
+
 func TestServeLogsWrongTransport(t *testing.T) {
 	o := testOpts(t)
 	s := start(t, o)

@@ -133,7 +133,10 @@ service:
 loghorn serve
 ```
 
-`serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`,
+`serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`
+(and on `[::1]` at the same ports when IPv6 loopback is available, so an SDK that
+resolves `localhost` to `::1` first still connects; if `[::1]` can't be opened, serve
+says so on its log and runs on IPv4 alone),
 serves the web explorer on `127.0.0.1:4380`, and listens on the unix socket
 `/tmp/loghorn.sock`, where every other command finds it. It keeps its data in a
 per-user folder (see *Where data lives*), not in the current directory, and stops

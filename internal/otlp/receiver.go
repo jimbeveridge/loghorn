@@ -106,13 +106,16 @@ func (r *Receiver) hintWrongTransport() {
 	r.wrongTransport()
 }
 
-// Serve starts serving on ln in a goroutine.
-func (r *Receiver) Serve(ln net.Listener) {
+// Serve starts serving on each of lns, from one http.Server, in goroutines.
+// Drain shuts the server down, which closes every listener.
+func (r *Receiver) Serve(lns ...net.Listener) {
 	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
 	r.mu.Lock()
 	r.srv = srv
 	r.mu.Unlock()
-	go func() { _ = srv.Serve(ln) }()
+	for _, ln := range lns {
+		go func() { _ = srv.Serve(ln) }()
+	}
 }
 
 // Drain blocks until no request has been in flight or started for idle
@@ -231,7 +234,7 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	port := listenerPort(req)
-	if port == "" || (req.Host != "127.0.0.1:"+port && req.Host != "localhost:"+port) {
+	if port == "" || (req.Host != "127.0.0.1:"+port && req.Host != "localhost:"+port && req.Host != "[::1]:"+port) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
 		return
 	}

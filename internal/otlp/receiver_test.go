@@ -386,6 +386,25 @@ func TestForeignHostAndOriginRefused(t *testing.T) {
 	}
 }
 
+func TestIPv6LoopbackHostAccepted(t *testing.T) {
+	srv, s, _ := newServer(t)
+	port := srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":")+1:]
+	b := mustProto(t, twoRecords())
+	resp, _ := post(t, srv.URL+"/v1/logs", ctProto, b, map[string]string{"Host": "[::1]:" + port})
+	if resp.StatusCode != 200 {
+		t.Errorf("[::1] host: %d", resp.StatusCode)
+	}
+	for _, h := range []string{"[::2]:" + port, "[::1]:1", "[::1]", "::1:" + port} {
+		resp, _ = post(t, srv.URL+"/v1/logs", ctProto, b, map[string]string{"Host": h})
+		if resp.StatusCode != 403 {
+			t.Errorf("host %q: %d, want 403", h, resp.StatusCode)
+		}
+	}
+	if s.count() != 2 {
+		t.Fatalf("delivered %d, want only the [::1] request's 2", s.count())
+	}
+}
+
 // startReal serves a receiver on a real listener and returns its log sink,
 // span sink and base URL (http://127.0.0.1:<port>).
 func startReal(t *testing.T) (*Receiver, *sink, *sink, string) {

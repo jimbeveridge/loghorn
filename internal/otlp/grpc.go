@@ -13,14 +13,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ServeGRPC starts an OTLP/gRPC server on ln in a goroutine. It may be called
-// with or without Serve; Drain stops both.
+// ServeGRPC starts one OTLP/gRPC server on each of lns, in goroutines. It may
+// be called with or without Serve; Drain stops both and closes every listener.
 //
 // There is no :authority or Origin check as on the HTTP side: the listener is
 // loopback-only, and a browser cannot speak gRPC to it (it cannot send the
 // HTTP/2 prior-knowledge preface or the required trailers), so the DNS
 // rebinding and cross-origin attacks the HTTP guard stops do not apply.
-func (r *Receiver) ServeGRPC(ln net.Listener) {
+func (r *Receiver) ServeGRPC(lns ...net.Listener) {
 	srv := grpc.NewServer(
 		grpc.MaxRecvMsgSize(MaxBody),
 		grpc.UnaryInterceptor(r.interceptor),
@@ -31,7 +31,9 @@ func (r *Receiver) ServeGRPC(ln net.Listener) {
 	r.mu.Lock()
 	r.gsrv = srv
 	r.mu.Unlock()
-	go func() { _ = srv.Serve(ln) }()
+	for _, ln := range lns {
+		go func() { _ = srv.Serve(ln) }()
+	}
 }
 
 // interceptor counts every call as in flight, so Drain waits for it.

@@ -205,8 +205,15 @@ func Start(o Options) (*Server, error) {
 	s.webSrv = &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = s.webSrv.Serve(webLn) }()
 	s.serveSocket(sockLn)
-	s.rcv.Serve(otlpLn)
-	s.rcv.ServeGRPC(grpcLn)
+	otlpLns, grpcLns := []net.Listener{otlpLn}, []net.Listener{grpcLn}
+	if ln := s.listenV6(otlpPort, "otlp-http"); ln != nil {
+		otlpLns = append(otlpLns, ln)
+	}
+	if ln := s.listenV6(grpcPort, "otlp-grpc"); ln != nil {
+		grpcLns = append(grpcLns, ln)
+	}
+	s.rcv.Serve(otlpLns...)
+	s.rcv.ServeGRPC(grpcLns...)
 
 	s.wg.Add(1)
 	go s.background()
@@ -214,6 +221,20 @@ func Start(o Options) (*Server, error) {
 }
 
 func addr(port int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) }
+
+// listenV6 opens [::1]:port, the IPv6 twin of an OTLP port already bound on
+// 127.0.0.1, so an SDK that resolves localhost to ::1 first reaches serve. It
+// is best effort: when it fails (IPv6 off, or the port taken on ::1) serve
+// says so once and runs on IPv4 alone. It returns nil then.
+func (s *Server) listenV6(port int, which string) net.Listener {
+	a := net.JoinHostPort("::1", strconv.Itoa(port))
+	ln, err := net.Listen("tcp", a)
+	if err != nil {
+		s.logf("not listening on %s for %s (IPv4 only): %v", a, which, err)
+		return nil
+	}
+	return ln
+}
 
 // Session describes this serve as /api/session reports it.
 func (s *Server) Session() sock.Session { return s.session }
