@@ -418,7 +418,14 @@ a path after the title, `<app> › <workspace> › <run>`, and each segment pick
 part. The run segment picks which runs of the app to read: all runs (the default; the
 time range does the narrowing), This run (the latest run of each service, and any run
 overlapping it, shown with its start: "This run · since 18:39"), or one run or commit;
-✕ beside a picked run goes back to all runs.
+✕ beside a picked run goes back to all runs. The **App | Tests** switch after the path
+picks the scope: App (the default) hides the records of test processes (any process
+with a `test.*` attribute, such as `test.case.name`), in Spans, Logs and Runs alike;
+Tests shows only theirs. A test process's run is its test run when it names one: the
+first of `cicd.pipeline.run.id`, `test.run.id`, `test.run_id` and `loghorn.run.id`
+it carries, so every process of one `go test ./...` is one run, `test:<id>`. The
+switch is part of the focus (`tests=only` in the URL, `-focus tests=only` for
+`query`).
 Together they make the **focus**. The first time the page opens it picks the most
 recently active workspace; after that it remembers each app's focus.
 
@@ -569,7 +576,9 @@ loghorn query '/?q=…'                            # no host: the running serve,
   and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
   `loghorn.runs` lists every run, one row per run and lane, with its commit, times and
   record count; its `key` is what `-focus run=` takes, and `is_test` is true when one of
-  its records has a `test.*` (or `otel.resource.test.*`) key:
+  its records has a `test.*` (or `otel.resource.test.*`) key. A test run's key is
+  `test:<id>`; `test_run_key` is that on every row (else the row's key), so grouping by
+  it collapses one test invocation or one `loghorn run` to a row:
   `loghorn query -sql 'SELECT key, service, "commit", first_time, records FROM loghorn.runs WHERE NOT is_test ORDER BY last_time DESC LIMIT 10'`,
   then `loghorn query -focus run=<key> '/?q={"app":"shop","source":"otel","range":{"from":"all"}}'` for that run's spans.
   `loghorn help query` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than

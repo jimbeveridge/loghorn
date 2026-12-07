@@ -25,7 +25,12 @@ type Backend interface {
 // groups and metrics; what is shown is built from the records rebuilt from
 // their raw lines. A non-nil rf narrows every statement to its records (its
 // Cond inside the relation); the caller resolved it for q.App, a single app.
-// A runs query (record.SourceRuns) never takes a focus: rf is ignored.
+// A runs query (record.SourceRuns) never resolves a focus: rf is ignored,
+// and only q.Focus's Tests scope narrows it (Focus.RunsCond).
+// runsTestColumn is the runs relation's is_test column (duckstore's
+// runsRelation), which a runs query's Tests scope tests.
+const runsTestColumn = "_test"
+
 func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time, rf *Resolved) (Result, error) {
 	if err := q.Validate(s); err != nil {
 		return Result{}, err
@@ -63,6 +68,9 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 		}
 	}
 	cond, condArgs := rf.bound()
+	if x.runs {
+		cond = q.Focus.RunsCond(runsTestColumn)
+	}
 	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "
 	x.args = append(args, x.args...)

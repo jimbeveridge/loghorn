@@ -94,14 +94,20 @@ func modelTable(source string) string {
 	return "logs"
 }
 
+// runKeySQL is the key of an _instances row's run, as
+// query.InstanceRow.RunKey computes it: "run:" and its run attribute's
+// value when it has one, else "test:" and its test run when it is a test
+// row with one, else its own key.
+const runKeySQL = `CASE WHEN run_value IS NOT NULL THEN 'run:' || run_value WHEN test AND test_run IS NOT NULL THEN 'test:' || test_run ELSE key END`
+
 // instancesView is loghorn.instances: the instance index as the model shows
-// it, times as TIMESTAMPTZ, run_key the key of the instance's run (its run
-// attribute's value when it has one, else its own key) and test whether
-// any of its records is a test record.
+// it, times as TIMESTAMPTZ, run_key the key of the instance's run
+// (runKeySQL), test whether any of its records is a test record and
+// test_run its test run's id.
 const instancesView = `CREATE VIEW memory.loghorn.instances AS
-SELECT kind, key, coalesce('run:' || run_value, key) AS run_key, app_key, host, repo, branch, env, service, "commit", pid, day,
+SELECT kind, key, ` + runKeySQL + ` AS run_key, app_key, host, repo, branch, env, service, "commit", pid, day,
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
-  first_id, last_id, n, test
+  first_id, last_id, n, test, test_run
 FROM ` + sessionSchema + `all_instances`
 
 // attrMacro is loghorn.attr(j, key): the string at the flat key of the JSON

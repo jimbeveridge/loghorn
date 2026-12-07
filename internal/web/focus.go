@@ -197,7 +197,7 @@ func focusURL(app string, f query.Focus) string {
 	for _, fc := range query.Facets {
 		keys = append(keys, string(fc))
 	}
-	keys = append(keys, "run", "at")
+	keys = append(keys, "run", "tests", "at")
 	for _, k := range keys {
 		if v.Has(k) {
 			b.WriteString("&" + k + "=" + url.QueryEscape(v.Get(k)))

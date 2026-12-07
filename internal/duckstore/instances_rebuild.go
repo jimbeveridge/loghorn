@@ -17,8 +17,8 @@ import (
 // file's _instances was built with.
 const instancesConfigKey = "instances_config"
 
-// instancesConfig names what the index's rows mean: "instances 3", then a
-// line "<app>=<attr>" per app with a run attribute, sorted. The 3 is bumped
+// instancesConfig names what the index's rows mean: "instances 4", then a
+// line "<app>=<attr>" per app with a run attribute, sorted. The 4 is bumped
 // whenever the index's meaning changes, so every file is rebuilt once.
 func instancesConfig(runAttrs map[string]string) string {
 	var lines []string
@@ -28,7 +28,7 @@ func instancesConfig(runAttrs map[string]string) string {
 		}
 	}
 	sort.Strings(lines)
-	s := "instances 3"
+	s := "instances 4"
 	for _, l := range lines {
 		s += "\n" + l
 	}
@@ -140,7 +140,8 @@ func groupKeySQL(app, host, repo, branch, env, service, commit, day string) stri
 // record.Identity reads them. One limit: a pid's records are ordered by
 // _time (untimed last), where the live indexer takes them in arrival order,
 // so untimed or out-of-order pid records can split into sessions
-// differently. test is isTestRecord over the record's attributes keys.
+// differently. test is isTestRecord over the record's attributes keys, and
+// test_run testRunOf (NULL for a group).
 func (e *Engine) rebuildSQL(src string) string {
 	var paths []string
 	idx := map[string]int{} // attr -> 1-based index of its resource path in j
@@ -159,6 +160,11 @@ func (e *Engine) rebuildSQL(src string) string {
 	}
 	host, repo, branch, commit := identity(record.AttrHost), identity(record.AttrRepo), identity(record.AttrBranch), identity(record.AttrCommit)
 	runID := identity(record.RunIDField)
+	testRuns := make([]string, len(testRunAttrs))
+	for i, a := range testRunAttrs {
+		testRuns[i] = identity(a)
+	}
+	testRun := "coalesce(" + strings.Join(testRuns, ", ") + ")"
 	apps := make([]string, 0, len(e.ix.runAttrs))
 	for app, attr := range e.ix.runAttrs {
 		if attr != "" {
@@ -190,7 +196,7 @@ func (e *Engine) rebuildSQL(src string) string {
 	FROM (` + src + `)
 ), f AS (
 	SELECT _id, _time, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,
-		` + commit + ` AS "commit", ` + runID + ` AS run_id, ` + runValue + ` AS run_value
+		` + commit + ` AS "commit", ` + runID + ` AS run_id, ` + runValue + ` AS run_value, ` + testRun + ` AS test_run
 	FROM r
 ), k AS (
 	SELECT *, CASE WHEN inst IS NOT NULL THEN '` + record.IndexInstance + `' WHEN pid IS NOT NULL THEN '` + record.IndexPid + `'
@@ -212,16 +218,17 @@ func (e *Engine) rebuildSQL(src string) string {
 	SELECT kind, CASE kind WHEN '` + record.IndexInstance + `' THEN inst WHEN '` + record.IndexLaunch + `' THEN 'launch:' || run_id || chr(31) || app || chr(31) || coalesce(service, '')
 		ELSE ` + groupKey + ` END AS key,
 		` + facets + `, CAST(NULL AS BIGINT) AS pid,
-		CASE WHEN kind <> '` + record.IndexGroup + `' THEN run_value END AS run_value, day
+		CASE WHEN kind <> '` + record.IndexGroup + `' THEN run_value END AS run_value, day,
+		CASE WHEN kind <> '` + record.IndexGroup + `' THEN test_run END AS test_run
 	FROM g
 	UNION ALL
 	SELECT kind, 'pid:' || coalesce(host, '') || ':' || coalesce(service, '') || ':' || CAST(pid AS VARCHAR) || ':'
 		|| CAST(min(_id) OVER (` + pidWin + `, sess) AS VARCHAR) AS key,
-		` + facets + `, pid, run_value, CAST(NULL AS INTEGER) AS day
+		` + facets + `, pid, run_value, CAST(NULL AS INTEGER) AS day, test_run
 	FROM sessions
 )
 SELECT kind, key, ` + first("nullif(app, '')") + `, ` + first("host") + `, ` + first("repo") + `, ` + first("branch") + `,
 	` + first("env") + `, ` + first("service") + `, ` + first(`"commit"`) + `, ` + first("pid") + `, ` + first("run_value") + `,
-	` + first("day") + `, min(_time), max(_time), min(_id), max(_id), count(*), bool_or(test)
+	` + first("day") + `, min(_time), max(_time), min(_id), max(_id), count(*), bool_or(test), ` + first("test_run") + `
 FROM keyed GROUP BY kind, key`
 }

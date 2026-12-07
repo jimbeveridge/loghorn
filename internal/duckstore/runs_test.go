@@ -25,7 +25,7 @@ func TestRunsViewColumns(t *testing.T) {
 			got = append(got, n+" "+strings.Replace(ty, "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ", 1))
 		}
 		want := "key VARCHAR|app_key VARCHAR|service VARCHAR|env VARCHAR|host VARCHAR|repo VARCHAR|branch VARCHAR|commit VARCHAR|" +
-			"pid BIGINT|first_time TIMESTAMPTZ|last_time TIMESTAMPTZ|duration_ms DOUBLE|records BIGINT|instances BIGINT|is_test BOOLEAN"
+			"pid BIGINT|first_time TIMESTAMPTZ|last_time TIMESTAMPTZ|duration_ms DOUBLE|records BIGINT|instances BIGINT|is_test BOOLEAN|test_run VARCHAR|test_run_key VARCHAR"
 		if strings.Join(got, "|") != want {
 			t.Fatalf("loghorn.runs columns\n got %s\nwant %s", strings.Join(got, "|"), want)
 		}

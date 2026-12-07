@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // rowQuerier runs a read query: the engine, or one read-only connection.
@@ -46,11 +47,19 @@ func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Ti
 }
 
 // focusWhere is the WHERE clause (and its arguments) on all_instances that
-// keeps f's app, its constraints (NULL as IS NULL) and the rows that started
-// at or before at (or have no time). Values are always bound.
+// keeps f's app, its Tests scope (as query's matching: test rows of a
+// process or launch under TestsOnly, every other row otherwise), its
+// constraints (NULL as IS NULL) and the rows that started at or before at
+// (or have no time). Values are always bound.
 func focusWhere(f query.Focus, at time.Time) (string, []any) {
 	where := []string{"app_key = ?"}
 	args := []any{f.App}
+	testRow := "(coalesce(test, false) AND kind <> '" + record.IndexGroup + "')"
+	if f.Tests == query.TestsOnly {
+		where = append(where, testRow)
+	} else {
+		where = append(where, "NOT "+testRow)
+	}
 	for _, fc := range query.Facets {
 		v, ok := f.Constraints[fc]
 		if !ok {
@@ -80,7 +89,7 @@ func asOf(f query.Focus, now time.Time) time.Time {
 func focusRows(ctx context.Context, db rowQuerier, f query.Focus, now time.Time) ([]query.InstanceRow, error) {
 	where, args := focusWhere(f, asOf(f, now))
 	rows, err := db.QueryContext(ctx, `SELECT kind, key, app_key, host, repo, branch, env, service, "commit", pid, run_value, day,
-		first_time, last_time, first_id, last_id, n FROM `+sessionInstances+` WHERE `+where, args...)
+		first_time, last_time, first_id, last_id, n, coalesce(test, false), test_run FROM `+sessionInstances+` WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -88,12 +97,12 @@ func focusRows(ctx context.Context, db rowQuerier, f query.Focus, now time.Time)
 	var out []query.InstanceRow
 	for rows.Next() {
 		var r query.InstanceRow
-		var app, host, repo, branch, env, service, commit, run sql.NullString
+		var app, host, repo, branch, env, service, commit, run, testRun sql.NullString
 		var pid sql.NullInt64
 		var day sql.NullInt32
 		var first, last sql.NullTime
 		if err := rows.Scan(&r.Kind, &r.Key, &app, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
-			&first, &last, &r.FirstID, &r.LastID, &r.N); err != nil {
+			&first, &last, &r.FirstID, &r.LastID, &r.N, &r.Test, &testRun); err != nil {
 			return nil, err
 		}
 		r.App = app.String
@@ -106,6 +115,7 @@ func focusRows(ctx context.Context, db rowQuerier, f query.Focus, now time.Time)
 			r.Day = &d
 		}
 		r.First, r.Last = nullTime(first), nullTime(last)
+		r.TestRun = nullStr(testRun)
 		out = append(out, r)
 	}
 	return out, rows.Err()

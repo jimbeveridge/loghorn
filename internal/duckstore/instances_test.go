@@ -37,6 +37,7 @@ type ixRow struct {
 	first, last                                        sql.NullTime
 	firstID, lastID, n                                 int64
 	test                                               bool
+	testRun                                            sql.NullString
 }
 
 // ixRows reads table's rows (all_instances, or a part's _instances) that
@@ -53,7 +54,7 @@ func ixRows(t *testing.T, e *Engine, table, where string, args ...any) []ixRow {
 	for rows.Next() {
 		var r ixRow
 		if err := rows.Scan(&r.kind, &r.key, &r.app, &r.host, &r.repo, &r.branch, &r.env, &r.service, &r.commit,
-			&r.pid, &r.run, &r.day, &r.first, &r.last, &r.firstID, &r.lastID, &r.n, &r.test); err != nil {
+			&r.pid, &r.run, &r.day, &r.first, &r.last, &r.firstID, &r.lastID, &r.n, &r.test, &r.testRun); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, r)
@@ -518,5 +519,79 @@ func TestInstancesTestFlagAcrossBatches(t *testing.T) {
 	g.add(inst())
 	if got := testFlags(t, g.e, "all_instances"); !got["A"] {
 		t.Errorf("after the test record: %v, want A true", got)
+	}
+}
+
+// TestInstancesTestRun: test_run is the first of cicd.pipeline.run.id,
+// test.run.id, test.run_id and loghorn.run.id a row's records give, each
+// read resource first, strings only; a group has none. The rebuild agrees.
+func TestInstancesTestRun(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Engine {
+		e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := open()
+	d := floorDay(ixT0)
+	var recs []record.Record
+	at := func(m time.Duration, kv ...any) {
+		r := ixRec("shop", ixT0.Add(m*time.Minute), kv...)
+		r.Seq = d<<32 + len(recs) + 1
+		recs = append(recs, r)
+	}
+	inst := func(id string, kv ...any) []any {
+		return append([]any{"otel.resource.service.instance.id", id, "test.case.name", "T"}, kv...)
+	}
+	at(0, inst("A", record.RunIDField, "L", "test.run_id", "u", "test.run.id", "t", "cicd.pipeline.run.id", "ci")...)
+	at(1, inst("B", record.RunIDField, "L", "test.run_id", "u", "test.run.id", "t")...)
+	at(2, inst("C", record.RunIDField, "L", "test.run_id", "u")...)
+	at(3, inst("D", record.RunIDField, "L")...)
+	at(4, inst("E", "test.run.id", "rec", "otel.resource.test.run.id", "res")...)
+	at(5, inst("F", "test.run.id", 7, "test.run_id", "s")...) // a number is not an id
+	at(6, inst("G")...)
+	at(7, inst("G", "test.run.id", "late")...) // first non-NULL in record order
+	at(8, "otel.resource.process.pid", 42, "test.run.id", "p")
+	at(9, "test.run.id", "grp", "host.name", "laptop") // a group: no test run
+	addSync(t, e, recs...)
+	runs := func(table string) map[string]string {
+		m := map[string]string{}
+		for _, r := range ixRows(t, e, table, "true") {
+			k := r.key
+			if r.kind != record.IndexInstance {
+				k = r.kind
+			}
+			m[k] = r.testRun.String
+			if !r.testRun.Valid {
+				m[k] = "<null>"
+			}
+		}
+		return m
+	}
+	want := map[string]string{"A": "ci", "B": "t", "C": "u", "D": "L", "E": "res", "F": "s", "G": "late",
+		record.IndexPid: "p", record.IndexGroup: "<null>"}
+	const table = "loghorn_db.main._instances"
+	if got := runs(table); !reflect.DeepEqual(got, want) {
+		t.Errorf("live test_run %v, want %v", got, want)
+	}
+	if got := runs("all_instances"); !reflect.DeepEqual(got, want) {
+		t.Errorf("all_instances test_run %v, want %v", got, want)
+	}
+	live := ixRows(t, e, table, "true")
+	if _, err := e.DB().Exec("DELETE FROM loghorn_db.main._meta WHERE key = 'instances_config'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e = open()
+	defer e.Close()
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := ixRows(t, e, table, "true"); !reflect.DeepEqual(got, live) {
+		t.Errorf("rebuilt rows differ:\nlive    %+v\nrebuilt %+v", live, got)
 	}
 }

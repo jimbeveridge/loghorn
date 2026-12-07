@@ -1,7 +1,7 @@
 // loghorn page focus: the workspaces and run of one app the page looks at.
 // The focus is not part of the query (q): it lives in the URL as the
-// parameters host, repo, branch, env, service, commit, run and at (an empty
-// value is NULL), is remembered per app in localStorage, and every request
+// parameters host, repo, branch, env, service, commit, run, tests and at
+// (an empty value is NULL), is remembered per app in localStorage, and every request
 // that selects records sends it (focusJSON). With no focus the page sends
 // none and the server applies its default, the most recently active
 // workspace, all runs; the page adopts that one as soon as the workspaces
@@ -20,8 +20,11 @@ const CURRENT = "current"; // the select's value for a focus no listed workspace
 
 // focus is the page's focus: constraints maps a facet to a string, or null
 // for NULL; a facet absent from it is unconstrained. run is "all" (the
-// default), "this" or a run key; at is an RFC 3339 time or "" (now).
-export const focus = { constraints: {}, run: "all", at: "" };
+// default), "this" or a run key; tests is the scope, "" (the app's own
+// records) or "only" (only test instances'); at is an RFC 3339 time or ""
+// (now).
+export const focus = { constraints: {}, run: "all", tests: "", at: "" };
+const TESTS_ONLY = "only";
 
 let present = false; // the page has a focus; without one, none is sent
 let owner = null; // the app the focus belongs to; null before the first app
@@ -47,6 +50,7 @@ function setFocus(f) {
   present = !!f;
   focus.constraints = f ? Object.assign({}, f.constraints) : {};
   focus.run = f && f.run ? f.run : "all";
+  focus.tests = f && f.tests === TESTS_ONLY ? TESTS_ONLY : "";
   focus.at = f && f.at ? f.at : "";
 }
 
@@ -60,12 +64,12 @@ export function focusFromParams(p) {
     const v = p.get(fc);
     constraints[fc] = v === "" ? null : v;
   }
-  return { constraints, run: p.get("run") || "all", at: p.get("at") || "" };
+  return { constraints, run: p.get("run") || "all", tests: p.get("tests") === TESTS_ONLY ? TESTS_ONLY : "", at: p.get("at") || "" };
 }
 
 // focusParams is the focus as URL parameters, "&host=…&repo=…&branch=…
-// &run=…": facets in a fixed order, NULL as an empty value, run always; ""
-// with no focus.
+// &run=…": facets in a fixed order, NULL as an empty value, run always,
+// tests when set; "" with no focus.
 export function focusParams() {
   if (!present) return "";
   let s = "";
@@ -75,6 +79,7 @@ export function focusParams() {
     s += "&" + fc + "=" + (v === null ? "" : enc(v));
   }
   s += "&run=" + enc(focus.run || "all");
+  if (focus.tests) s += "&tests=" + enc(focus.tests);
   if (focus.at) s += "&at=" + enc(focus.at);
   return s;
 }
@@ -87,6 +92,7 @@ export function focusJSON() {
   const o = {};
   for (const fc of FACETS) if (has(focus.constraints, fc)) o[fc] = focus.constraints[fc];
   o.run = focus.run || "all";
+  if (focus.tests) o.tests = focus.tests;
   if (focus.at) o.at = focus.at;
   return o;
 }
@@ -135,10 +141,12 @@ export function useFocusFor(app, fromURL) {
   return true;
 }
 
-// otherConstraints are the focus's constraints besides the workspace's.
+// otherConstraints are the focus's constraints besides the workspace's,
+// and its tests scope.
 function otherConstraints() {
   const o = {};
   for (const fc of FACETS) if (!WORKSPACE.includes(fc) && has(focus.constraints, fc)) o[fc] = focus.constraints[fc];
+  if (present && focus.tests) o.tests = focus.tests;
   return o;
 }
 
@@ -176,7 +184,7 @@ export function adoptDefault(app, pairs) {
   if (present || !remembers(app) || app !== owner || !pairs || !pairs.length) return false;
   const constraints = {};
   for (const fc of WORKSPACE) constraints[fc] = pairs[0].values[fc] ?? null;
-  setFocus({ constraints, run: "all", at: "" });
+  setFocus({ constraints, run: "all", tests: focus.tests, at: "" });
   rememberFocus(app);
   return true;
 }
@@ -363,6 +371,7 @@ export async function loadRuns(app, mine) {
     const o = {};
     for (const fc of FACETS) if (fc !== "commit" && has(focus.constraints, fc)) o[fc] = focus.constraints[fc];
     o.run = "all";
+    if (focus.tests) o.tests = focus.tests;
     path += "&focus=" + enc(JSON.stringify(o));
   }
   let data = null;
@@ -443,6 +452,7 @@ function previousRun(all) {
 // it is disabled. The segment is muted on all runs, and otherwise shows ✕
 // to go back to all runs.
 export function renderRuns(app, ls) {
+  renderScope(app);
   const sel = $("run");
   sel.replaceChildren();
   if (!remembers(app)) {
@@ -548,7 +558,7 @@ function pickRun() {
   } else if (v.startsWith(RUN_PREFIX)) {
     run = v.slice(RUN_PREFIX.length);
   }
-  setFocus({ constraints, run, at: focus.at });
+  setFocus({ constraints, run, tests: focus.tests, at: focus.at });
   rememberFocus(owner);
   renderRuns(owner, lanes);
   renderWorkspaces(owner, shown);
@@ -579,7 +589,7 @@ function pickWorkspace() {
     if (!p) return;
     for (const fc of WORKSPACE) constraints[fc] = p.values[fc] ?? null;
   }
-  setFocus({ constraints, run: "all", at: focus.at });
+  setFocus({ constraints, run: "all", tests: focus.tests, at: focus.at });
   rememberFocus(owner);
   renderWorkspaces(owner, shown);
   renderRuns(owner, lanes);
@@ -604,7 +614,7 @@ export function focusRun(row) {
   if (!remembers(owner) || !row || !row.key) return false;
   const constraints = {};
   for (const fc of WORKSPACE) constraints[fc] = row[fc] ?? null;
-  setFocus({ constraints, run: String(row.key), at: "" });
+  setFocus({ constraints, run: String(row.key), tests: focus.tests, at: "" });
   rememberFocus(owner);
   renderWorkspaces(owner, shown);
   renderRuns(owner, lanes);
@@ -620,12 +630,41 @@ export function setFocusFromURL(app, f) {
   rememberFocus(app);
 }
 
+// renderScope shows the App | Tests switch with the focus's scope pressed;
+// under All apps (no focus) it is disabled.
+function renderScope(app) {
+  const on = remembers(app);
+  for (const b of $("ctx-scope").querySelectorAll("button")) {
+    const mine = (b.dataset.tests || "") === (present ? focus.tests : "");
+    b.classList.toggle("active", mine);
+    b.setAttribute("aria-pressed", String(mine));
+    b.disabled = !on;
+    b.title = on ? b.dataset.title : "Choose an app to pick the scope";
+  }
+}
+
+// pickScope switches the focus's tests scope to tests ("" or "only"):
+// the workspace and the other constraints kept (with no focus yet, the
+// listed default's workspace), the run and commit back to all runs, since
+// a run of one scope is not a run of the other.
+function pickScope(tests) {
+  if (!remembers(owner) || (present && focus.tests === tests)) return;
+  const constraints = present ? Object.assign({}, focus.constraints) : defaultConstraints();
+  delete constraints.commit;
+  setFocus({ constraints, run: "all", tests, at: present ? focus.at : "" });
+  rememberFocus(owner);
+  renderWorkspaces(owner, shown);
+  renderRuns(owner, lanes);
+  d.onChange();
+}
+
 // initFocus wires the header's workspace and run segments. deps: api (app.js's), and onChange,
 // called after the user changed the focus (write the URL, refresh).
 export function initFocus(deps) {
   d = deps;
   $("workspace").addEventListener("change", pickWorkspace);
   $("run").addEventListener("change", pickRun);
+  for (const b of $("ctx-scope").querySelectorAll("button")) b.addEventListener("click", () => pickScope(b.dataset.tests || ""));
   $("run-clear").addEventListener("click", () => {
     $("run").value = "all";
     pickRun();

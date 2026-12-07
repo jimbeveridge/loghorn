@@ -18,15 +18,31 @@ type InstanceRow struct {
 	Day                                                *int
 	First, Last                                        time.Time
 	FirstID, LastID, N                                 int64
+	// Test is set when one of the row's records is a test record; TestRun
+	// is its test run's id (nil for none, and for a group).
+	Test    bool
+	TestRun *string
 }
 
 // RunKey is the key of the row's run: "run:" and its run attribute's value
-// when it has one, else its own key.
+// when it has one, else "test:" and its test run when it is a test row with
+// one, else its own key. duckstore's runKeySQL is the same rule.
 func (r InstanceRow) RunKey() string {
 	if r.RunValue != nil {
 		return "run:" + *r.RunValue
 	}
+	if r.Test && r.TestRun != nil {
+		return "test:" + *r.TestRun
+	}
 	return r.Key
+}
+
+// inScope reports whether the row belongs to tests, a Focus's Tests: under
+// TestsOnly only test rows of a process or launch; otherwise every other
+// row, a group counting as an app row whatever its records.
+func (r InstanceRow) inScope(tests string) bool {
+	test := r.Test && r.Kind != record.IndexGroup
+	return test == (tests == TestsOnly)
 }
 
 // Facet is the row's value of f.
@@ -112,12 +128,13 @@ func (f Focus) at(now time.Time) time.Time {
 	return f.At
 }
 
-// matching is the rows of f's app whose facets equal every constraint (NULL
-// equals NULL) and that started at or before at (or have no time).
+// matching is the rows of f's app in f's Tests scope (inScope) whose facets
+// equal every constraint (NULL equals NULL) and that started at or before
+// at (or have no time).
 func matching(f Focus, rows []InstanceRow, at time.Time) []InstanceRow {
 	var out []InstanceRow
 	for _, r := range rows {
-		if r.App != f.App || (!r.First.IsZero() && r.First.After(at)) {
+		if r.App != f.App || !r.inScope(f.Tests) || (!r.First.IsZero() && r.First.After(at)) {
 			continue
 		}
 		ok := true

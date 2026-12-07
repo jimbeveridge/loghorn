@@ -200,7 +200,8 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 #ctx-run.ctx-muted select { color: var(--muted); font-weight: 400; }
 #run-clear { flex: none; }
 .ctx-note { flex: none; font-size: 12px; color: var(--muted); padding: 0 4px; white-space: nowrap; }
-.ctx-scope:empty { display: none; }
+.ctx-scope { flex: none; margin-left: 10px; }
+.ctx-scope .tab { padding: 1px 8px; font-size: 12.5px; }
 @media (max-width: 1100px) { .ctx-path select { max-width: 16ch; } #ctx-run select { max-width: 22ch; } }
 /* Four view tabs only just fit the 300px sidebar at this padding; a fifth needs another layout. */
 #sb-view .tab { flex: 1 1 auto; padding: 2px 5px; font-size: 12.5px; white-space: nowrap; }

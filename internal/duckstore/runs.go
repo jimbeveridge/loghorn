@@ -27,6 +27,8 @@ var RunsFields = runsFields(
 	"records", schema.TInt,
 	"instances", schema.TInt,
 	"is_test", schema.TBool,
+	"test_run", schema.TString,
+	"test_run_key", schema.TString,
 )
 
 // runsFields makes RunsFields from path, type pairs.
@@ -47,20 +49,25 @@ func runsFields(pt ...any) []schema.Field {
 // all its lanes: of its rows with a commit, the one with the lowest
 // first_id (as query.pickThis). pid is the lane's pid when every row with
 // one agrees, else NULL. is_test is true when any of the lane's rows is a
-// test row (_instances.test). Times are TIMESTAMPTZ and run_key is computed as
-// in loghorn.instances. The view is unordered; read it ORDER BY last_time
-// DESC NULLS LAST, key.
+// test row (_instances.test). test_run is the lane's test run id (of its
+// rows with one, the lowest first_id's), test or not, and test_run_key
+// "test:" and it, else the run's key (never NULL), so grouping by it
+// collapses one test invocation, or one loghorn run, to a row. Times are
+// TIMESTAMPTZ and the run key is runKeySQL, as in loghorn.instances. The
+// view is unordered; read it ORDER BY last_time DESC NULLS LAST, key.
 const runsSelect = `SELECT key, app_key, service, env, host, repo, branch, "commit", pid,
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
-  CAST(epoch_us(last_time) - epoch_us(first_time) AS DOUBLE) / 1000 AS duration_ms, records, instances, is_test
+  CAST(epoch_us(last_time) - epoch_us(first_time) AS DOUBLE) / 1000 AS duration_ms, records, instances, is_test,
+  test_run, coalesce('test:' || test_run, key) AS test_run_key
 FROM (
   SELECT run_key AS key, app_key, service, env, host, repo, branch, any_value(run_commit) AS "commit",
     CASE WHEN count(DISTINCT pid) = 1 THEN min(pid) END AS pid,
     min(first_time) AS first_time, max(last_time) AS last_time,
-    CAST(sum(n) AS BIGINT) AS records, count(*) AS instances, coalesce(bool_or(test), false) AS is_test
+    CAST(sum(n) AS BIGINT) AS records, count(*) AS instances, coalesce(bool_or(test), false) AS is_test,
+    min_by(test_run, first_id) FILTER (WHERE test_run IS NOT NULL) AS test_run
   FROM (
-    SELECT coalesce('run:' || run_value, key) AS run_key, app_key, host, repo, branch, env, service, pid, first_time, last_time, n, test,
-      min_by("commit", first_id) FILTER (WHERE "commit" IS NOT NULL) OVER (PARTITION BY app_key, coalesce('run:' || run_value, key)) AS run_commit
+    SELECT ` + runKeySQL + ` AS run_key, app_key, host, repo, branch, env, service, pid, first_time, last_time, n, test, test_run, first_id,
+      min_by("commit", first_id) FILTER (WHERE "commit" IS NOT NULL) OVER (PARTITION BY app_key, ` + runKeySQL + `) AS run_commit
     FROM ` + sessionSchema + `all_instances
     WHERE kind IN ('instance', 'pid', 'launch')
   )
@@ -72,10 +79,12 @@ FROM (
 // order (last_time NULLS FIRST, key, app_key, then the lane's facets NULLS
 // FIRST), stable within one statement; _time is last_time and _first
 // first_time (TIMESTAMP_NS, UTC); _raw and attributes are the row as its
-// JSON object (record.RunsJSONSQL).
+// JSON object (record.RunsJSONSQL). _test is is_test, for the cond of a
+// focus's Tests scope (query.Focus.RunsCond).
 const runsRelation = `SELECT row_number() OVER (ORDER BY last_time ASC NULLS FIRST, key ASC, app_key ASC, service ASC NULLS FIRST, env ASC NULLS FIRST, host ASC NULLS FIRST, repo ASC NULLS FIRST, branch ASC NULLS FIRST) AS _id,
   CAST(timezone('UTC', last_time) AS TIMESTAMP_NS) AS _time, false AS _time_inherited, app_key AS _app_key, '` + record.SourceRuns + `' AS _source,
-  encode(_j) AS _raw, CAST(_j AS JSON) AS attributes, CAST(timezone('UTC', first_time) AS TIMESTAMP_NS) AS _first
+  encode(_j) AS _raw, CAST(_j AS JSON) AS attributes, CAST(timezone('UTC', first_time) AS TIMESTAMP_NS) AS _first,
+  is_test AS _test
 FROM (SELECT *, ` + record.RunsJSONSQL + ` AS _j FROM (` + runsSelect + `))`
 
 // runsRecord is the record a runs row (its JSON object, raw) stands for:

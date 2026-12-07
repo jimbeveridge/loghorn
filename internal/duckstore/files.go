@@ -130,7 +130,7 @@ func (e *Engine) createTables(p *part) error {
 	if err := e.exec("BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef()), addTestColumn(p.instancesRef())} {
+	for _, ddl := range append([]string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())}, addInstanceColumns(p.instancesRef())...) {
 		if err = e.exec(ddl); err != nil {
 			break
 		}

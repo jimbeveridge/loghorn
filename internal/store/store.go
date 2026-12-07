@@ -425,13 +425,16 @@ func (s *Store) Schema(app, source string) (schema.Schema, error) {
 // transaction, so records written meanwhile don't make them disagree.
 // q.Focus narrows them when q.App is a single app: it is resolved through
 // the index in the same transaction, as of now (see focusOf). A runs query
-// (record.SourceRuns) lists every run of its app: its focus is ignored.
+// (record.SourceRuns) lists every run of its app: its focus resolves
+// nothing, and only its Tests scope narrows it.
 func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now time.Time) (res query.Result, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 		var rf *query.Resolved
 		if q.Source == record.SourceRuns {
-			q.Focus = nil
+			if q.Focus != nil {
+				q.Focus = &query.Focus{App: q.App, Tests: q.Focus.Tests}
+			}
 		} else if f, ok := focusOf(q.Focus, q.App); ok {
 			if rf, err = resolveFocus(ctx, conn, f, now); err != nil {
 				return err
@@ -446,12 +449,15 @@ func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now
 
 // Counts answers query.Counts over the store with the effective schema sch:
 // one statement, in a read-only transaction like Query's. f, when its App
-// is a single app, narrows every spec to its focus; runs ignore it.
+// is a single app, narrows every spec to its focus; runs take only its
+// Tests scope, whatever the app.
 func (s *Store) Counts(ctx context.Context, sch schema.Schema, source string, specs []query.CountSpec, from, to time.Time, f *query.Focus) (res []query.CountResult, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 		var rf *query.Resolved
-		if f != nil && source != record.SourceRuns {
+		if f != nil && source == record.SourceRuns {
+			rf = &query.Resolved{Focus: query.Focus{App: f.App, Tests: f.Tests}}
+		} else if f != nil {
 			if ff, ok := focusOf(f, f.App); ok {
 				if rf, err = resolveFocus(ctx, conn, ff, s.now()); err != nil {
 					return err

@@ -225,13 +225,14 @@ func (s *Store) Runs(ctx context.Context, f query.Focus) ([]query.Lane, error) {
 	return query.Lanes(f, rows, now), nil
 }
 
-// DefaultFocus is the workspace preset (all runs) of the index row of app
-// with the latest last_time: the focus of a request that names none. It is
-// nil when app has no rows.
+// DefaultFocus is the workspace preset (all runs, the app's own scope) of
+// the index row of app with the latest last_time, preferring rows that are
+// not test instances (the scope's): the focus of a request that names none.
+// It is nil when app has no rows.
 func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, error) {
 	defer s.read()()
 	rows, err := s.e.QueryContext(ctx, `SELECT host, repo, branch FROM `+sessionInstances+
-		` WHERE app_key = ? ORDER BY last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
+		` WHERE app_key = ? ORDER BY (coalesce(test, false) AND kind <> '`+record.IndexGroup+`'), last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
 	if err != nil {
 		return nil, err
 	}

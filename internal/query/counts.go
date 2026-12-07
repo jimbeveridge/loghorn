@@ -29,7 +29,9 @@ type CountResult struct {
 // in one statement over one relation: the union of every valid spec's
 // fields, the range in the WHERE and one count(*) FILTER per spec. A non-nil
 // rf narrows the relation, and so every spec, to its focus (whose App is a
-// single app). The error return is for engine failures only.
+// single app). For runs no focus is resolved: a non-nil rf carries only
+// its Focus's Tests scope (Focus.RunsCond). The error return is for engine
+// failures only.
 func Counts(ctx context.Context, b Backend, s schema.Schema, source string, specs []CountSpec, from, to time.Time, rf *Resolved) ([]CountResult, error) {
 	out := make([]CountResult, len(specs))
 	if len(specs) == 0 {
@@ -40,10 +42,6 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 		src = s.Source
 	}
 	src, _ = ParseQuerySource(src)
-	if src == record.SourceRuns {
-		rf = nil // runs resolve no focus
-	}
-
 	x := &sqlRun{ctx: ctx, b: b, s: s, runs: src == record.SourceRuns}
 	var sel []string
 	var at []int // out index of each select column
@@ -81,10 +79,17 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 	// A focus belongs to one app; its condition has no app cut on
 	// instance ids, so the relation keeps that app.
 	app := "*"
-	if rf != nil {
+	var cond string
+	var condArgs []any
+	switch {
+	case x.runs:
+		if rf != nil {
+			cond = rf.Focus.RunsCond(runsTestColumn)
+		}
+	case rf != nil:
 		app = rf.Focus.App
+		cond, condArgs = rf.bound()
 	}
-	cond, condArgs := rf.bound()
 	rel, relArgs := b.Relation(src, app, x.cols, cond, condArgs)
 	// `?` arguments bind in the order they appear in the SQL text, so the
 	// relation goes first in a WITH clause and its arguments lead; selecting

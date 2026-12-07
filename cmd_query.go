@@ -55,9 +55,15 @@ loghorn.instances indexes them: one row per instance, process, launch or
 group, with run_key, its first and last time and its record count.
 loghorn.runs has one row per run and lane (key, app_key, service, env,
 host, repo, branch, "commit", pid, first_time, last_time, duration_ms,
-records, instances, is_test), as the page's Runs mode lists them; key is
-what -focus run= takes, and is_test is true when one of the run's records
-has a test.* (or otel.resource.test.*) key. A worktree's runs other than
+records, instances, is_test, test_run, test_run_key), as the page's Runs
+mode lists them; key is what -focus run= takes, and is_test is true when one
+of the run's records has a test.* (or otel.resource.test.*) key. A run's key
+is run:<value> for an app's run attribute, else test:<test_run> for a test
+process with a test run (the first of cicd.pipeline.run.id, test.run.id,
+test.run_id and the id of the loghorn run it ran under), else the
+instance's own key; test_run_key is
+test:<test_run> on every row that has one, else key. -focus tests=only reads
+only test processes' records (by default they are left out). A worktree's runs other than
 test runs, a run's spans by its key, and the spans of the worktree's latest
 run:
   loghorn query -sql 'SELECT key, service, "commit", first_time, records FROM loghorn.runs WHERE branch = '\''fix-bids'\'' AND NOT is_test ORDER BY last_time DESC LIMIT 10'
@@ -134,7 +140,7 @@ func cmdQuery(args []string, env cliEnv) int {
 	fs.StringVar(&o.format, "format", "", "output format: csv, tsv, md, json, jsonl, yaml, toon or sql (default tsv, or -o's extension)")
 	fs.IntVar(&o.limit, "limit", 0, "rows: overrides the URL's limit (samples) or top (table, graph)")
 	fs.BoolVar(&o.toSQL, "to-sql", false, "print the DuckDB SQL of the URL's query instead of its data")
-	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. host=laptop,branch=main,run=this (wins over the URL's own focus)")
+	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. host=laptop,branch=main,run=this; tests=only reads only test processes (wins over the URL's own focus)")
 	fs.StringVar(&o.sql, "sql", "", "run this read-only DuckDB query (or @file, @-) over serve's records instead of a URL")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {

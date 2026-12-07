@@ -43,6 +43,10 @@ const (
 	RunAll  = "all"
 )
 
+// TestsOnly is the Tests scope of a focus that reads only test instances
+// (Focus.Tests); "" reads the app's own.
+const TestsOnly = "only"
+
 // QuietAfter is how long after a lane's latest run ended, measured back from
 // the newest record of the focus, the lane drops out of This run.
 // ActiveWithin is how recent a record must be for its workspace to count as
@@ -91,14 +95,31 @@ func knownFacet(s string) (Facet, bool) {
 // Focus is what a request looks at: the records of App whose facets equal
 // every constraint, narrowed to a run, as of At. A nil value is a NULL
 // constraint ("(no branch)"); a facet absent from Constraints is
-// unconstrained. Run "" means RunAll, and a zero At means now. App comes
+// unconstrained. Run "" means RunAll, and a zero At means now. Tests is
+// the scope: "" the app (every row but test instances; a group of records
+// with no identity counts as the app's) or TestsOnly (only test instances).
+// App comes
 // from the request, not the focus's JSON: a client sending a located focus
 // must send its app with it, or the focus applies to the request's app.
 type Focus struct {
 	App         string
 	Constraints map[Facet]*string
 	Run         string
+	Tests       string
 	At          time.Time
+}
+
+// RunsCond is the condition a runs query keeps for f's Tests scope, over
+// the boolean column isTest (a run with a test row): "" for a nil f (no
+// focus: every run).
+func (f *Focus) RunsCond(isTest string) string {
+	switch {
+	case f == nil:
+		return ""
+	case f.Tests == TestsOnly:
+		return isTest
+	}
+	return "NOT " + isTest
 }
 
 // run is f.Run with "" read as RunAll: with no run named, a focus reads
@@ -110,8 +131,8 @@ func (f Focus) run() string {
 	return f.Run
 }
 
-// MarshalJSON writes the constraints in Facets order, then run (always), then
-// at (when set).
+// MarshalJSON writes the constraints in Facets order, then run (always),
+// then tests (when TestsOnly), then at (when set).
 func (f Focus) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteByte('{')
@@ -135,6 +156,11 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 	run, _ := json.Marshal(f.run())
 	b.WriteString(`"run":`)
 	b.Write(run)
+	if f.Tests != "" {
+		tests, _ := json.Marshal(f.Tests)
+		b.WriteString(`,"tests":`)
+		b.Write(tests)
+	}
 	if !f.At.IsZero() {
 		b.WriteString(`,"at":` + strconv.Quote(f.At.UTC().Format(time.RFC3339Nano)))
 	}
@@ -158,6 +184,10 @@ func (f *Focus) UnmarshalJSON(data []byte) error {
 			}
 			if out.Run == "" {
 				out.Run = RunAll
+			}
+		case "tests":
+			if err := json.Unmarshal(raw, &out.Tests); err != nil {
+				return fmt.Errorf("focus: tests: want a string")
 			}
 		case "at":
 			var s string
@@ -200,7 +230,8 @@ func parseAt(s string) (time.Time, error) {
 }
 
 // Validate checks that the constraints name known facets, that run is set
-// sensibly, and that at is not in the future by more than a minute.
+// sensibly, that tests is "" or TestsOnly, and that at is not in the future
+// by more than a minute.
 func (f Focus) Validate() error {
 	for fc := range f.Constraints {
 		if _, ok := knownFacet(string(fc)); !ok {
@@ -210,18 +241,21 @@ func (f Focus) Validate() error {
 	if strings.TrimSpace(f.Run) != f.Run {
 		return fmt.Errorf("focus: run %q has surrounding spaces", f.Run)
 	}
+	if f.Tests != "" && f.Tests != TestsOnly {
+		return fmt.Errorf("focus: tests %q: want %q or nothing", f.Tests, TestsOnly)
+	}
 	if !f.At.IsZero() && f.At.After(time.Now().Add(time.Minute)) {
 		return fmt.Errorf("focus: at %s is in the future", f.At.UTC().Format(time.RFC3339))
 	}
 	return nil
 }
 
-// FocusFromValues reads a focus from URL parameters: the facet names, run
-// and at. It returns nil, nil when none of run, at or a facet other than
+// FocusFromValues reads a focus from URL parameters: the facet names, run,
+// tests and at. It returns nil, nil when none of run, tests, at or a facet other than
 // service is present: service alone is still the legacy alias of app. An
 // empty facet value is NULL, and no run is RunAll.
 func FocusFromValues(v url.Values) (*Focus, error) {
-	present := v.Has("run") || v.Has("at")
+	present := v.Has("run") || v.Has("at") || v.Has("tests")
 	for _, fc := range Facets {
 		if fc != FacetService && v.Has(string(fc)) {
 			present = true
@@ -239,6 +273,7 @@ func FocusFromValues(v url.Values) (*Focus, error) {
 	if r := v.Get("run"); r != "" {
 		f.Run = r
 	}
+	f.Tests = v.Get("tests")
 	at, err := parseAt(v.Get("at"))
 	if err != nil {
 		return nil, err
@@ -260,7 +295,7 @@ func (f *Focus) set(fc Facet, s string) {
 }
 
 // Values is the focus as URL parameters, FocusFromValues' inverse: NULL is
-// an empty value, and run is always present.
+// an empty value, run is always present and tests only when set.
 func (f Focus) Values() url.Values {
 	v := url.Values{}
 	for _, fc := range Facets {
@@ -275,6 +310,9 @@ func (f Focus) Values() url.Values {
 		}
 	}
 	v.Set("run", f.run())
+	if f.Tests != "" {
+		v.Set("tests", f.Tests)
+	}
 	if !f.At.IsZero() {
 		v.Set("at", f.At.UTC().Format(time.RFC3339Nano))
 	}
@@ -282,7 +320,8 @@ func (f Focus) Values() url.Values {
 }
 
 // ParseFocusFlag reads the -focus flag's form: comma-separated key=value
-// pairs of facets, run and at, as in "host=laptop,branch=,run=this". An
+// pairs of facets, run, tests and at, as in "host=laptop,branch=,run=this"
+// or "tests=only". An
 // empty facet value is NULL, and no run is RunAll.
 func ParseFocusFlag(s string) (Focus, error) {
 	f := Focus{Run: RunAll}
@@ -300,6 +339,8 @@ func ParseFocusFlag(s string) (Focus, error) {
 			if val != "" {
 				f.Run = val
 			}
+		case "tests":
+			f.Tests = val
 		case "at":
 			t, err := parseAt(val)
 			if err != nil {
@@ -318,7 +359,7 @@ func ParseFocusFlag(s string) (Focus, error) {
 }
 
 // Key is the focus as canonical text, equal for equal focuses: the app, the
-// constraints sorted by facet, the run and at.
+// constraints sorted by facet, the run, tests and at.
 func (f Focus) Key() string {
 	names := make([]string, 0, len(f.Constraints))
 	for fc := range f.Constraints {
@@ -336,6 +377,9 @@ func (f Focus) Key() string {
 		}
 	}
 	b.WriteString(" run=" + strconv.Quote(f.run()))
+	if f.Tests != "" {
+		b.WriteString(" tests=" + strconv.Quote(f.Tests))
+	}
 	if !f.At.IsZero() {
 		b.WriteString(" at=" + f.At.UTC().Format(time.RFC3339Nano))
 	}
@@ -357,6 +401,9 @@ func (f Focus) String() string {
 		}
 	}
 	parts = append(parts, "run="+f.run())
+	if f.Tests != "" {
+		parts = append(parts, "tests="+f.Tests)
+	}
 	if !f.At.IsZero() {
 		parts = append(parts, "at="+f.At.UTC().Format(time.RFC3339))
 	}

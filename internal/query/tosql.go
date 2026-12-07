@@ -49,10 +49,14 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   deployment.environment.name, host.name, vcs.repository.url.full,
 --   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
 --   Table loghorn.instances indexes the instances, launches and groups of
---   records by their identity. Table loghorn.runs has one row per run and
---   lane (key, the run= of a focus, with its bounds and counts); is_test is
---   true when a record of it has a test.* (or otel.resource.test.*) key:
---   SELECT key FROM loghorn.runs WHERE NOT is_test.
+--   records by their identity; run_key is run:<value> for an app's run
+--   attribute, else test:<test_run> for a test row with a test run (the
+--   first of cicd.pipeline.run.id, test.run.id, test.run_id,
+--   loghorn.run.id), else the row's key. Table loghorn.runs has one row per
+--   run and lane (key, the run= of a focus, with its bounds and counts);
+--   is_test is true when a record of it has a test.* (or
+--   otel.resource.test.*) key, and test_run_key is test:<test_run> on every
+--   row with one, else key: SELECT key FROM loghorn.runs WHERE NOT is_test.
 --   Table loghorn.favorites lists the favorites (id, name, source, where_sql,
 --   columns, url); favorites."<id>" is a view of each global favorite with
 --   saved columns, with no range and no focus. Table loghorn.fields counts
@@ -99,7 +103,8 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	}
 	var b sqlBuilder
 	if src, _ := ParseQuerySource(orSource(q.Source, s.Source)); src == record.SourceRuns {
-		// loghorn.runs: no focus, its own columns (identOf, runsOrder).
+		// loghorn.runs: no focus but its Tests scope (where), its own
+		// columns (identOf, runsOrder).
 		s.Source, b.runs = record.SourceRuns, true
 	} else if r != nil {
 		b.resolved = r.Resolved
@@ -640,8 +645,9 @@ func (b *sqlBuilder) source(q Query, s schema.Schema) (string, error) {
 	return "logs", nil
 }
 
-// where is the list of conditions (ANDed) for app, focus, range, search,
-// filters (filterConds) and cell, in RunSQL's order.
+// where is the list of conditions (ANDed) for app, focus (for runs, its
+// Tests scope), range, search, filters (filterConds) and cell, in RunSQL's
+// order.
 func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 	var conds []string
 	if q.App != "" && q.App != "*" {
@@ -650,6 +656,11 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 			return nil, err
 		}
 		conds = append(conds, "app_key = "+lit)
+	}
+	if b.runs {
+		if c := q.Focus.RunsCond("is_test"); c != "" {
+			conds = append(conds, c)
+		}
 	}
 	if b.resolved != nil {
 		fc, err := b.resolved.ModelCond()

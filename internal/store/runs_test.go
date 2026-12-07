@@ -99,7 +99,7 @@ func TestRunsSchemaFixed(t *testing.T) {
 	for _, f := range sch.Fields {
 		paths = append(paths, f.Path+":"+string(f.Type))
 	}
-	want := "key:string app_key:string service:string env:string host:string repo:string branch:string commit:string pid:int first_time:timestamp last_time:timestamp duration_ms:float records:int instances:int is_test:bool"
+	want := "key:string app_key:string service:string env:string host:string repo:string branch:string commit:string pid:int first_time:timestamp last_time:timestamp duration_ms:float records:int instances:int is_test:bool test_run:string test_run_key:string"
 	if sch.Source != record.SourceRuns || strings.Join(paths, " ") != want {
 		t.Errorf("schema %s %v", sch.Source, paths)
 	}

@@ -23,6 +23,7 @@ type viewRun struct {
 	first, last                              time.Time
 	duration                                 *float64
 	records, instances                       int64
+	testRunKey                               string
 }
 
 // laneRunKey is a (lane, run key) pair as text, NULL distinct from "".
@@ -96,6 +97,13 @@ func TestRunsMatchLanes(t *testing.T) {
 	add("shop", 9*time.Minute, lane("worker", "fix-bids", append(inst("L-worker", "c9"), "acme.run.id", "L")...)...)
 	// NULL branch and env, and no commit.
 	add("shop", 10*time.Minute, lane("shop-api", "", inst("N", "")...)...)
+	// One test run (test:T1) of two processes, by test.run.id; a test
+	// process with no test run (its own key); a process that is not a test
+	// but has a loghorn run id (its own key, test_run_key test:R2).
+	add("shop", 13*time.Minute, lane("shop-api", "fix-bids", append(inst("T-a", "c1"), "test.case.name", "TestA", "test.run.id", "T1")...)...)
+	add("shop", 14*time.Minute, lane("shop-api", "fix-bids", append(inst("T-b", ""), "test.case.name", "TestB", "otel.resource.test.run.id", "T1")...)...)
+	add("shop", 15*time.Minute, lane("shop-api", "main", append(inst("T-c", ""), "test.suite.name", "cart")...)...)
+	add("shop", 16*time.Minute, lane("shop-api", "main", append(inst("NT", ""), record.RunIDField, "R2")...)...)
 	// A group row (not a run), and another app's run.
 	add("shop", 11*time.Minute, "otel.resource.host.name", "laptop")
 	add("web", 12*time.Minute, lane("web", "fix-bids", inst("W", "c1")...)...)
@@ -107,7 +115,10 @@ func TestRunsMatchLanes(t *testing.T) {
 	if !hasKind(rows, record.IndexGroup) || !hasKind(rows, record.IndexPid) || !hasKind(rows, record.IndexLaunch) {
 		t.Fatalf("the fixture lacks a group, pid or launch row: %+v", rows)
 	}
+	// The view lists every run, test or not: Lanes lists the app's runs
+	// in the App scope and the test runs in the Tests scope.
 	lanes := Lanes(Focus{App: "shop", Run: RunAll}, rows, t0.Add(time.Hour))
+	lanes = append(lanes, Lanes(Focus{App: "shop", Run: RunAll, Tests: TestsOnly}, rows, t0.Add(time.Hour))...)
 
 	var got map[string]viewRun
 	core, views := duckstore.ModelDDL(duckstore.Model{})
@@ -128,6 +139,9 @@ func TestRunsMatchLanes(t *testing.T) {
 	}
 	if multi["run:L"] != 2 {
 		t.Fatalf("Lanes lists run:L in %d lanes, want 2", multi["run:L"])
+	}
+	if multi["test:T1"] != 1 || multi["T-c"] != 1 || multi["NT"] != 1 {
+		t.Fatalf("Lanes lists test:T1 %d times, T-c %d, NT %d; want once each", multi["test:T1"], multi["T-c"], multi["NT"])
 	}
 	var gk, wk []string
 	for k := range got {
@@ -180,6 +194,12 @@ func TestRunsMatchLanes(t *testing.T) {
 			t.Errorf("%s: commit %s, want c1", k, deref(g.commit))
 		case g.key == "N" && (g.branch != nil || g.env != nil || g.commit != nil):
 			t.Errorf("N: branch %v env %v commit %v, want NULL", g.branch, g.env, g.commit)
+		case g.key == "test:T1" && (g.instances != 2 || g.testRunKey != g.key || deref(g.commit) != "c1"):
+			t.Errorf("%s: instances %d test_run_key %s commit %s, want 2, the key, c1", k, g.instances, g.testRunKey, deref(g.commit))
+		case g.key == "NT" && g.testRunKey != "test:R2":
+			t.Errorf("NT: test_run_key %s, want test:R2", g.testRunKey)
+		case g.key == "T-c" && g.testRunKey != "T-c":
+			t.Errorf("T-c: test_run_key %s, want its key", g.testRunKey)
 		case strings.HasPrefix(g.key, "pid:") && (g.pid == nil || *g.pid != 101):
 			t.Errorf("%s: pid %v, want 101", k, g.pid)
 		case !strings.HasPrefix(g.key, "pid:") && g.pid != nil:
@@ -215,7 +235,7 @@ func nullS(s sql.NullString) *string {
 func readInstanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 	t.Helper()
 	rows, err := db.Query(`SELECT kind, key, app_key, host, repo, branch, env, service, "commit", pid, run_value, day,
-		first_time, last_time, first_id, last_id, n FROM memory.main.all_instances`)
+		first_time, last_time, first_id, last_id, n, test, test_run FROM memory.main.all_instances`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,14 +243,15 @@ func readInstanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 	var out []InstanceRow
 	for rows.Next() {
 		var r InstanceRow
-		var app, host, repo, branch, env, service, commit, run sql.NullString
+		var app, host, repo, branch, env, service, commit, run, testRun sql.NullString
 		var pid sql.NullInt64
 		var day sql.NullInt32
 		var first, last sql.NullTime
 		if err := rows.Scan(&r.Kind, &r.Key, &app, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
-			&first, &last, &r.FirstID, &r.LastID, &r.N); err != nil {
+			&first, &last, &r.FirstID, &r.LastID, &r.N, &r.Test, &testRun); err != nil {
 			t.Fatal(err)
 		}
+		r.TestRun = nullS(testRun)
 		r.App = app.String
 		r.Host, r.Repo, r.Branch, r.Env, r.Service, r.Commit, r.RunValue = nullS(host), nullS(repo), nullS(branch), nullS(env), nullS(service), nullS(commit), nullS(run)
 		if pid.Valid {
@@ -258,7 +279,7 @@ func readInstanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 func readRunsView(t *testing.T, db *sql.DB, app string) map[string]viewRun {
 	t.Helper()
 	rows, err := db.Query(`SELECT key, app_key, service, env, host, repo, branch, "commit", pid, first_time, last_time,
-		duration_ms, records, instances FROM loghorn.runs WHERE app_key = ?`, app)
+		duration_ms, records, instances, test_run_key FROM loghorn.runs WHERE app_key = ?`, app)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +292,7 @@ func readRunsView(t *testing.T, db *sql.DB, app string) map[string]viewRun {
 		var first, last sql.NullTime
 		var dur sql.NullFloat64
 		if err := rows.Scan(&r.key, &r.app, &service, &env, &host, &repo, &branch, &commit, &pid, &first, &last,
-			&dur, &r.records, &r.instances); err != nil {
+			&dur, &r.records, &r.instances, &r.testRunKey); err != nil {
 			t.Fatal(err)
 		}
 		r.service, r.env, r.host, r.repo, r.branch, r.commit = nullS(service), nullS(env), nullS(host), nullS(repo), nullS(branch), nullS(commit)
