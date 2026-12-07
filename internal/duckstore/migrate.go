@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -343,10 +344,41 @@ func (e *Engine) recordBatches(oldRows string, f func([]record.Record) error) er
 // rowBatches is recordBatches with the app key read from column app (a
 // layout before version 2 calls it _service).
 func (e *Engine) rowBatches(oldRows, app string, f func([]record.Record) error) error {
-	q := "SELECT _id, _time, _time_inherited, " + app + ", _source, _raw, " + runIDSQL + " FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id LIMIT " + itoa(migrateBatch)
-	last := int64(math.MinInt64)
-	for {
-		rows, err := e.wc.QueryContext(bg, q, last)
+	// Each batch is a range of _id, its bounds read first from _id alone. A
+	// batch read as "_id > last ORDER BY _id LIMIT n" instead runs out of
+	// memory on a large table: every thread keeps its own top n rows, _raw
+	// and all, and a 1 GB limit holds no more than a few of them.
+	bq := "SELECT _id FROM (SELECT _id, row_number() OVER (ORDER BY _id) AS n FROM (" + oldRows + ") WHERE _id IS NOT NULL) WHERE n % " + itoa(migrateBatch) + " = 0 ORDER BY _id"
+	rows, err := e.wc.QueryContext(bg, bq)
+	if err != nil {
+		return err
+	}
+	var bounds []int64
+	for rows.Next() {
+		var b int64
+		if err := rows.Scan(&b); err != nil {
+			rows.Close()
+			return err
+		}
+		bounds = append(bounds, b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Ranges (lo, hi]; the last one has no upper bound. Rows sharing an _id
+	// land in one batch.
+	q := "SELECT _id, _time, _time_inherited, " + app + ", _source, _raw, " + runIDSQL + " FROM (" + oldRows + ") WHERE _id > ? AND _id <= ? ORDER BY _id"
+	last := "SELECT _id, _time, _time_inherited, " + app + ", _source, _raw, " + runIDSQL + " FROM (" + oldRows + ") WHERE _id > ? ORDER BY _id"
+	lo := int64(math.MinInt64)
+	for i := 0; i <= len(bounds); i++ {
+		var rows *sql.Rows
+		var err error
+		if i < len(bounds) {
+			rows, err = e.wc.QueryContext(bg, q, lo, bounds[i])
+		} else {
+			rows, err = e.wc.QueryContext(bg, last, lo)
+		}
 		if err != nil {
 			return err
 		}
@@ -354,12 +386,15 @@ func (e *Engine) rowBatches(oldRows, app string, f func([]record.Record) error) 
 		if err != nil {
 			return err
 		}
-		if len(recs) == 0 {
-			return nil
+		if i < len(bounds) {
+			lo = bounds[i]
 		}
-		last = int64(recs[len(recs)-1].Seq)
+		if len(recs) == 0 {
+			continue
+		}
 		if err := f(recs); err != nil {
 			return err
 		}
 	}
+	return nil
 }
