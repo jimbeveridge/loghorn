@@ -1,0 +1,342 @@
+package duckstore
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/config"
+)
+
+func TestSupersededRules(t *testing.T) {
+	const d = 20000
+	p := producerKey("a", "x")
+	type f struct {
+		first, last int
+		producer    string
+		gen         int
+	}
+	for _, tc := range []struct {
+		name  string
+		files []f
+		want  []int // indexes of the superseded files
+	}{
+		{"legacy under a gen", []f{{d, d, "", 0}, {d, d, "", 5}}, []int{0}},
+		{"legacy alone", []f{{d, d, "", 0}}, nil},
+		{"producer and shared of one gen", []f{{d, d, "", 3}, {d, d, p, 3}}, nil},
+		{"rule 1: lower gen shared", []f{{d, d, "", 3}, {d, d, p, 5}}, []int{0}},
+		{"rule 1: lower gen producer", []f{{d, d, p, 3}, {d, d, "", 5}, {d, d, p, 5}}, []int{0}},
+		{"rule 1: other days untouched", []f{{d, d, "", 3}, {d + 1, d + 1, "", 5}}, nil},
+		{"rule 2: shared consumed by a merge", []f{{d, d + 2, "", 7}, {d + 1, d + 1, "", 3}}, []int{1}},
+		{"rule 2: legacy consumed by a merge", []f{{d, d + 2, "", 7}, {d + 2, d + 2, "", 0}}, []int{1}},
+		{"rule 2: producer beside a merge", []f{{d, d + 2, "", 7}, {d + 1, d + 1, p, 3}}, nil},
+		{"rule 2: late rows after a merge", []f{{d, d + 2, "", 7}, {d + 1, d + 1, "", 9}}, nil},
+		{"rule 2: outside the range", []f{{d, d + 2, "", 7}, {d + 3, d + 3, "", 3}}, nil},
+		{"rule 3: overlapping merges", []f{{d, d + 2, "", 5}, {d, d + 4, "", 9}}, []int{0}},
+		{"rule 3: disjoint merges", []f{{d, d + 1, "", 5}, {d + 2, d + 4, "", 9}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var files []archiveFile
+			for _, x := range tc.files {
+				files = append(files, archiveFile{first: x.first, last: x.last, producer: x.producer, gen: x.gen,
+					path: archiveName(x.first, x.last, x.producer, x.gen)})
+			}
+			markSuperseded(files)
+			var got []int
+			for i, x := range files {
+				if x.superseded {
+					got = append(got, i)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("superseded %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestMergeGroupsKeepOverlapsTogether: a merge never leaves out a current
+// shared file whose days its range covers, which markSuperseded relies on.
+func TestMergeGroupsKeepOverlapsTogether(t *testing.T) {
+	const d = 20000
+	file := func(first, last, gen int, bytes int64) archiveFile {
+		return archiveFile{first: first, last: last, gen: gen, bytes: bytes, path: archiveName(first, last, "", gen)}
+	}
+	merged := file(d+1, d+3, 5, 10)
+	late := file(d+2, d+2, 8, 1)
+	// Room for the merged file and a neighbour, not for the late file too:
+	// the merged file and its late rows stay out rather than split.
+	if g := mergeGroups([]archiveFile{file(d, d, 1, 1), merged, late}, nil, 10); len(g) != 0 {
+		t.Errorf("groups %v, want none", g)
+	}
+	if g := mergeGroups([]archiveFile{merged, late, file(d+4, d+4, 9, 1)}, nil, 12); len(g) != 1 || len(g[0]) != 3 {
+		t.Errorf("groups %v, want all three together", g)
+	}
+	// A blocked file between two candidates stops the run.
+	a, hot, b := file(d, d, 1, 1), file(d+1, d+1, 2, 1), file(d+2, d+2, 3, 1)
+	if g := mergeGroups([]archiveFile{a, hot, b}, map[string]bool{hot.path: true}, 100); len(g) != 0 {
+		t.Errorf("groups %v, want none across the blocked file", g)
+	}
+}
+
+// warnRig opens dir's files and keeps the warnings given.
+type warnRig struct {
+	mu    sync.Mutex
+	warns []string
+}
+
+func (r *warnRig) open(t *testing.T, o FileOptions) *Engine {
+	t.Helper()
+	e, err := OpenFiles(config.Input{}, func(m string) {
+		r.mu.Lock()
+		r.warns = append(r.warns, m)
+		r.mu.Unlock()
+	}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (r *warnRig) superseded() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, w := range r.warns {
+		if strings.Contains(w, "superseded") {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// sharedFile is the path of the listed shared single-day archive of day.
+func sharedFile(t *testing.T, e *Engine, day int) archiveFile {
+	t.Helper()
+	for _, f := range e.arch.files {
+		if f.producer == "" && f.first == day && f.last == day {
+			return f
+		}
+	}
+	t.Fatalf("no shared file of %s in %v", dayName(day), fileNames(e))
+	return archiveFile{}
+}
+
+// mergedWithCopy exports three days of dir, merges them, and returns the
+// view's sums and a copy of the middle day's pre-merge file (path, bytes).
+func mergedWithCopy(t *testing.T, e *Engine) (want, name string, data []byte) {
+	t.Helper()
+	addSync(t, e, dayRows(t, 1, 3, mergeWeek, mergeWeek+1, mergeWeek+2)...)
+	exportDays(t, e, mergeWeek, mergeWeek+1, mergeWeek+2)
+	want = rowSums(t, e)
+	f := sharedFile(t, e, mergeWeek+1)
+	data, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeNow(t, e)
+	if len(e.arch.files) != 1 {
+		t.Fatalf("archives %v, want one merged file", fileNames(e))
+	}
+	return want, filepath.Base(f.path), data
+}
+
+func TestRestoredDailyFileNotReadTwice(t *testing.T) {
+	dir := t.TempDir()
+	var r warnRig
+	o := FileOptions{Dir: dir, KeepDays: 60}
+	e := r.open(t, o)
+	want, name, data := mergedWithCopy(t, e)
+	e.Close()
+	restored := filepath.Join(dir, ArchiveDir, name)
+	if err := os.WriteFile(restored, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e = r.open(t, o)
+	defer func() { e.Close() }()
+	if got := rowSums(t, e); got != want {
+		t.Errorf("after restore: %s, want %s", got, want)
+	}
+	checkDistinct(t, e)
+	if w := r.superseded(); len(w) != 1 || !strings.Contains(w[0], "ignoring 1 superseded file") || !strings.Contains(w[0], name) {
+		t.Errorf("warnings %q, want one naming %s", w, name)
+	}
+	if _, err := os.Stat(restored); err != nil {
+		t.Errorf("superseded file deleted at open: %v", err)
+	}
+	if u := e.ArchiveUsage(); u.Bytes != totalBytes(e) {
+		t.Errorf("usage %d bytes, want %d (superseded counted)", u.Bytes, totalBytes(e))
+	}
+	// An archive pass reads it nowhere: not merged, not re-exported.
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowSums(t, e); got != want {
+		t.Errorf("after an archive pass: %s, want %s", got, want)
+	}
+	if _, err := os.Stat(restored); err != nil {
+		t.Errorf("superseded file gone before it expired: %v", err)
+	}
+	// Past keep-days it expires like any file.
+	if err := e.Archive(mergeWeek + 1 + 61); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(restored); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("superseded file after expiry: %v", err)
+	}
+}
+
+func TestLostJournalAfterMerge(t *testing.T) {
+	dir := t.TempDir()
+	var r warnRig
+	o := FileOptions{Dir: dir, KeepDays: 60}
+	e := r.open(t, o)
+	addSync(t, e, dayRows(t, 1, 3, mergeWeek, mergeWeek+1, mergeWeek+2)...)
+	exportDays(t, e, mergeWeek, mergeWeek+1, mergeWeek+2)
+	want := rowSums(t, e)
+	e.wmu.Lock()
+	e.stopCommitAfter = 2 // every file renamed, journal not yet published
+	err := e.mergeArchives(archDay)
+	e.stopCommitAfter = 0
+	e.wmu.Unlock()
+	if !errors.Is(err, errStopped) {
+		t.Fatalf("merge: %v, want errStopped", err)
+	}
+	e.Close()
+	journals, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, "commit-*.json"))
+	if len(journals) != 1 {
+		t.Fatalf("journals %v, want one", journals)
+	}
+	if err := os.Remove(journals[0]); err != nil {
+		t.Fatal(err)
+	}
+	e = r.open(t, o)
+	defer e.Close()
+	if got := rowSums(t, e); got != want {
+		t.Errorf("after reopen: %s, want %s", got, want)
+	}
+	checkDistinct(t, e)
+	n := 0
+	for _, f := range e.arch.files {
+		if f.superseded {
+			n++
+			if f.first != f.last {
+				t.Errorf("merged file %s superseded", filepath.Base(f.path))
+			}
+		}
+	}
+	if n != 3 || len(r.superseded()) != 1 {
+		t.Errorf("%d superseded (warnings %q), want the three daily files and one warning", n, r.superseded())
+	}
+}
+
+func TestCapEvictsSupersededFirst(t *testing.T) {
+	r := &capRig{dir: t.TempDir()}
+	r.open(t, 0, true)
+	a := producerKey("a", "x")
+	for i, d := range []int{mergeWeek, mergeWeek + 1, mergeWeek + 2} {
+		addSync(t, r.e, producerRows(t, d, 1+i*100, 12, "a", "x")...)
+		addSync(t, r.e, producerRows(t, d, 50+i*100, 2, "b", "")...)
+	}
+	addSync(t, r.e, withSeq(logRec(t, "s", "api", `,"n":0`), archDay<<32+1))
+	exportDays(t, r.e, mergeWeek, mergeWeek+1, mergeWeek+2)
+	want := rowSums(t, r.e)
+	saved := sharedFile(t, r.e, mergeWeek+1)
+	data, err := os.ReadFile(saved.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.files.NoMerge = false
+	mergeNow(t, r.e)
+	if len(filesOf(r.e, a)) != 3 || len(filesOf(r.e, "")) != 1 {
+		t.Fatalf("archives %v, want a's three files and one merged", fileNames(r.e))
+	}
+	r.e.Close()
+	if err := os.WriteFile(saved.path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.open(t, 0, true)
+	limit := totalBytes(r.e) - saved.bytes
+	// Without it the cap would take a's oldest file: a has the most bytes.
+	// (No merge: one would fold a restored file the cap missed into the merged one.)
+	r.open(t, limit, true)
+	r.archive(t)
+	if _, err := os.Stat(saved.path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("superseded file kept: %v", err)
+	}
+	if len(filesOf(r.e, a)) != 3 || len(filesOf(r.e, "")) != 1 {
+		t.Errorf("archives %v, want a's three files and the merged one kept", fileNames(r.e))
+	}
+	if got := r.warned("dropped"); len(got) != 0 {
+		t.Errorf("eviction logs %q, want none for a superseded file", got)
+	}
+	if got := rowSums(t, r.e); got != want {
+		t.Errorf("after the cap: %s, want %s", got, want)
+	}
+}
+
+func TestSupersededRebuildsIndex(t *testing.T) {
+	dir := t.TempDir()
+	var r warnRig
+	o := FileOptions{Dir: dir, KeepDays: 60}
+	e := r.open(t, o)
+	mergedWithCopy(t, e)
+	merged := e.arch.files[0]
+	// A stale index row, as rows no longer read would leave.
+	ghostRow := func(e *Engine) {
+		t.Helper()
+		e.wmu.Lock()
+		defer e.wmu.Unlock()
+		if err := e.exec("INSERT INTO loghorn_db.main._instances SELECT * REPLACE ('ghost' AS app_key, key || '-ghost' AS key) FROM loghorn_db.main._instances WHERE app_key = 's' LIMIT 1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ghostRow(e)
+	e.Close()
+
+	// A file of ghost rows for a merged day, older than the merge.
+	other := t.TempDir()
+	g := r.open(t, FileOptions{Dir: other, KeepDays: 60})
+	addSync(t, g, producerRows(t, mergeWeek+1, 1000, 3, "ghost", "")...)
+	exportDays(t, g, mergeWeek+1)
+	data, err := os.ReadFile(sharedFile(t, g, mergeWeek+1).path)
+	g.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ArchiveDir, archiveName(mergeWeek+1, mergeWeek+1, "", merged.gen-1)), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reopen := func() *Engine {
+		t.Helper()
+		e := r.open(t, o)
+		if err := e.EnsureInstances(nil); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e = reopen()
+	if rows := ixRows(t, e, "all_instances", "app_key = 'ghost'"); len(rows) != 0 {
+		t.Errorf("index rows of ghost after the rebuild: %v", rows)
+	}
+	if rows := ixRows(t, e, "all_instances", "app_key = 's'"); len(rows) == 0 {
+		t.Error("no index rows of s after the rebuild")
+	}
+	var n int
+	if err := e.DB().QueryRow("SELECT count(*) FROM all_records WHERE _app_key = 'ghost'").Scan(&n); err != nil || n != 0 {
+		t.Errorf("ghost records read: %d (%v)", n, err)
+	}
+	// The same superseded files at the next open: no rebuild.
+	ghostRow(e)
+	e.Close()
+	e = reopen()
+	defer e.Close()
+	if rows := ixRows(t, e, "all_instances", "app_key = 'ghost'"); len(rows) != 1 {
+		t.Errorf("index rows of ghost %v, want the one added (no second rebuild)", rows)
+	}
+}

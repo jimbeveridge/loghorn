@@ -25,10 +25,12 @@ func (e *Engine) mergeBytes() int64 {
 // rows and end before yesterday (yesterday's file stays alone, so late rows
 // rarely land on a merged day). Within a bucket they merge oldest first while
 // the running total of their bytes stays within MergeBytes; a group of one
-// is left alone. Each group is one commit replacing its files with
-// records-<first>_<last>.g<gen>.parquet, deduplicated and checked like an
-// export; a failed group keeps its files and is tried again next time.
-// Writer side, wmu held, schemaMu not held.
+// is left alone. A group never leaves out a current shared file whose days
+// overlap its range (mergeGroups), so markSuperseded can tell the files a
+// merge consumed from its name alone. Each group is one commit replacing its
+// files with records-<first>_<last>.g<gen>.parquet, deduplicated and checked
+// like an export; a failed group keeps its files and is tried again next
+// time. Writer side, wmu held, schemaMu not held.
 func (e *Engine) mergeArchives(today int) error {
 	if e.files.NoMerge {
 		return nil
@@ -38,19 +40,18 @@ func (e *Engine) mergeArchives(today int) error {
 		return nil // which days are hot is unknown: merge nothing
 	}
 	buckets := map[int][]archiveFile{}
+	blocked := map[string]bool{}
 	var keys []int
 	for _, f := range e.arch.files { // oldest first
 		b := f.first / mergeBucketDays
-		if f.producer != "" || f.last >= today-1 || f.last/mergeBucketDays != b {
+		if f.producer != "" || f.superseded || f.last/mergeBucketDays != b {
 			continue
 		}
 		isHot := false
 		for d := f.first; d <= f.last && !isHot; d++ {
 			isHot = hot[d]
 		}
-		if isHot {
-			continue
-		}
+		blocked[f.path] = isHot || f.last >= today-1
 		if _, seen := buckets[b]; !seen {
 			keys = append(keys, b)
 		}
@@ -59,7 +60,7 @@ func (e *Engine) mergeArchives(today int) error {
 	slices.Sort(keys)
 	var errs []error
 	for _, b := range keys {
-		for _, g := range mergeGroups(buckets[b], e.mergeBytes()) {
+		for _, g := range mergeGroups(buckets[b], blocked, e.mergeBytes()) {
 			if err := e.mergeGroup(g); err != nil {
 				errs = append(errs, err)
 			}
@@ -68,9 +69,26 @@ func (e *Engine) mergeArchives(today int) error {
 	return errors.Join(errs...)
 }
 
-// mergeGroups splits a bucket's candidates (oldest first) into runs whose
-// bytes total at most limit, dropping runs of one file.
-func mergeGroups(files []archiveFile, limit int64) [][]archiveFile {
+// mergeGroups splits a bucket's current shared files (oldest first) into
+// runs whose bytes total at most limit, dropping runs of one file. Files
+// whose days overlap (a merged file and late rows for one of its days) go
+// together or not at all, and a run never reaches past a blocked file (hot
+// or too recent), so a merged file's range holds no current shared file it
+// didn't consume. An overlapping set over limit, or with a blocked file,
+// isn't merged.
+func mergeGroups(files []archiveFile, blocked map[string]bool, limit int64) [][]archiveFile {
+	// Sets of files whose days overlap, as the files are sorted by first day.
+	var sets [][]archiveFile
+	last := 0
+	for _, f := range files {
+		if len(sets) > 0 && f.first <= last {
+			sets[len(sets)-1] = append(sets[len(sets)-1], f)
+			last = max(last, f.last)
+			continue
+		}
+		sets = append(sets, []archiveFile{f})
+		last = f.last
+	}
 	var out [][]archiveFile
 	var cur []archiveFile
 	var total int64
@@ -80,12 +98,22 @@ func mergeGroups(files []archiveFile, limit int64) [][]archiveFile {
 		}
 		cur, total = nil, 0
 	}
-	for _, f := range files {
-		if len(cur) > 0 && total+f.bytes > limit {
+	for _, s := range sets {
+		var n int64
+		stop := false
+		for _, f := range s {
+			n += f.bytes
+			stop = stop || blocked[f.path]
+		}
+		if stop || (len(s) > 1 && n > limit) {
+			flush()
+			continue
+		}
+		if len(cur) > 0 && total+n > limit {
 			flush()
 		}
-		cur = append(cur, f)
-		total += f.bytes
+		cur = append(cur, s...)
+		total += n
 	}
 	flush()
 	return out

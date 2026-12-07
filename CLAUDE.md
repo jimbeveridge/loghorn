@@ -218,7 +218,12 @@ float64 math.
   through `commit` (`internal/duckstore/commit.go`: journal, view swap,
   recovery at open). A file of a finished commit can later be replaced or
   evicted, so nothing may infer a commit's completeness from which of its
-  files exist.
+  files exist. A file put back by hand (or left by a lost journal) whose
+  rows a later commit holds is superseded (`markSuperseded`, from names
+  alone): never read, warned about at open, deleted by expiry or first by
+  the cap; any other file put in by hand is read as current. A merge must
+  consume every current shared file its range overlaps (`mergeGroups`), or
+  the names stop telling which files it replaced.
 - A record added straight to an engine in a test needs
   `Seq = DayNumber(day)<<32 + n`: the archive reads the arrival day from
   `_id`'s high 32 bits, so a small `Seq` is day 0 and expires at once.

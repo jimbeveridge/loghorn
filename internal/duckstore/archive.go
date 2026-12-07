@@ -22,13 +22,15 @@ const archivePrefix = "records-"
 
 // archiveFile is one published archive: days first..last, the producer
 // key of a producer file ("" for a shared one), the commit's gen (0 for a
-// legacy name) and the file's size.
+// legacy name) and the file's size. A superseded file (markSuperseded) is
+// listed but never read: only expiry and the cap delete it.
 type archiveFile struct {
 	first, last int
 	producer    string
 	gen         int
 	path        string
 	bytes       int64
+	superseded  bool
 }
 
 type archiveState struct {
@@ -63,19 +65,24 @@ func (e *Engine) keepDays() int {
 }
 
 // loadArchives lists the archives in the files' directory, finishing or
-// undoing any commit a crash interrupted.
+// undoing any commit a crash interrupted, and notes the superseded ones
+// (noteSuperseded).
 func (e *Engine) loadArchives() error {
 	files, err := listArchives(e.archiveDir())
 	if err != nil {
 		return err
 	}
 	e.arch.files = files
+	if err := e.noteSuperseded(); err != nil {
+		e.warnOnce("loghorn: DuckDB: " + firstLine(err))
+	}
 	return nil
 }
 
 // listArchives lists the archives in dir, oldest first. Writer side: it
 // removes exports a crash left unfinished and finishes or undoes
-// interrupted commits (recoverCommits). A missing dir has none.
+// interrupted commits (recoverCommits), then marks the superseded archives
+// (markSuperseded). A missing dir has none.
 func listArchives(dir string) ([]archiveFile, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -105,7 +112,9 @@ func listArchives(dir string) ([]archiveFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sortArchives(files), nil
+	files = sortArchives(files)
+	markSuperseded(files)
+	return files, nil
 }
 
 // sortArchives orders archives oldest first: by first day, last day, gen.
@@ -140,12 +149,16 @@ func archiveSelect(paths []string) string {
 // that still has rows in a hot table (a crash between publishing it and
 // deleting them, or late rows) leaves out the rows it shares with them, so
 // nothing is read twice; and one that starts before the expiry cutoff (a
-// merged file straddling it) leaves out the expired days.
+// merged file straddling it) leaves out the expired days. Superseded archives are
+// left out.
 func (e *Engine) archiveSelects() []string {
 	type group struct{ overlap, expired bool }
 	paths := map[group][]string{}
 	hot, known := e.hotDays()
 	for _, f := range e.arch.files {
+		if f.superseded {
+			continue
+		}
 		g := group{overlap: !known, expired: e.arch.cutoff > 0 && f.first < e.arch.cutoff} // unknown: any archive may overlap
 		for d := f.first; d <= f.last && !g.overlap; d++ {
 			g.overlap = hot[d]
@@ -309,7 +322,8 @@ func (e *Engine) heavyRows() int {
 }
 
 // archiveDay exports one day of p in one commit: the day's hot rows, with
-// the rows of the day's earlier single-day archives that aren't hot, go to
+// the rows of the day's earlier single-day archives (superseded ones
+// aside) that aren't hot, go to
 // new files that replace those archives, and the day's rows leave p. A
 // producer (app and service) with at least HeavyRows rows that day gets a
 // file of its own; the rest go to one shared file (none if nothing is
@@ -321,7 +335,7 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	var replaces []archiveFile
 	var paths []string
 	for _, f := range e.arch.files {
-		if f.first == day && f.last == day {
+		if f.first == day && f.last == day && !f.superseded {
 			replaces = append(replaces, f)
 			paths = append(paths, f.path)
 		}

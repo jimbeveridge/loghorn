@@ -313,11 +313,13 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err != nil {
 		return err
 	}
-	if len(archives) > 0 {
-		paths := make([]string, len(archives))
-		for j, a := range archives {
-			paths[j] = a.path
+	var paths []string
+	for _, a := range archives {
+		if !a.superseded { // never read (markSuperseded)
+			paths = append(paths, a.path)
 		}
+	}
+	if len(paths) > 0 {
 		src := archiveSelect(paths) + " WHERE _id NOT IN (SELECT _id FROM " + pt.ref() + ")"
 		if err := e.recordBatches(src, func(recs []record.Record) error { tl.add(recs); return nil }); err != nil {
 			return err

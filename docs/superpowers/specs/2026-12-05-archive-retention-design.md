@@ -160,6 +160,38 @@ and sum of `_id` and xor-hash of `_raw` and attributes (`compareRows`), and
 day stays hot (export) or the inputs stay (merge), with a warning, retried
 next time.
 
+### Superseded files
+
+Recovery needs the journals. If one is lost, or an old archive is copied
+back by hand under its name, files whose rows a later commit already holds
+would be read again. `markSuperseded` finds them from names alone (legacy =
+gen 0), right after recovery in `listArchives`. A file is **superseded**
+when:
+
+1. it covers one day D and another single-day file of D (shared or
+   producer) has a higher gen: every export of D replaces all of D's
+   single-day files;
+2. it is a shared single-day file of D and a merged file covering D has a
+   higher gen: the merge consumed it (late rows exported after the merge
+   have a higher gen and stay current);
+3. it is a merged file and an overlapping merged file has a higher gen.
+
+Rules 2 and 3 rely on the merge never leaving out a current shared file
+whose days overlap its range (Part 3). Producer files are never merged, so
+only rule 1 applies to them: a producer file restored for a merged day with
+no other single-day file left is read (names can't tell it apart from a
+current one).
+
+A superseded file is never read: not by `all_records` (`archiveSelects`),
+an export's source or R, a merge, Migrate's tally rebuild, or
+`ArchiveUsage().Producers`. It isn't deleted at open: expiry deletes it as
+any file (it never outlives the file that supersedes it), and the cap counts
+its bytes and evicts superseded files first, oldest first. Serve's log gets
+one warning at open (`ignoring N superseded files (a lost commit journal or
+a hand edit), e.g. …`). When a file is superseded that wasn't at the last
+open (the names are kept in `_meta`), the run index loses its stamp, so
+`EnsureInstances` rebuilds it from the files that are read.
+
 ### Export (`archiveDay`, per closed day)
 
 Source: the day's hot rows, plus the rows of the day's existing
@@ -190,7 +222,11 @@ After export and expiry, in `archive()`:
   merged file never crosses a bucket, and a single-day file trivially
   doesn't). For each bucket with 2+ candidates: merge them, oldest first,
   while the running total of `bytes` stays ≤ `MergeBytes`; a group of 1
-  is left alone.
+  is left alone. Files whose days overlap (a merged file and late rows for
+  one of its days) join a group together or not at all (not when together
+  they exceed `MergeBytes`), and a group never reaches past a shared file
+  that isn't a candidate (hot or yesterday's), so a merged file's range
+  holds no current shared file it didn't consume (see Superseded files).
 - Output: one file `records-<first>_<last>.g<gen>.parquet` (or without
   `_<last>` if one day), `ORDER BY _id`, deduped and validated as above,
   committed with R = the group.

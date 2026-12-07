@@ -13,7 +13,7 @@ import (
 type Usage struct {
 	Bytes, Cap int64
 	KeepDays   int
-	Producers  []ProducerUsage // producer files only, most bytes first
+	Producers  []ProducerUsage // current producer files only, most bytes first
 }
 
 // ProducerUsage is one producer's files (an app and service with a file of
@@ -26,7 +26,8 @@ type ProducerUsage struct {
 }
 
 // ArchiveUsage reports the archive's bytes, its cap and keep days, and the
-// producers' files. A memory engine's is zero (KeepDays 0). Reader side:
+// producers' files (Bytes counts superseded files too, which the cap
+// evicts first; Producers leaves them out). A memory engine's is zero (KeepDays 0). Reader side:
 // it reads the listing under schemaMu.
 func (e *Engine) ArchiveUsage() Usage {
 	if e.files == nil {
@@ -38,7 +39,7 @@ func (e *Engine) ArchiveUsage() Usage {
 	by := map[string]int{}
 	for _, f := range e.arch.files {
 		u.Bytes += f.bytes
-		if f.producer == "" {
+		if f.producer == "" || f.superseded {
 			continue
 		}
 		i, ok := by[f.producer]
@@ -82,7 +83,7 @@ func (e *Engine) producerName(key string) producerID {
 func (e *Engine) loadProducerNames() {
 	found := map[string]producerID{}
 	for _, f := range e.arch.files {
-		if f.producer == "" {
+		if f.producer == "" || f.superseded {
 			continue
 		}
 		if _, ok := e.arch.names[f.producer]; ok {
@@ -125,7 +126,7 @@ func newest(f archiveFile, files []archiveFile) bool {
 }
 
 // capVictim is the next file the cap evicts, or false when none may go.
-// Each producer's newest file and the newest shared file are kept. The
+// Superseded files go first, oldest first. Then each producer's newest file and the newest shared file are kept. The
 // producer with the most bytes in producer files that has another file loses
 // its oldest (ties: the smaller producer key); with none, the oldest shared
 // file goes. files is oldest first.
@@ -134,6 +135,9 @@ func capVictim(files []archiveFile) (archiveFile, bool) {
 	bytes := map[string]int64{}
 	var shared []archiveFile
 	for _, f := range files {
+		if f.superseded {
+			return f, true
+		}
 		if f.producer == "" {
 			shared = append(shared, f)
 			continue
@@ -187,6 +191,9 @@ func (e *Engine) enforceCap() error {
 			return err
 		}
 		total -= f.bytes
+		if f.superseded {
+			continue // its rows weren't read
+		}
 		if f.producer == "" {
 			e.warnKeyed(fmt.Sprintf("archive-cap shared %d", f.first),
 				"loghorn: archive over its cap: dropped the shared archive of "+dayRange(f.first, f.last))
