@@ -549,7 +549,11 @@ loghorn query '/?q=…'                            # no host: the running serve,
 - `-sql <text | @file | @->` runs one read-only DuckDB query against the running
   serve instead of a URL: `loghorn query -sql 'SELECT count(*) FROM loghorn.tables'`.
   `loghorn.tables` lists the tables and views to query (`SHOW TABLES` is not the
-  way). The answer is at most 1,000 rows unless `-limit` says more, never more than
+  way). `loghorn.favorites` lists every favorite (built-ins, global and each app's) with its
+  filter as `where_sql` and its page link; a global favorite with saved columns is also
+  a view, `favorites."<id>"`. `loghorn.fields` lists field paths with their SQL names
+  and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
+  `loghorn help query` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than
   100,000, and a query that runs longer than 10 s is stopped. DESCRIBE, SHOW and
   SUMMARIZE are accepted. Text after a trailing `;` is refused.
 - Flags may come before or after the URL.
