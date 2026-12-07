@@ -36,6 +36,7 @@ type ixRow struct {
 	day                                                sql.NullInt32
 	first, last                                        sql.NullTime
 	firstID, lastID, n                                 int64
+	test                                               bool
 }
 
 // ixRows reads table's rows (all_instances, or a part's _instances) that
@@ -52,7 +53,7 @@ func ixRows(t *testing.T, e *Engine, table, where string, args ...any) []ixRow {
 	for rows.Next() {
 		var r ixRow
 		if err := rows.Scan(&r.kind, &r.key, &r.app, &r.host, &r.repo, &r.branch, &r.env, &r.service, &r.commit,
-			&r.pid, &r.run, &r.day, &r.first, &r.last, &r.firstID, &r.lastID, &r.n); err != nil {
+			&r.pid, &r.run, &r.day, &r.first, &r.last, &r.firstID, &r.lastID, &r.n, &r.test); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, r)
@@ -398,7 +399,7 @@ func TestRebuildMatchesLive(t *testing.T) {
 	at(d1, t1(43), "shop", "otel.resource.service.instance.id", "A", "otel.resource.host.name", "laptop",
 		"host.name", "other", "vcs.ref.head.revision", "c2")
 	at(d1, t1(44), "other", "acme.run.id", "x", "vcs.repository.url.full", "git@github.com:me/shop.git")
-	at(d1, t1(45), "other", "service.instance.id", "B", "acme.run.id", "x")
+	at(d1, t1(45), "other", "service.instance.id", "B", "acme.run.id", "x", "test.case.name", "TestB")
 	// The same launch after its lines joined the child's app and service: a
 	// second launch row.
 	at(d1, t1(46), "other", record.RunIDField, "R1", "otel.resource.service.name", "shop-api")
@@ -437,5 +438,85 @@ func TestRebuildMatchesLive(t *testing.T) {
 	rebuilt := ixRows(t, e, table, "true")
 	if !reflect.DeepEqual(live, rebuilt) {
 		t.Errorf("rebuilt rows differ:\nlive    %+v\nrebuilt %+v", live, rebuilt)
+	}
+}
+
+// testFlags is the test column of table's rows, by key.
+func testFlags(t *testing.T, e *Engine, table string) map[string]bool {
+	t.Helper()
+	m := map[string]bool{}
+	for _, r := range ixRows(t, e, table, "true") {
+		m[r.key] = r.test
+	}
+	return m
+}
+
+// TestInstancesTestFlag: a row is a test row when one of its records has a
+// key in OTel's test.* namespace, as a record attribute or a resource one;
+// an app's own <app>.test.* key doesn't count. The rebuild agrees.
+func TestInstancesTestFlag(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Engine {
+		e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := open()
+	d := floorDay(ixT0)
+	var recs []record.Record
+	at := func(m time.Duration, inst string, kv ...any) {
+		r := ixRec("shop", ixT0.Add(m*time.Minute), append([]any{"otel.resource.service.instance.id", inst,
+			"otel.resource.service.name", "shop-api"}, kv...)...)
+		r.Seq = d<<32 + len(recs) + 1
+		recs = append(recs, r)
+	}
+	at(0, "A", "http.route", "/cart")
+	at(1, "A", "test.case.name", "TestCart", "http.route", "/cart")
+	at(2, "A")
+	at(3, "B", "otel.resource.test.suite.name", "cart")
+	at(4, "C", "shop.test.file", "cart_test.go")
+	at(5, "D", "http.route", "/bids", "testing", "x", "otel.resource.tests", "y")
+	addSync(t, e, recs...)
+	const table = "loghorn_db.main._instances"
+	want := map[string]bool{"A": true, "B": true, "C": false, "D": false}
+	if got := testFlags(t, e, table); !reflect.DeepEqual(got, want) {
+		t.Errorf("live test flags %v, want %v", got, want)
+	}
+	if got := testFlags(t, e, "all_instances"); !reflect.DeepEqual(got, want) {
+		t.Errorf("all_instances test flags %v, want %v", got, want)
+	}
+	if _, err := e.DB().Exec("DELETE FROM loghorn_db.main._meta WHERE key = 'instances_config'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e = open()
+	defer e.Close()
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := testFlags(t, e, table); !reflect.DeepEqual(got, want) {
+		t.Errorf("rebuilt test flags %v, want %v", got, want)
+	}
+}
+
+// TestInstancesTestFlagAcrossBatches: a test record that arrives in a later
+// batch than the row's first records still marks the row.
+func TestInstancesTestFlagAcrossBatches(t *testing.T) {
+	g := newRig(t)
+	inst := func(kv ...any) record.Record {
+		return ixRec("shop", ixT0, append([]any{"otel.resource.service.instance.id", "A"}, kv...)...)
+	}
+	g.add(inst())
+	if got := testFlags(t, g.e, "all_instances"); got["A"] {
+		t.Fatalf("before the test record: %v", got)
+	}
+	g.add(inst("test.case.name", "TestCart"))
+	g.add(inst())
+	if got := testFlags(t, g.e, "all_instances"); !got["A"] {
+		t.Errorf("after the test record: %v, want A true", got)
 	}
 }

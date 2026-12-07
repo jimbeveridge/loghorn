@@ -26,6 +26,7 @@ var RunsFields = runsFields(
 	"duration_ms", schema.TFloat,
 	"records", schema.TInt,
 	"instances", schema.TInt,
+	"is_test", schema.TBool,
 )
 
 // runsFields makes RunsFields from path, type pairs.
@@ -45,19 +46,20 @@ func runsFields(pt ...any) []schema.Field {
 // in each, with that lane's bounds and counts. commit is the run's, over
 // all its lanes: of its rows with a commit, the one with the lowest
 // first_id (as query.pickThis). pid is the lane's pid when every row with
-// one agrees, else NULL. Times are TIMESTAMPTZ and run_key is computed as
+// one agrees, else NULL. is_test is true when any of the lane's rows is a
+// test row (_instances.test). Times are TIMESTAMPTZ and run_key is computed as
 // in loghorn.instances. The view is unordered; read it ORDER BY last_time
 // DESC NULLS LAST, key.
 const runsSelect = `SELECT key, app_key, service, env, host, repo, branch, "commit", pid,
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
-  CAST(epoch_us(last_time) - epoch_us(first_time) AS DOUBLE) / 1000 AS duration_ms, records, instances
+  CAST(epoch_us(last_time) - epoch_us(first_time) AS DOUBLE) / 1000 AS duration_ms, records, instances, is_test
 FROM (
   SELECT run_key AS key, app_key, service, env, host, repo, branch, any_value(run_commit) AS "commit",
     CASE WHEN count(DISTINCT pid) = 1 THEN min(pid) END AS pid,
     min(first_time) AS first_time, max(last_time) AS last_time,
-    CAST(sum(n) AS BIGINT) AS records, count(*) AS instances
+    CAST(sum(n) AS BIGINT) AS records, count(*) AS instances, coalesce(bool_or(test), false) AS is_test
   FROM (
-    SELECT coalesce('run:' || run_value, key) AS run_key, app_key, host, repo, branch, env, service, pid, first_time, last_time, n,
+    SELECT coalesce('run:' || run_value, key) AS run_key, app_key, host, repo, branch, env, service, pid, first_time, last_time, n, test,
       min_by("commit", first_id) FILTER (WHERE "commit" IS NOT NULL) OVER (PARTITION BY app_key, coalesce('run:' || run_value, key)) AS run_commit
     FROM ` + sessionSchema + `all_instances
     WHERE kind IN ('instance', 'pid', 'launch')

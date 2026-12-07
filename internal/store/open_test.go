@@ -560,3 +560,28 @@ func TestEnsureInstancesOnConfigChange(t *testing.T) {
 		t.Errorf("same config printed %q, want no rebuild", p)
 	}
 }
+
+// TestOldInstancesGainTestColumn: a file whose _instances predates the test
+// column (stamped "instances 2") gains it at open, filled from its records,
+// and is stamped "instances 3".
+func TestOldInstancesGainTestColumn(t *testing.T) {
+	dir := t.TempDir()
+	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour),
+		`{"timestamp":"2026-11-23T10:00:00Z","message":"m","service.namespace":"shop","service.instance.id":"A","test.case.name":"TestCart"}`,
+		`{"timestamp":"2026-11-23T10:00:01Z","message":"m","service.namespace":"shop","service.instance.id":"B"}`)
+	openWith(t, dir, nil)
+	fileQuery(t, dir, "ALTER TABLE _instances DROP COLUMN test")
+	fileQuery(t, dir, "UPDATE _meta SET value = 'instances 2' WHERE key = 'instances_config'")
+	if p := openWith(t, dir, nil); !strings.Contains(p, "indexed runs") {
+		t.Errorf("progress %q, want a rebuild", p)
+	}
+	if got := fileQuery(t, dir, "SELECT key, test FROM _instances ORDER BY key"); !reflect.DeepEqual(got, []string{"A|true", "B|false"}) {
+		t.Errorf("test column %v", got)
+	}
+	if got := fileQuery(t, dir, "SELECT value FROM _meta WHERE key = 'instances_config'"); !reflect.DeepEqual(got, []string{"instances 3"}) {
+		t.Errorf("stamp %v", got)
+	}
+	if p := openWith(t, dir, nil); p != "" {
+		t.Errorf("next open printed %q, want no rebuild", p)
+	}
+}

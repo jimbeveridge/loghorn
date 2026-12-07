@@ -17,8 +17,8 @@ import (
 // file's _instances was built with.
 const instancesConfigKey = "instances_config"
 
-// instancesConfig names what the index's rows mean: "instances 2", then a
-// line "<app>=<attr>" per app with a run attribute, sorted. The 2 is bumped
+// instancesConfig names what the index's rows mean: "instances 3", then a
+// line "<app>=<attr>" per app with a run attribute, sorted. The 3 is bumped
 // whenever the index's meaning changes, so every file is rebuilt once.
 func instancesConfig(runAttrs map[string]string) string {
 	var lines []string
@@ -28,7 +28,7 @@ func instancesConfig(runAttrs map[string]string) string {
 		}
 	}
 	sort.Strings(lines)
-	s := "instances 2"
+	s := "instances 3"
 	for _, l := range lines {
 		s += "\n" + l
 	}
@@ -140,7 +140,7 @@ func groupKeySQL(app, host, repo, branch, env, service, commit, day string) stri
 // record.Identity reads them. One limit: a pid's records are ordered by
 // _time (untimed last), where the live indexer takes them in arrival order,
 // so untimed or out-of-order pid records can split into sessions
-// differently.
+// differently. test is isTestRecord over the record's attributes keys.
 func (e *Engine) rebuildSQL(src string) string {
 	var paths []string
 	idx := map[string]int{} // attr -> 1-based index of its resource path in j
@@ -178,17 +178,18 @@ func (e *Engine) rebuildSQL(src string) string {
 	}
 	groupKey := groupKeySQL("app", "host", "repo", "branch", "env", "service", `"commit"`, "day")
 	pidWin := "PARTITION BY app, host, service, pid"
-	facets := "_id, _time, app, host, repo, branch, env, service, \"commit\""
+	facets := "_id, _time, app, host, repo, branch, env, service, \"commit\", test"
 	first := func(c string) string {
 		return "min_by(" + c + ", _id) FILTER (WHERE " + c + " IS NOT NULL)"
 	}
 	return `WITH r AS (
 	SELECT _id, _time, coalesce(_app_key, '') AS app, "service.instance.id" AS inst, "process.pid" AS pid,
 		"service.name" AS service, "deployment.environment.name" AS env,
-		json_extract(attributes, [` + strings.Join(paths, ", ") + `]) AS j
+		json_extract(attributes, [` + strings.Join(paths, ", ") + `]) AS j,
+		coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.'))) > 0, false) AS test
 	FROM (` + src + `)
 ), f AS (
-	SELECT _id, _time, app, inst, pid, service, env, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,
+	SELECT _id, _time, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,
 		` + commit + ` AS "commit", ` + runID + ` AS run_id, ` + runValue + ` AS run_value
 	FROM r
 ), k AS (
@@ -221,6 +222,6 @@ func (e *Engine) rebuildSQL(src string) string {
 )
 SELECT kind, key, ` + first("nullif(app, '')") + `, ` + first("host") + `, ` + first("repo") + `, ` + first("branch") + `,
 	` + first("env") + `, ` + first("service") + `, ` + first(`"commit"`) + `, ` + first("pid") + `, ` + first("run_value") + `,
-	` + first("day") + `, min(_time), max(_time), min(_id), max(_id), count(*)
+	` + first("day") + `, min(_time), max(_time), min(_id), max(_id), count(*), bool_or(test)
 FROM keyed GROUP BY kind, key`
 }

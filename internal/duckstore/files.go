@@ -116,7 +116,8 @@ func (e *Engine) attachFiles() error {
 // keeps its stamp: one at another version is Migrate's to change. A new
 // file's _instances is stamped as built with the current run attributes;
 // an existing file that had no _instances loses its _instances stamp, so
-// EnsureInstances rebuilds it.
+// EnsureInstances rebuilds it. An _instances from before the test column
+// gains it here; its older stamp makes EnsureInstances fill it.
 func (e *Engine) createTables(p *part) error {
 	created, err := e.missingTable(p.alias, recordsTable)
 	if err != nil {
@@ -129,7 +130,7 @@ func (e *Engine) createTables(p *part) error {
 	if err := e.exec("BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())} {
+	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef()), addTestColumn(p.instancesRef())} {
 		if err = e.exec(ddl); err != nil {
 			break
 		}

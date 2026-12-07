@@ -50,7 +50,9 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
 --   Table loghorn.instances indexes the instances, launches and groups of
 --   records by their identity. Table loghorn.runs has one row per run and
---   lane (key, the run= of a focus, with its bounds and counts).
+--   lane (key, the run= of a focus, with its bounds and counts); is_test is
+--   true when a record of it has a test.* (or otel.resource.test.*) key:
+--   SELECT key FROM loghorn.runs WHERE NOT is_test.
 --   Table loghorn.favorites lists the favorites (id, name, source, where_sql,
 --   columns, url); favorites."<id>" is a view of each global favorite with
 --   saved columns, with no range and no focus. Table loghorn.fields counts

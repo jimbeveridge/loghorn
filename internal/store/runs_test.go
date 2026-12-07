@@ -99,7 +99,7 @@ func TestRunsSchemaFixed(t *testing.T) {
 	for _, f := range sch.Fields {
 		paths = append(paths, f.Path+":"+string(f.Type))
 	}
-	want := "key:string app_key:string service:string env:string host:string repo:string branch:string commit:string pid:int first_time:timestamp last_time:timestamp duration_ms:float records:int instances:int"
+	want := "key:string app_key:string service:string env:string host:string repo:string branch:string commit:string pid:int first_time:timestamp last_time:timestamp duration_ms:float records:int instances:int is_test:bool"
 	if sch.Source != record.SourceRuns || strings.Join(paths, " ") != want {
 		t.Errorf("schema %s %v", sch.Source, paths)
 	}
@@ -169,5 +169,24 @@ func TestRunsFavoriteRow(t *testing.T) {
 	}
 	if err := sqlErr(t, s, `SELECT * FROM favorites.dev_runs`, favs); err == nil || !strings.Contains(err.Error(), "dev_runs") {
 		t.Errorf("favorites.dev_runs: %v; want no such view", err)
+	}
+}
+
+// TestRunsIsTest: a run with a record in the test.* namespace has is_test
+// true, in loghorn.runs and in the runs source, where is_test = false drops it.
+func TestRunsIsTest(t *testing.T) {
+	s, base := runsStore(t)
+	r := identRec(base.Add(177*time.Minute), "m", record.AttrHost, "laptop", "service.name", "shop-api",
+		"service.instance.id", "C", "test.case.name", "TestCart")
+	r.AppKey = "shop"
+	addAll(s, []record.Record{r})
+	got := favSQL(t, s, `SELECT key, is_test FROM loghorn.runs WHERE app_key = 'shop' ORDER BY key`, nil)
+	if fmt.Sprint(got.Rows) != "[[A false] [B false] [C true] [D false]]" {
+		t.Errorf("loghorn.runs is_test %v", got.Rows)
+	}
+	_, keys := runsQuery(t, s, query.Query{Range: query.Range{From: "all"}, Columns: []string{"key"},
+		Filters: []query.Filter{{Field: "is_test", Op: "=", Values: []string{"false"}}}})
+	if !slices.Equal(keys, []string{"D", "B", "A"}) {
+		t.Errorf("is_test = false: %v; want D B A", keys)
 	}
 }

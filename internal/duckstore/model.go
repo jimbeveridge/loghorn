@@ -95,12 +95,13 @@ func modelTable(source string) string {
 }
 
 // instancesView is loghorn.instances: the instance index as the model shows
-// it, times as TIMESTAMPTZ and run_key the key of the instance's run (its run
-// attribute's value when it has one, else its own key).
+// it, times as TIMESTAMPTZ, run_key the key of the instance's run (its run
+// attribute's value when it has one, else its own key) and test whether
+// any of its records is a test record.
 const instancesView = `CREATE VIEW memory.loghorn.instances AS
 SELECT kind, key, coalesce('run:' || run_value, key) AS run_key, app_key, host, repo, branch, env, service, "commit", pid, day,
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
-  first_id, last_id, n
+  first_id, last_id, n, test
 FROM ` + sessionSchema + `all_instances`
 
 // attrMacro is loghorn.attr(j, key): the string at the flat key of the JSON
