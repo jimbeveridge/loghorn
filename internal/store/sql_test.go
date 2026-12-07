@@ -163,7 +163,7 @@ func TestStoreSQLOneTablePerSource(t *testing.T) {
 	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(4) {
 		t.Fatalf("logs has %v records, want 4", n)
 	}
-	if got := fmt.Sprint(sqlRows(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, 10).Rows); got != "[[loghorn.favorites] [loghorn.instances] [logs] [spans]]" {
+	if got := fmt.Sprint(sqlRows(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, 10).Rows); got != "[[loghorn.favorites] [loghorn.fields] [loghorn.instances] [logs] [spans]]" {
 		t.Fatalf("loghorn.tables = %s", got)
 	}
 }
@@ -291,5 +291,53 @@ func TestModelAttributesColumn(t *testing.T) {
 	res := sqlRows(t, s, `SELECT attributes->>'http.route', attributes->>'$.http.route', list_contains(json_keys(attributes), '_nested.http.route') FROM logs`, 10)
 	if got := fmt.Sprint(res.Rows); got != "[[b <nil> true]]" {
 		t.Fatalf("rows %s", got)
+	}
+}
+
+func TestFieldsView(t *testing.T) {
+	s := New(ModeLive)
+	s.Add(logRecord(t, sqlLine(1, "api", `,"http.route":"/a","seq":7`)), time.Time{})
+	s.Add(logRecord(t, sqlLine(2, "web", "")), time.Time{})
+	s.Flush()
+	res := sqlRows(t, s, `SELECT source, app_key, path, sql_name, sql_type, sum(n) FROM loghorn.fields WHERE path IN ('http.route', 'code') GROUP BY ALL ORDER BY ALL`, 20)
+	want := `[[logs api code code BIGINT 1] [logs api http.route "http.route" VARCHAR 1] [logs web code code BIGINT 1]]`
+	if got := fmt.Sprint(res.Rows); got != want {
+		t.Fatalf("rows %s\nwant %s", got, want)
+	}
+	// seq is the model's own column: tallied, but no column of its own.
+	res = sqlRows(t, s, `SELECT sql_name IS NULL, sql_type IS NULL FROM loghorn.fields WHERE path = 'seq'`, 20)
+	if got := fmt.Sprint(res.Rows); got != `[[true true]]` {
+		t.Fatalf("seq rows %s", got)
+	}
+	// Live records are tallied under the (local) day they arrived.
+	before := time.Now().Format("2006-01-02")
+	res = sqlRows(t, s, `SELECT DISTINCT CAST(day AS VARCHAR) FROM loghorn.fields`, 20)
+	after := time.Now().Format("2006-01-02")
+	if got := fmt.Sprint(res.Rows); got != "["+"["+before+"]]" && got != "["+"["+after+"]]" {
+		t.Fatalf("days %s; want %s", got, before)
+	}
+}
+
+// TestAttrMacro: attributes is flat (a nested object is stored under its dotted
+// key, a clash under _nested.<key>), so the JSON path $.a.b finds nothing and
+// only the flat key reads the value.
+func TestAttrMacro(t *testing.T) {
+	s := New(ModeLive)
+	s.Add(logRecord(t, sqlLine(1, "api", `,"a.b":"x","a":{"b":"y"},"$k":"d","p/q":"s","n":"12.5"`)), time.Time{})
+	s.Flush()
+	res := sqlRows(t, s, `SELECT loghorn.attr(attributes, 'a.b'), attributes->>'a.b', attributes->>'$.a.b', loghorn.attr(attributes, '$k'),
+  loghorn.attr(attributes, 'p/q'), loghorn.attr(attributes, 'missing') IS NULL, TRY_CAST(loghorn.attr(attributes, 'n') AS DOUBLE) FROM logs`, 5)
+	if got := fmt.Sprint(res.Rows); got != `[[x x <nil> d s true 12.5]]` {
+		t.Fatalf("rows %s", got)
+	}
+}
+
+// TestStoreSQLServiceNameTrap pins the trap the help warns about: an unquoted
+// service.name is table service, column name.
+func TestStoreSQLServiceNameTrap(t *testing.T) {
+	s := viewStore(t)
+	sqlRows(t, s, `SELECT "service.name" FROM spans`, 5)
+	if _, err := s.SQL(context.Background(), `SELECT service.name FROM spans`, 5, nil); err == nil {
+		t.Fatal("unquoted service.name worked")
 	}
 }

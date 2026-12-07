@@ -52,8 +52,8 @@ func WithFixed(s schema.Schema) schema.Schema {
 
 // ModelDDL is the statements that make the table model m. core makes the
 // schema favorites, empty; views memory.main.logs and memory.main.spans over
-// the records and their archives (one per table of m.Tables); and the schema
-// loghorn with the views loghorn.tables, loghorn.instances and
+// the records and their archives (one per table of m.Tables); and // loghorn with the macro loghorn.attr and the views loghorn.tables,
+// loghorn.fields, loghorn.instances and
 // loghorn.favorites (m.Favorites). Everything is dropped and made again, so
 // a table that is gone loses its view. views makes favorites."<id>" for each
 // favorite with a View body; WithModel applies them after core, one by one.
@@ -66,6 +66,7 @@ func ModelDDL(m Model) (core, views []string) {
 		"DROP SCHEMA IF EXISTS memory.loghorn CASCADE",
 		"CREATE SCHEMA memory.loghorn",
 		instancesView,
+		attrMacro,
 	}
 	seen := map[string]bool{}
 	for _, t := range m.Tables {
@@ -80,7 +81,7 @@ func ModelDDL(m Model) (core, views []string) {
 			views = append(views, "CREATE VIEW memory.favorites."+ident(f.ID)+" AS "+f.View)
 		}
 	}
-	return append(core, favoritesView(m.Favorites), tablesView), views
+	return append(core, fieldsView(m), favoritesView(m.Favorites), tablesView), views
 }
 
 // modelTable is the model's table name for source: spans for spans, logs
@@ -100,6 +101,51 @@ SELECT kind, key, coalesce('run:' || run_value, key) AS run_key, app_key, host, 
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
   first_id, last_id, n
 FROM ` + sessionSchema + `all_instances`
+
+// attrMacro is loghorn.attr(j, key): the string at the flat key of the JSON
+// object j, read as a JSON pointer so any key (one starting with $ or /, or
+// holding a dot) is the key itself.
+const attrMacro = `CREATE MACRO memory.loghorn.attr(j, key) AS json_extract_string(j, '/' || replace(replace(key, '~', '~0'), '/', '~1'))`
+
+// modelSQLType is the SQL type of the view column for a field of type t, as
+// modelValue makes it.
+func modelSQLType(t schema.Type) string {
+	switch norm(t) {
+	case schema.TTimestamp:
+		return "TIMESTAMPTZ"
+	case schema.TJSON:
+		return "JSON"
+	}
+	return sqlType(norm(t))
+}
+
+// fieldsView is loghorn.fields: the tallies (all_fields), one row per table,
+// app, arrival day and path, with the column each path has in the model's
+// table (sql_name, sql_type; NULL when it has none). day is NULL for replayed
+// records (day 0).
+func fieldsView(m Model) string {
+	var rows []string
+	seen := map[string]bool{}
+	for _, t := range m.Tables {
+		name := modelTable(t.Source)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		for _, f := range modelColumnsOf(t) {
+			rows = append(rows, "("+lit(t.Source)+", "+lit(f.Path)+", "+lit(modelSQLType(f.Type))+")")
+		}
+	}
+	cols := "(SELECT NULL::VARCHAR AS src, NULL::VARCHAR AS path, NULL::VARCHAR AS sql_type WHERE false) AS c"
+	if len(rows) > 0 {
+		cols = "(VALUES " + strings.Join(rows, ", ") + ") AS c(src, path, sql_type)"
+	}
+	return `CREATE VIEW memory.loghorn.fields AS
+SELECT CASE f.source WHEN ` + lit(record.SourceOtel) + ` THEN 'spans' ELSE 'logs' END AS source, f.app_key,
+  CASE WHEN f.day > 0 THEN DATE '1970-01-01' + CAST(f.day AS INTEGER) END AS day, f.path,
+  ` + sqlName("c.path") + ` AS sql_name, c.sql_type, f.n
+FROM ` + sessionSchema + `all_fields f LEFT JOIN ` + cols + ` ON c.src = f.source AND c.path = f.path`
+}
 
 // identityColumn is the model's column for identity attribute attr: the
 // promoted column where there is one, else the attributes' value read
@@ -151,8 +197,9 @@ func sqlName(x string) string {
 		` THEN ` + x + ` ELSE '"' || replace(` + x + `, '"', '""') || '"' END`
 }
 
-// modelSelect is the body of t's view.
-func modelSelect(t ModelTable) string {
+// modelColumnsOf is the fields of t that get a column, in column order: the
+// fixed fields first, in FixedFields order, then the others as t lists them.
+func modelColumnsOf(t ModelTable) []schema.Field {
 	// DuckDB names are case-insensitive: of fields whose names differ only
 	// in case, the one with the most values gets the column.
 	best := map[string]schema.Field{}
@@ -189,7 +236,12 @@ func modelSelect(t ModelTable) string {
 			rest = append(rest, f)
 		}
 	}
-	cols = append(cols, rest...)
+	return append(cols, rest...)
+}
+
+// modelSelect is the body of t's view.
+func modelSelect(t ModelTable) string {
+	cols := modelColumnsOf(t)
 	out := []string{"_id AS seq", `CAST(timezone('UTC', _time) AS TIMESTAMPTZ) AS "time"`, "_app_key AS app_key", "_text AS raw"}
 	for _, a := range record.IdentityColumns {
 		out = append(out, identityColumn(a)+" AS "+ident(a))
