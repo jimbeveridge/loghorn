@@ -60,11 +60,24 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 	if err != nil {
 		return fmt.Errorf("export ranges: %w", err)
 	}
+	if len(bounds) > 0 {
+		// Ranges split rows by _time. Copies of one _id with different
+		// times (a file put back by hand, say) could land in two ranges and
+		// both be kept: sort everything at once instead, as dedup needs.
+		var split bool
+		q := "SELECT count(*) > 0 FROM (SELECT _id FROM (" + src + ") GROUP BY _id HAVING count(DISTINCT _time) > 1 OR (count(_time) > 0 AND count(_time) < count(*)))"
+		if err := e.wc.QueryRowContext(bg, q).Scan(&split); err != nil {
+			return fmt.Errorf("export ranges: %w", err)
+		}
+		if split {
+			bounds = nil
+		}
+	}
 	if len(bounds) == 0 {
 		return e.exec("COPY (" + sorted("true") + ") TO " + lit(path) + copyOpts + opts + ")")
 	}
 	// Ranges of _time: (-inf or NULL, b0], (b0, b1], ..., (bn, +inf). Rows
-	// sharing an _id are one record, with one _time, so they land in one
+	// sharing an _id share their _time (checked above), so they land in one
 	// range and dedup sees them together.
 	var parts []string
 	defer func() {

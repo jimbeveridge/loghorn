@@ -2,6 +2,8 @@ package duckstore
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -108,5 +110,45 @@ func TestArchiveSortsByTime(t *testing.T) {
 	}
 	if groups < 9 {
 		t.Errorf("row groups = %d, want 512 rows each", groups)
+	}
+}
+
+// TestExportKeepsOneCopyWhenTimesDiffer: copies of one _id with different
+// times (or one untimed) still come out once each, though ranges split rows
+// by _time.
+func TestExportKeepsOneCopyWhenTimesDiffer(t *testing.T) {
+	oldRange, oldGroup := exportRangeBytes, exportRowGroupBytes
+	exportRangeBytes, exportRowGroupBytes = 1, 1
+	t.Cleanup(func() { exportRangeBytes, exportRowGroupBytes = oldRange, oldGroup })
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	base := time.Date(2025, 11, 22, 0, 0, 0, 0, time.UTC)
+	const n = 3000
+	var recs []record.Record
+	for i := range n {
+		recs = append(recs, wideRec(t, (archDay-1)<<32+i+1, base.Add(time.Duration(i)*time.Millisecond), 10))
+	}
+	addSync(t, e, recs...)
+	ref := e.dest.ref()
+	for _, src := range []string{
+		"SELECT " + columnList() + " FROM " + ref + " UNION ALL SELECT * REPLACE (_time + INTERVAL 1 HOUR AS _time) FROM (SELECT " + columnList() + " FROM " + ref + ")",
+		"SELECT " + columnList() + " FROM " + ref + " UNION ALL SELECT * REPLACE (CAST(NULL AS TIMESTAMP_NS) AS _time) FROM (SELECT " + columnList() + " FROM " + ref + " WHERE _id % 2 = 0)",
+	} {
+		path := filepath.Join(dir, "x.parquet")
+		os.Remove(path)
+		e.wmu.Lock()
+		err := e.exportParquet(src, path, "")
+		e.wmu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows, ids int
+		if err := e.DB().QueryRow("SELECT count(*), count(DISTINCT _id) FROM read_parquet("+lit(path)+")").Scan(&rows, &ids); err != nil {
+			t.Fatal(err)
+		}
+		if rows != n || ids != n {
+			t.Errorf("rows %d, ids %d, want %d each", rows, ids, n)
+		}
 	}
 }

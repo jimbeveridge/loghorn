@@ -400,12 +400,12 @@ func (e *Engine) heavyProducers(src string) (heavy []heavyProducer, total int, e
 	return heavy, total, rows.Err()
 }
 
-// validateRows compares the rows of query src with the Parquet file: the
-// count, the ids, and hashes of every _raw, and of every attributes when
-// attrs is set (a migration may change attributes, so it doesn't compare
-// them).
+// validateRows compares the rows of query src, one per _id as
+// exportParquet writes them, with the Parquet file: the count, the ids, and
+// hashes of every _raw, and of every attributes when attrs is set (a
+// migration may change attributes, so it doesn't compare them).
 func (e *Engine) validateRows(src, file string, attrs bool) error {
-	return e.compareRows(src, archiveSelect([]string{file}), attrs, false)
+	return e.compareRows(src, archiveSelect([]string{file}), attrs, true)
 }
 
 // compareRows compares the rows of queries src and dst as validateRows does;
