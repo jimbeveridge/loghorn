@@ -31,12 +31,23 @@ var RunsFields = runsFields(
 	"test_run_key", schema.TString,
 )
 
+// ShortColumnWidth is the default width in px of the commit and key columns:
+// 10 characters of the table's cell font (12.5px monospace, 7.526px each as
+// measured in the browser) plus the cell's 10px right padding, so the
+// 8-character short id fills the column. At this width the page shows the
+// first 8 characters of the value.
+const ShortColumnWidth = 86
+
 // runsFields makes RunsFields from path, type pairs.
 func runsFields(pt ...any) []schema.Field {
 	fs := make([]schema.Field, 0, len(pt)/2)
 	for i := 0; i+1 < len(pt); i += 2 {
 		p, t := pt[i].(string), pt[i+1].(schema.Type)
-		fs = append(fs, schema.Field{Path: p, Type: t, Visualizer: schema.DefaultVisualizer(p, t)})
+		f := schema.Field{Path: p, Type: t, Visualizer: schema.DefaultVisualizer(p, t)}
+		if p == "commit" || p == "key" {
+			f.Width = ShortColumnWidth
+		}
+		fs = append(fs, f)
 	}
 	return fs
 }

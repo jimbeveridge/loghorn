@@ -2111,6 +2111,11 @@ function applyWraps(ths) {
 // message and columns set to wrap are not capped.
 const AUTO_MAX_CH = 40;
 
+// RUNS_SHORT are the Runs columns whose default width (RunsFields) shows
+// about 10 characters, so the 8-character short id fills it.
+const RUNS_SHORT = new Set(["commit", "key"]);
+const RUNS_SHORT_CH = 8;
+
 let chPx = 0;
 
 // autoMaxPx is AUTO_MAX_CH in pixels of the table's monospace font.
@@ -2168,11 +2173,21 @@ function applyWidths(extra) {
   });
   table.style.width = total + "px";
   table.classList.add("fixed");
-  if (!cut.some(Boolean)) return;
+  // Runs' short columns (commit, key) show the first RUNS_SHORT_CH characters
+  // of the value at (or below) their default width, the whole value (cropped
+  // as usual) once widened; the tooltip is always the whole value.
+  const short = ths.map((th) => state.source === "runs" && RUNS_SHORT.has(th.dataset.path));
+  if (!cut.some(Boolean) && !short.some(Boolean)) return;
+  const narrow = ths.map((th, i) => short[i] && w[th.dataset.path] <= ((fieldByPath(th.dataset.path) || {}).width || 0));
   for (const tr of $("body").children) {
     if (tr.classList.contains("detail")) continue;
     Array.from(tr.children).forEach((td, i) => {
-      if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) td.title = td.textContent;
+      if (short[i]) {
+        if (td.dataset.full === undefined) td.dataset.full = td.textContent;
+        const full = td.dataset.full;
+        td.textContent = narrow[i] ? full.slice(0, RUNS_SHORT_CH) : full;
+        if (full) td.title = full;
+      } else if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) td.title = td.textContent;
     });
   }
 }

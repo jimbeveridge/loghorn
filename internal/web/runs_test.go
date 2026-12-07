@@ -41,7 +41,10 @@ func TestRunsEndpoints(t *testing.T) {
 	var sch struct {
 		Schema struct {
 			Source string
-			Fields []struct{ Path, Type, Visualizer string }
+			Fields []struct {
+				Path, Type, Visualizer string
+				Width                  int
+			}
 		}
 		ReadOnly bool
 	}
@@ -50,8 +53,17 @@ func TestRunsEndpoints(t *testing.T) {
 		t.Fatalf("runs schema = %+v", sch)
 	}
 	for i, fl := range duckstore.RunsFields {
-		if g := sch.Schema.Fields[i]; g.Path != fl.Path || g.Type != string(fl.Type) || g.Visualizer != schema.DefaultVisualizer(fl.Path, fl.Type) {
+		if g := sch.Schema.Fields[i]; g.Path != fl.Path || g.Type != string(fl.Type) || g.Visualizer != schema.DefaultVisualizer(fl.Path, fl.Type) || g.Width != fl.Width {
 			t.Errorf("field %d = %+v; want %+v with its default visualizer", i, g, fl)
+		}
+	}
+	for _, fl := range duckstore.RunsFields {
+		want := 0
+		if fl.Path == "commit" || fl.Path == "key" {
+			want = duckstore.ShortColumnWidth
+		}
+		if fl.Width != want {
+			t.Errorf("%s width = %d; want %d", fl.Path, fl.Width, want)
 		}
 	}
 	f.getJSON(t, "/api/schema?source=otel&app=shop-api", &sch)
