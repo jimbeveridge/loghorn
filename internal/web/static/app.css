@@ -434,7 +434,12 @@ td .muted { color: var(--muted); }
 .fav-count { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .fav-zero:not(.selected) .fav-name, .fav-row.fav-hidden .fav-name, .fav-row.fav-hidden .fav-count { color: var(--muted); }
 .fav-sep { border-top: 1px solid var(--line); }
-.fav-pinned .fav-name::before { content: "\1F4CC"; font-size: 10px; margin-right: 4px; }
+/* The pin toggle: lit on a pinned favorite, faint on hover on the others. */
+.fav-pin { flex: none; align-self: center; border: none; background: transparent; padding: 0 2px; font-size: 10px; line-height: 1.2; opacity: 0; filter: grayscale(1); }
+.fav-row:hover .fav-pin:not(:disabled), .fav-pin:focus-visible { opacity: 0.45; }
+.fav-row .fav-pin:not(:disabled):hover { opacity: 1; filter: none; }
+.fav-row .fav-pin[aria-pressed="true"] { opacity: 1; filter: none; }
+.fav-pin:disabled { cursor: not-allowed; }
 .fav-menu-btn { flex: none; border: none; background: transparent; color: var(--muted); padding: 0 4px; line-height: 1.2; opacity: 0; }
 .fav-row:hover .fav-menu-btn, .fav-row:focus-within .fav-menu-btn, .fav-menu-btn[aria-expanded="true"] { opacity: 1; }
 .fav-menu { position: fixed; right: auto; top: auto; min-width: 140px; padding: 2px 0; display: flex; flex-direction: column; }

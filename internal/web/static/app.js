@@ -1257,6 +1257,7 @@ function favRow(f, sep) {
   const text = el("span", "fav-text");
   text.append(el("span", "fav-name", label));
   if (f.description) text.append(el("span", "fav-desc", f.description));
+  if (!f.hidden) row.append(pinButton(f, label));
   row.append(text, count);
   const open = () => {
     if (!on) openFavorite(f);
@@ -1281,6 +1282,26 @@ function favRow(f, sep) {
   b.addEventListener("keydown", (e) => e.stopPropagation());
   row.append(b);
   return row;
+}
+
+// pinButton is a favorite row's pin toggle: lit on a pinned favorite, and
+// shown faintly on hover on the others. A click pins or unpins (the ⋯ menu's
+// Pin/Unpin does the same). Under All an app favorite's pin is disabled.
+function pinButton(f, label) {
+  const b = el("button", "fav-pin", "\u{1F4CC}");
+  b.type = "button";
+  const ro = !favWritable(f);
+  b.disabled = ro;
+  b.title = ro ? NEED_APP : f.pin ? "unpin" : "pin to the top";
+  b.setAttribute("aria-label", (f.pin ? "unpin " : "pin ") + label);
+  b.setAttribute("aria-pressed", String(!!f.pin));
+  b.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the filter box
+  b.addEventListener("click", (e) => {
+    e.stopPropagation(); // not the row's open
+    markFav(f, { pinned: !f.pin });
+  });
+  b.addEventListener("keydown", (e) => e.stopPropagation());
+  return b;
 }
 
 // renderFavList draws every favorite in the server's order (the pinned
