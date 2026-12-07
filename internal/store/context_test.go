@@ -21,7 +21,7 @@ func ctxLog(t *testing.T, svc, extra string) record.Record {
 }
 
 func TestContext(t *testing.T) {
-	s := New(ModeHistorical, time.Time{})
+	s := New(ModeHistorical)
 	defer s.Close()
 	for i := 0; i < 30; i++ {
 		s.Add(ctxLog(t, "api", `,"loghorn.run.id":"r1","n":`+fmt.Sprint(i)), time.Time{})

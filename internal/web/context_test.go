@@ -34,7 +34,7 @@ type ctxAnswer struct {
 func contextFixture(t *testing.T) *fixture {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	st := store.New(store.ModeHistorical, time.Time{})
+	st := store.New(store.ModeHistorical)
 	t.Cleanup(func() { st.Close() })
 	p := adapter.New(config.Input{})
 	add := func(line string) {
