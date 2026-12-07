@@ -34,7 +34,8 @@ func spanTable() ModelTable {
 // withModel applies the model of tables and runs fn under it.
 func withModel(t *testing.T, g *rig, fn func(), tables ...ModelTable) {
 	t.Helper()
-	err := g.e.WithModel(context.Background(), ModelDDL(tables), func() error { fn(); return nil })
+	core, views := ModelDDL(Model{Tables: tables})
+	err := g.e.WithModel(context.Background(), core, views, func() error { fn(); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

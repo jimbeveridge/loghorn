@@ -25,7 +25,7 @@ func TestRunLinesJoinedFocus(t *testing.T) {
 
 	ctx := context.Background()
 	seqOf := map[string]int{}
-	res, err := s.st.SQL(ctx, `SELECT message, seq FROM logs WHERE message LIKE 'line %'`, 10)
+	res, err := s.st.SQL(ctx, `SELECT message, seq FROM logs WHERE message LIKE 'line %'`, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestRunLinesJoinedFocus(t *testing.T) {
 	}
 
 	res, err = s.st.SQL(ctx, `SELECT app_key, coalesce(service, '-'), n FROM loghorn.instances
-		WHERE kind = 'launch' AND app_key = 'shop'`, 10)
+		WHERE kind = 'launch' AND app_key = 'shop'`, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

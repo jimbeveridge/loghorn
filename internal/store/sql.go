@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -32,22 +33,46 @@ const SQLTimeout = 10 * time.Second
 // often text after it, but any statement that can't run as a subquery.
 var errTrailingText = errors.New("the query can't take the row cap: it must be one SELECT that works as a subquery, with nothing after it (not even a comment)")
 
+// SQLFavorite is a favorite as loghorn.favorites lists it: Scope is app or
+// global, App the app of an app favorite, URL its page link.
+type SQLFavorite struct {
+	ID, Name, Description, Scope, App string
+	Query                             query.Query
+	URL                               string
+}
+
 // SQL runs a read-only query over the table model of query.SQLHeader:
-// logs and spans, built from the stored
-// records and the schema inferred now. Anything but one query over those tables is refused.
-// At most max rows are read: the row cap is part of the query, and a query
-// it cannot wrap is refused.
-func (s *Store) SQL(ctx context.Context, q string, max int) (SQLResult, error) {
+// logs and spans, built from the stored records and the schema inferred now,
+// and loghorn.favorites, one row per favorite of favs. Anything but one
+// query over those tables is refused. At most max rows are read: the row cap
+// is part of the query, and a query it cannot wrap is refused.
+func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) (SQLResult, error) {
 	q = strings.TrimRight(q, "; \t\r\n\f\v")
-	tables, err := s.modelTables()
+	tables, err := s.modelTables(favs)
 	if err != nil {
 		return SQLResult{}, err
 	}
+	model := duckstore.Model{Tables: tables}
+	for _, f := range favs {
+		var fields []schema.Field
+		for _, t := range tables {
+			if t.Source == sourceOf(f.Query) {
+				fields = t.Fields
+			}
+		}
+		row, ok := favoriteRow(f, schema.Schema{Source: sourceOf(f.Query), Fields: fields})
+		if !ok {
+			s.warnFavorite(f.ID)
+			continue
+		}
+		model.Favorites = append(model.Favorites, row)
+	}
+	core, views := duckstore.ModelDDL(model)
 	ctx, cancel := context.WithTimeout(ctx, SQLTimeout)
 	defer cancel()
 	defer s.read()()
 	var res SQLResult
-	err = s.e.WithModel(ctx, duckstore.ModelDDL(tables), func() error {
+	err = s.e.WithModel(ctx, core, views, func() error {
 		return s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 			if err := duckstore.CheckReadOnly(ctx, conn, q); err != nil {
 				return err
@@ -96,15 +121,104 @@ func (s *Store) SQL(ctx context.Context, q string, max int) (SQLResult, error) {
 }
 
 // modelTables is the logs and spans tables, each with its source's schema
-// over every app.
-func (s *Store) modelTables() ([]duckstore.ModelTable, error) {
+// over every app, the fixed fields, and a string field for every path a
+// favorite of that source names (in a filter, an alternative or its saved
+// columns) that the schema lacks, so every favorite's where_sql binds.
+func (s *Store) modelTables(favs []SQLFavorite) ([]duckstore.ModelTable, error) {
 	var out []duckstore.ModelTable
 	for _, src := range []string{record.SourceLog, record.SourceOtel} {
 		inferred, err := s.Schema("*", src)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, duckstore.ModelTable{Source: src, Fields: duckstore.WithFixed(schema.Effective(inferred, nil)).Fields})
+		sch := duckstore.WithFixed(schema.Effective(inferred, nil))
+		have := map[string]bool{}
+		for _, f := range sch.Fields {
+			have[f.Path] = true
+		}
+		add := func(path string) {
+			if path != "" && !have[path] {
+				have[path] = true
+				sch.Fields = append(sch.Fields, schema.Field{Path: path, Type: schema.TString})
+			}
+		}
+		for _, f := range favs {
+			if sourceOf(f.Query) != src {
+				continue
+			}
+			for _, fl := range f.Query.Filters {
+				add(fl.Field)
+				for _, a := range fl.Or {
+					add(a.Field)
+				}
+			}
+			for _, c := range f.Query.Columns {
+				add(c)
+			}
+		}
+		out = append(out, duckstore.ModelTable{Source: src, Fields: sch.Fields})
 	}
 	return out, nil
+}
+
+// sourceOf is q's source: record.SourceOtel or record.SourceLog.
+func sourceOf(q query.Query) string {
+	if src, ok := record.ParseSource(q.Source); ok && src == record.SourceOtel {
+		return record.SourceOtel
+	}
+	return record.SourceLog
+}
+
+// favoriteRow is f's row of loghorn.favorites, its where_sql compiled
+// against s, the model's schema of f's source ("" when it doesn't compile).
+// It is false when a text of f is not valid UTF-8 or holds a NUL byte: no
+// literal can hold it, so the row is left out.
+func favoriteRow(f SQLFavorite, s schema.Schema) (duckstore.ModelFavorite, bool) {
+	q := f.Query
+	texts := []string{f.ID, f.Name, f.Description, f.Scope, f.App, f.URL, q.Search, q.Range.From, q.Range.To}
+	texts = append(texts, q.Columns...)
+	for _, fl := range q.Filters {
+		for _, g := range append([]query.Filter{fl}, fl.Or...) {
+			texts = append(texts, g.Field, g.Op)
+			texts = append(texts, g.Values...)
+		}
+	}
+	for _, t := range texts {
+		if !duckstore.FavoriteText(t) {
+			return duckstore.ModelFavorite{}, false
+		}
+	}
+	row := duckstore.ModelFavorite{
+		ID: f.ID, Name: f.Name, Description: f.Description, Scope: f.Scope, App: f.App,
+		Table: "logs", RangeFrom: q.Range.From, RangeTo: q.Range.To, URL: f.URL,
+		Columns: q.Columns,
+	}
+	if sourceOf(q) == record.SourceOtel {
+		row.Table = "spans"
+	}
+	if row.RangeFrom == "" || row.RangeFrom == "this-run" {
+		row.RangeFrom = "all"
+	}
+	if row.RangeTo == "" {
+		row.RangeTo = "now"
+	}
+	if w, err := query.WhereSQL(q, s); err == nil {
+		row.WhereSQL = w
+	}
+	return row, true
+}
+
+// warnFavorite warns, once per id, that favorite id was left out of
+// loghorn.favorites.
+func (s *Store) warnFavorite(id string) {
+	s.mu.Lock()
+	if s.favWarned == nil {
+		s.favWarned = map[string]bool{}
+	}
+	first := !s.favWarned[id]
+	s.favWarned[id] = true
+	s.mu.Unlock()
+	if first {
+		s.warn(fmt.Sprintf("loghorn.favorites leaves out favorite %q: a text holds a NUL byte or is not valid UTF-8", id))
+	}
 }

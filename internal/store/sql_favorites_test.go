@@ -1,0 +1,295 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/favorites"
+	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/schema"
+)
+
+// favSQL runs q over s's model with favs.
+func favSQL(t *testing.T, s *Store, q string, favs []SQLFavorite) SQLResult {
+	t.Helper()
+	res, err := s.SQL(context.Background(), q, 1000, favs)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	return res
+}
+
+func eqFilter(field, v string) query.Filter {
+	return query.Filter{Field: field, Op: "=", Values: []string{v}}
+}
+
+// whereOf is the where_sql of favorite id, "<NULL>" when it is NULL; the
+// test fails when the row is missing.
+func whereOf(t *testing.T, s *Store, favs []SQLFavorite, id string) string {
+	t.Helper()
+	res := favSQL(t, s, `SELECT where_sql FROM loghorn.favorites WHERE id = '`+strings.ReplaceAll(id, "'", "''")+`'`, favs)
+	if len(res.Rows) != 1 {
+		t.Fatalf("favorite %q: %d rows", id, len(res.Rows))
+	}
+	if res.Rows[0][0] == nil {
+		return "<NULL>"
+	}
+	return res.Rows[0][0].(string)
+}
+
+func TestFavoritesTable(t *testing.T) {
+	s := sqlStore(t, 2)
+	favs := []SQLFavorite{
+		{ID: "errs", Name: "Errors", Scope: "global", URL: "/?fav=global:errs",
+			Query: query.Query{Source: record.SourceLog, Range: query.Range{From: "1h", To: "now"}, Columns: []string{"message", "code"},
+				Filters: []query.Filter{eqFilter("severity", "ERROR")}}},
+		{ID: "slow", Name: "Slow", Scope: "app", App: "shop-api",
+			Query: query.Query{Source: record.SourceOtel, Range: query.Range{From: "this-run"}}},
+	}
+	res := favSQL(t, s, `SELECT * FROM loghorn.favorites ORDER BY id`, favs)
+	want := "id,name,description,scope,app_key,source,where_sql,range_from,range_to,columns,url"
+	if got := strings.Join(res.Columns, ","); got != want {
+		t.Fatalf("columns %s\nwant    %s", got, want)
+	}
+	got := fmt.Sprint(res.Rows)
+	wantRows := `[[errs Errors <nil> global <nil> logs "severity" = 'ERROR' 1h now ["message","code"] /?fav=global:errs] [slow Slow <nil> app shop-api spans TRUE all now <nil> <nil>]]`
+	if got != wantRows {
+		t.Fatalf("rows %s\nwant %s", got, wantRows)
+	}
+	res = favSQL(t, s, `SELECT DISTINCT typeof(columns) FROM loghorn.favorites`, favs)
+	if got := fmt.Sprint(res.Rows); got != "[[VARCHAR[]]]" {
+		t.Fatalf("columns type %s", got)
+	}
+	// Rows keep the order given.
+	res = favSQL(t, s, `SELECT id FROM loghorn.favorites`, []SQLFavorite{favs[1], favs[0]})
+	if got := fmt.Sprint(res.Rows); got != "[[slow] [errs]]" {
+		t.Fatalf("order %s", got)
+	}
+	// No favorites: an empty view of the same columns.
+	res = favSQL(t, s, `SELECT * FROM loghorn.favorites`, nil)
+	if strings.Join(res.Columns, ",") != want || len(res.Rows) != 0 {
+		t.Fatalf("empty: %v %v", res.Columns, res.Rows)
+	}
+}
+
+func TestFavoritesQuoting(t *testing.T) {
+	s := sqlStore(t, 3)
+	var warned []string
+	s.warn = func(m string) { warned = append(warned, m) }
+	name := `it's "x" -- ; */`
+	desc := "back\\slash\nnext line"
+	val := `a'); DROP VIEW logs; --`
+	search := `%_'\`
+	favs := []SQLFavorite{
+		{ID: "q", Name: name, Description: desc, Scope: "global",
+			Query: query.Query{Search: search, Filters: []query.Filter{eqFilter("message", val)}}},
+		{ID: "nul", Name: "bad\x00name", Scope: "global"},
+		{ID: "ok", Name: "fine", Scope: "global"},
+	}
+	for range 2 {
+		res := favSQL(t, s, `SELECT id, name, description, where_sql FROM loghorn.favorites ORDER BY id`, favs)
+		if len(res.Rows) != 2 || res.Rows[0][0] != "ok" || res.Rows[1][0] != "q" {
+			t.Fatalf("rows %v", res.Rows)
+		}
+		r := res.Rows[1]
+		if r[1] != name || r[2] != desc {
+			t.Errorf("name %q description %q", r[1], r[2])
+		}
+		w := r[3].(string)
+		want := `raw ILIKE '%\%\_''\\%' ESCAPE '\' AND "message" = 'a''); DROP VIEW logs; --'`
+		if w != want {
+			t.Errorf("where_sql %s\nwant      %s", w, want)
+		}
+		if n := favSQL(t, s, `SELECT count(*) FROM logs WHERE `+w, favs).Rows[0][0]; n != int64(0) {
+			t.Errorf("count %v", n)
+		}
+		if n := favSQL(t, s, `SELECT count(*) FROM logs`, favs).Rows[0][0]; n != int64(3) {
+			t.Errorf("logs count %v", n)
+		}
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], `"nul"`) {
+		t.Errorf("warnings %q, want one naming nul", warned)
+	}
+}
+
+func TestFavoritesBadFilter(t *testing.T) {
+	s := sqlStore(t, 2)
+	favs := []SQLFavorite{
+		{ID: "a", Name: "A", Scope: "global", Query: query.Query{Filters: []query.Filter{eqFilter("code", "200")}}},
+		{ID: "host", Name: "Host", Scope: "global", Query: query.Query{Filters: []query.Filter{eqFilter("host.name", "x")}}},
+		{ID: "z", Name: "Z", Scope: "global", Query: query.Query{Filters: []query.Filter{{Field: "message", Op: ">", Values: []string{"m"}}}}},
+		{ID: "b", Name: "B", Scope: "global", Query: query.Query{Search: "m1"}},
+	}
+	for id, want := range map[string]string{"a": `"code" = 200`, "host": "<NULL>", "z": "<NULL>", "b": `raw ILIKE '%m1%' ESCAPE '\'`} {
+		if got := whereOf(t, s, favs, id); got != want {
+			t.Errorf("%s: where_sql %s, want %s", id, got, want)
+		}
+	}
+}
+
+func TestWhereSQLAbsentField(t *testing.T) {
+	s := New(ModeLive)
+	at := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	s.Add(span(t, "1", "1", "", "GET /", "shop-api", at), time.Time{})
+	s.Flush()
+	favs := []SQLFavorite{{ID: "db", Name: "DB", Scope: "global", Query: query.Query{Source: record.SourceOtel,
+		Filters: []query.Filter{{Field: "db.system.name", Op: "not-empty"}}}}}
+	w := whereOf(t, s, favs, "db")
+	if w == "<NULL>" {
+		t.Fatal("where_sql is NULL")
+	}
+	if n := favSQL(t, s, `SELECT count(*) FROM spans WHERE `+w, favs).Rows[0][0]; n != int64(0) {
+		t.Fatalf("count %v", n)
+	}
+}
+
+// parityStore holds spans of every kind and shape the built-ins select, and
+// logs with errors and stack traces.
+func parityStore(t *testing.T) *Store {
+	t.Helper()
+	s := New(ModeLive)
+	at := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	spans := []string{
+		`"kind":"server","attributes":{"http.request.method":"GET","http.route":"/cart"}`,
+		`"kind":"server","attributes":{"http.method":"POST"}`,
+		`"kind":"server"`,
+		`"kind":"client","attributes":{"http.request.method":"GET"}`,
+		`"kind":"client","attributes":{"http.method":"GET"}`,
+		`"kind":"client","attributes":{"db.system.name":"postgresql"}`,
+		`"kind":"client","attributes":{"db.system":"mysql"}`,
+		`"kind":"client","attributes":{"rpc.system":"grpc"}`,
+		`"kind":"client","attributes":{"http.request.method":"POST","gen_ai.operation.name":"chat"}`,
+		`"kind":"client","attributes":{"gen_ai.system":"openai"}`,
+		`"kind":"internal"`,
+		`"kind":"producer","attributes":{"messaging.system":"kafka"}`,
+		`"kind":"consumer","attributes":{"messaging.system.name":"rabbitmq"}`,
+		`"kind":"server","attributes":{"rpc.system.name":"grpc"}`,
+		`"kind":"internal","status":"error","status_message":"boom"`,
+		`"kind":"internal","events":[{"name":"exception","attributes":{"exception.stacktrace":"panic: boom\n\tat x"}}]`,
+		`"kind":"internal","events":[{"name":"note","attributes":{"text":"fine"}}]`,
+	}
+	for i, extra := range spans {
+		t0 := at.Add(time.Duration(i) * time.Second)
+		line := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"op%d","start":%q,"end":%q,"duration_ms":1,"service.name":"shop-api",%s}`,
+			i+1, i+1, i, t0.Format(time.RFC3339Nano), t0.Add(time.Millisecond).Format(time.RFC3339Nano), extra)
+		r, ok := record.NormalizeSpan([]byte(line))
+		if !ok {
+			t.Fatalf("bad span %s", line)
+		}
+		s.Add(r, time.Time{})
+	}
+	logs := []string{
+		`"severity":"INFO","message":"hello"`,
+		`"severity":"ERROR","message":"failed"`,
+		`"severity":"CRITICAL","message":"worse"`,
+		`"severity":"WARNING","message":"meh"`,
+		`"severity":"INFO","message":"starting worker\npanic: boom"`,
+		`"severity":"INFO","message":"starting\n\tat com.x.Y"`,
+		`"severity":"INFO","message":"with a stack","stack":"at f (x.js:1)"`,
+		`"severity":"INFO","message":"with a trace","exception":{"stacktrace":"Traceback"}`,
+		`"severity":"INFO","message":"panic: in the middle of a line"`,
+		`"severity":" error ","message":"padded"`,
+	}
+	for i, extra := range logs {
+		line := fmt.Sprintf(`{"time":"2026-11-17T13:00:%02d.000Z","labels":{"schema":"app"},"service":{"name":"mail-worker"},%s}`, i, extra)
+		s.Add(logRecord(t, line), time.Time{})
+	}
+	s.Flush()
+	return s
+}
+
+// pageIDs is the ids Store.Query returns for q under app, over all time.
+func pageIDs(t *testing.T, s *Store, app string, q query.Query) []int64 {
+	t.Helper()
+	src := record.SourceLog
+	if q.Source == record.SourceOtel {
+		src = record.SourceOtel
+	}
+	sch, err := s.Schema(app, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.App, q.Range, q.Limit = app, query.Range{From: "all"}, query.MaxLimit
+	res, err := s.Query(context.Background(), schema.Effective(sch, nil), q, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, r := range res.Rows {
+		ids = append(ids, int64(r.Seq))
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// sqlIDs is the seq of the rows q selects, sorted.
+func sqlIDs(t *testing.T, s *Store, q string, favs []SQLFavorite) []int64 {
+	t.Helper()
+	var ids []int64
+	for _, r := range favSQL(t, s, q, favs).Rows {
+		ids = append(ids, r[0].(int64))
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func TestBuiltinsWhereSQLParity(t *testing.T) {
+	s := parityStore(t)
+	var favs []SQLFavorite
+	for _, b := range favorites.Builtins() {
+		favs = append(favs, SQLFavorite{ID: b.ID, Name: b.Name, Description: b.Description, Scope: "global", Query: b.Query})
+	}
+	nonEmpty := 0
+	for _, b := range favorites.Builtins() {
+		t.Run(b.ID, func(t *testing.T) {
+			w := whereOf(t, s, favs, b.ID)
+			if w == "<NULL>" {
+				t.Fatal("where_sql is NULL")
+			}
+			table := "logs"
+			if b.Query.Source == record.SourceOtel {
+				table = "spans"
+			}
+			got := sqlIDs(t, s, `SELECT seq FROM `+table+` WHERE `+w+` ORDER BY seq`, favs)
+			want := pageIDs(t, s, "*", b.Query)
+			if !slices.Equal(got, want) {
+				t.Fatalf("where_sql %s\nSQL ids  %v\npage ids %v", w, got, want)
+			}
+			if len(want) > 0 {
+				nonEmpty++
+			}
+		})
+	}
+	// The fixture is meant to give every built-in something to select.
+	if nonEmpty != len(favs) {
+		t.Errorf("%d of %d built-ins select rows", nonEmpty, len(favs))
+	}
+}
+
+func TestWhereSQLWidenedField(t *testing.T) {
+	s := New(ModeLive)
+	for i, l := range []string{
+		`"service":{"name":"shop-api"},"retries":3`,
+		`"service":{"name":"shop-api"},"retries":4`,
+		`"service":{"name":"mail-worker"},"retries":"three"`,
+		`"service":{"name":"mail-worker"},"retries":"3"`,
+	} {
+		s.Add(logRecord(t, fmt.Sprintf(`{"time":"2026-11-17T13:00:%02d.000Z","severity":"INFO","message":"m%d","labels":{"schema":"app"},%s}`, i, i, l)), time.Time{})
+	}
+	s.Flush()
+	q := query.Query{Source: record.SourceLog, Filters: []query.Filter{eqFilter("retries", "3")}}
+	favs := []SQLFavorite{{ID: "r", Name: "R", Scope: "app", App: "shop-api", Query: q}}
+	w := whereOf(t, s, favs, "r")
+	if w == "<NULL>" {
+		return
+	}
+	got := sqlIDs(t, s, `SELECT seq FROM logs WHERE app_key = 'shop-api' AND `+w, favs)
+	if want := pageIDs(t, s, "shop-api", q); !slices.Equal(got, want) {
+		t.Fatalf("where_sql %s\nSQL ids  %v\npage ids %v", w, got, want)
+	}
+}

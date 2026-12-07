@@ -35,7 +35,7 @@ func sqlStore(t *testing.T, n int) *Store {
 
 func sqlRows(t *testing.T, s *Store, q string, max int) SQLResult {
 	t.Helper()
-	res, err := s.SQL(context.Background(), q, max)
+	res, err := s.SQL(context.Background(), q, max, nil)
 	if err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
@@ -70,7 +70,7 @@ func TestStoreSQLCapsRows(t *testing.T) {
 
 func TestStoreSQLRefusesWrites(t *testing.T) {
 	s := sqlStore(t, 2)
-	if _, err := s.SQL(context.Background(), `DELETE FROM loghorn_db.main.records`, 10); err == nil {
+	if _, err := s.SQL(context.Background(), `DELETE FROM loghorn_db.main.records`, 10, nil); err == nil {
 		t.Fatal("DELETE allowed")
 	}
 	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(2) {
@@ -104,7 +104,7 @@ func TestStoreSQLSeesNewFields(t *testing.T) {
 func TestModelNoMacros(t *testing.T) {
 	s := sqlStore(t, 1)
 	for _, q := range []string{`SELECT loghorn.this_run_id()`, `SELECT loghorn.this_run_start()`} {
-		_, err := s.SQL(context.Background(), q, 10)
+		_, err := s.SQL(context.Background(), q, 10, nil)
 		if err == nil || !strings.Contains(err.Error(), "this_run") {
 			t.Errorf("%s: err = %v; want an unknown function", q, err)
 		}
@@ -123,7 +123,7 @@ func TestStoreSQLConcurrent(t *testing.T) {
 		}(i)
 		go func() {
 			defer wg.Done()
-			if _, err := s.SQL(context.Background(), `SELECT count(*) FROM logs`, 10); err != nil {
+			if _, err := s.SQL(context.Background(), `SELECT count(*) FROM logs`, 10, nil); err != nil {
 				errs <- err
 			}
 		}()
@@ -180,7 +180,7 @@ func TestStoreSQLReviewAttacks(t *testing.T) {
 		`SELECT * FROM (SELECT (WITH "` + secret + `" AS (SELECT 1 a) SELECT a FROM "` + secret + `") AS x), '` + secret + `'`,
 		`SELECT * FROM read_csv('` + secret + `')`,
 	} {
-		res, err := s.SQL(context.Background(), q, 10)
+		res, err := s.SQL(context.Background(), q, 10, nil)
 		if err == nil {
 			t.Errorf("answered %v: %s", res.Rows, q)
 		} else if strings.Contains(err.Error(), "hunter2") {
@@ -198,7 +198,7 @@ func TestStoreSQLCapStopsTheQuery(t *testing.T) {
 	s := sqlStore(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	res, err := s.SQL(ctx, `SELECT range AS n FROM range(10000000000)`, 3)
+	res, err := s.SQL(ctx, `SELECT range AS n FROM range(10000000000)`, 3, nil)
 	if err != nil || len(res.Rows) != 3 || !res.Truncated {
 		t.Fatalf("%v rows, truncated %v, err %v", len(res.Rows), res.Truncated, err)
 	}
@@ -215,7 +215,7 @@ func TestSQLTrailingSemicolonKeepsCap(t *testing.T) {
 		"SELECT range FROM range(10000000000) -- a comment",
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		res, err := s.SQL(ctx, q, 10)
+		res, err := s.SQL(ctx, q, 10, nil)
 		cancel()
 		if err != nil || len(res.Rows) != 10 || !res.Truncated {
 			t.Errorf("%q: %d rows, truncated %v, err %v", q, len(res.Rows), res.Truncated, err)
@@ -232,11 +232,11 @@ func TestSQLTrailingTextRefused(t *testing.T) {
 		`SELECT range FROM range(1000000); -- trailing`,
 		`SELECT range FROM range(1000000) /*`,
 	} {
-		if res, err := s.SQL(context.Background(), q, 10); err == nil {
+		if res, err := s.SQL(context.Background(), q, 10, nil); err == nil {
 			t.Errorf("%q: answered %d rows", q, len(res.Rows))
 		}
 	}
-	_, err := s.SQL(context.Background(), `SELECT range FROM range(1000000); -- trailing`, 10)
+	_, err := s.SQL(context.Background(), `SELECT range FROM range(1000000); -- trailing`, 10, nil)
 	if err == nil || err != errTrailingText {
 		t.Errorf("error %v", err)
 	}

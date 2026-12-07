@@ -62,7 +62,7 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	case req.Limit == 0:
 		req.Limit = DefaultSQLLimit
 	}
-	res, err := s.o.Store.SQL(r.Context(), req.SQL, req.Limit)
+	res, err := s.o.Store.SQL(r.Context(), req.SQL, req.Limit, nil)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = fmt.Errorf("the query ran longer than %v and was stopped", store.SQLTimeout)

@@ -608,8 +608,8 @@ func (b *sqlBuilder) source(q Query, s schema.Schema) (string, error) {
 	return "logs", nil
 }
 
-// where is the list of conditions (ANDed) for app, range, search,
-// filters and cell, in RunSQL's order.
+// where is the list of conditions (ANDed) for app, focus, range, search,
+// filters (filterConds) and cell, in RunSQL's order.
 func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 	var conds []string
 	if q.App != "" && q.App != "*" {
@@ -632,6 +632,26 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 		return nil, err
 	}
 	conds = append(conds, rc...)
+	fc, err := b.filterConds(q, s)
+	if err != nil {
+		return nil, err
+	}
+	conds = append(conds, fc...)
+	if q.Cell != nil {
+		cc, err := cellConds(q.Cell, s)
+		if err != nil {
+			return nil, err
+		}
+		conds = append(conds, cc...)
+	}
+	return conds, nil
+}
+
+// filterConds is the list of conditions (ANDed) for q's search and filters,
+// in RunSQL's order: what a saved favorite selects apart from its app, range
+// and focus.
+func (b *sqlBuilder) filterConds(q Query, s schema.Schema) ([]string, error) {
+	var conds []string
 	if q.Search != "" {
 		pat, err := likePattern(q.Search)
 		if err != nil {
@@ -646,14 +666,25 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 		}
 		conds = append(conds, c)
 	}
-	if q.Cell != nil {
-		cc, err := cellConds(q.Cell, s)
-		if err != nil {
-			return nil, err
-		}
-		conds = append(conds, cc...)
-	}
 	return conds, nil
+}
+
+// WhereSQL is the condition, over the table model's logs or spans, for q's
+// search and filters, ANDed; TRUE when there are none. It never includes the
+// app, range, focus or cell. The filters are validated as Validate does.
+func WhereSQL(q Query, s schema.Schema) (string, error) {
+	if err := validateFilters(s, q.Filters); err != nil {
+		return "", err
+	}
+	var b sqlBuilder
+	conds, err := b.filterConds(q, s)
+	if err != nil {
+		return "", err
+	}
+	if len(conds) == 0 {
+		return "TRUE", nil
+	}
+	return strings.Join(conds, " AND "), nil
 }
 
 // rangeConds translates the range as stated: relative stays relative,

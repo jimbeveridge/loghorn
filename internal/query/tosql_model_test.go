@@ -31,10 +31,10 @@ func TestToSQLOverModel(t *testing.T) {
 	if !e.Sync(10 * time.Second) {
 		t.Fatal("sync timed out")
 	}
-	ddl := duckstore.ModelDDL([]duckstore.ModelTable{
+	ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{
 		{Source: record.SourceLog, Fields: duckLogSchema.Fields},
 		{Source: record.SourceOtel, Fields: duckSpanSchema.Fields},
-	})
+	}})
 	for _, c := range append(duckCases(), duckCase{"samples by latency", Query{Range: Range{From: "all"},
 		Filters: []Filter{{Field: "code", Op: ">=", Values: []string{"404"}}}, Sort: Sort{Field: "latency", Desc: true}, Limit: 20}}) {
 		t.Run(c.name, func(t *testing.T) {
@@ -56,7 +56,7 @@ func TestToSQLOverModel(t *testing.T) {
 				run = strings.Replace(sql, "\nSELECT ", "\nSELECT seq, ", 1)
 			}
 			var rows []map[string]any
-			err = e.WithModel(context.Background(), ddl, func() error {
+			err = e.WithModel(context.Background(), ddl, views, func() error {
 				rows = modelRun(t, e, run)
 				return nil
 			})
@@ -173,9 +173,9 @@ func TestToSQLSpanKindOverModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := strings.Replace(sql, "\nSELECT ", "\nSELECT seq, ", 1)
-	ddl := duckstore.ModelDDL([]duckstore.ModelTable{{Source: record.SourceOtel, Fields: s.Fields}})
+	ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{{Source: record.SourceOtel, Fields: s.Fields}}})
 	var rows []map[string]any
-	if err := e.WithModel(context.Background(), ddl, func() error { rows = modelRun(t, e, run); return nil }); err != nil {
+	if err := e.WithModel(context.Background(), ddl, views, func() error { rows = modelRun(t, e, run); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || fmt.Sprint(rows[0]["seq"]) != "2" {
@@ -198,7 +198,7 @@ func TestToSQLFocusOverModel(t *testing.T) {
 	b := openKeptBackend(t, recs)
 	defer b.Close()
 	rows := instanceRows(t, b.DB())
-	ddl := duckstore.ModelDDL([]duckstore.ModelTable{{Source: record.SourceLog}})
+	ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{{Source: record.SourceLog}}})
 	ws := map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}
 	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
 	for name, f := range map[string]Focus{
@@ -220,7 +220,7 @@ func TestToSQLFocusOverModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got, want []string
-			err = b.WithModel(context.Background(), ddl, func() error {
+			err = b.WithModel(context.Background(), ddl, views, func() error {
 				for _, r := range modelRun(t, b.Engine, sql) {
 					got = append(got, fmt.Sprint(r["seq"]))
 				}

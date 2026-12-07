@@ -54,15 +54,16 @@ type Store struct {
 	warn    func(string)             // the engine's Warn; tests replace it
 	tryRead func() (func(), bool)    // the engine's TryReadLock; tests replace it
 
-	mu       sync.Mutex
-	seq      map[int]int     // per day number: the last sequence used
-	seqRead  map[int]bool    // days whose stored sequences were read
-	seqWarn  bool            // a failed read of stored sequences was warned about
-	last     time.Time       // the previous record's time
-	pending  []record.Record // leading records written with no time yet
-	fallback string          // service of records that name none
-	liveDay  int             // the latest arrival day given out
-	timedOut time.Time       // when a read's wait last timed out
+	mu        sync.Mutex
+	seq       map[int]int     // per day number: the last sequence used
+	seqRead   map[int]bool    // days whose stored sequences were read
+	seqWarn   bool            // a failed read of stored sequences was warned about
+	last      time.Time       // the previous record's time
+	pending   []record.Record // leading records written with no time yet
+	fallback  string          // service of records that name none
+	liveDay   int             // the latest arrival day given out
+	timedOut  time.Time       // when a read's wait last timed out
+	favWarned map[string]bool // favorites already warned as left out of loghorn.favorites
 
 	cacheMu sync.Mutex
 	cache   map[[2]string]cached

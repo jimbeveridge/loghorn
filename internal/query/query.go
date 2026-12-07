@@ -242,7 +242,19 @@ func (q Query) Validate(s schema.Schema) error {
 	if _, ok := record.ParseSource(q.Source); !ok {
 		return fmt.Errorf("unknown source %q", q.Source)
 	}
-	for _, f := range q.Filters {
+	if err := validateFilters(s, q.Filters); err != nil {
+		return err
+	}
+	if _, _, err := q.Range.Resolve(time.Now()); err != nil {
+		return err
+	}
+	return q.validateExplore(s)
+}
+
+// validateFilters checks each filter and each of its alternatives, which
+// can't have alternatives of their own.
+func validateFilters(s schema.Schema, filters []Filter) error {
+	for _, f := range filters {
 		if err := validateFilter(s, f); err != nil {
 			return err
 		}
@@ -255,10 +267,7 @@ func (q Query) Validate(s schema.Schema) error {
 			}
 		}
 	}
-	if _, _, err := q.Range.Resolve(time.Now()); err != nil {
-		return err
-	}
-	return q.validateExplore(s)
+	return nil
 }
 
 // validateFilter checks one filter's operator and values against its field.

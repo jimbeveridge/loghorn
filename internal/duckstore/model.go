@@ -50,12 +50,14 @@ func WithFixed(s schema.Schema) schema.Schema {
 	return out
 }
 
-// ModelDDL is the statements that make the table model: views
+// ModelDDL is the statements that make the table model m. core makes views
 // memory.main.logs and memory.main.spans over the records and their
-// archives (one per table of tables), and the schema loghorn with the views
-// loghorn.tables and loghorn.instances. Everything is dropped and made again, so a table that is gone loses its view.
-func ModelDDL(tables []ModelTable) []string {
-	ddl := []string{
+// archives (one per table of m.Tables), and the schema loghorn with the
+// views loghorn.tables, loghorn.instances and loghorn.favorites (m.Favorites).
+// Everything is dropped and made again, so a table that is gone loses its
+// view. views are statements applied after core, one by one; none yet.
+func ModelDDL(m Model) (core, views []string) {
+	core = []string{
 		"DROP VIEW IF EXISTS memory.main.logs",
 		"DROP VIEW IF EXISTS memory.main.spans",
 		"DROP SCHEMA IF EXISTS memory.loghorn CASCADE",
@@ -63,14 +65,14 @@ func ModelDDL(tables []ModelTable) []string {
 		instancesView,
 	}
 	seen := map[string]bool{}
-	for _, t := range tables {
+	for _, t := range m.Tables {
 		name := modelTable(t.Source)
 		if !seen[name] {
 			seen[name] = true
-			ddl = append(ddl, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t))
+			core = append(core, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t))
 		}
 	}
-	return append(ddl, tablesView)
+	return append(core, favoritesView(m.Favorites), tablesView), nil
 }
 
 // modelTable is the model's table name for source: spans for spans, logs
@@ -210,13 +212,14 @@ func (e *Engine) ReadOnly(ctx context.Context, fn func(conn *sql.Conn) error) er
 	return fn(conn)
 }
 
-// WithModel makes the table model of ddl (ModelDDL), unless it is what was
-// made last, and runs fn while no other call can replace it.
-func (e *Engine) WithModel(ctx context.Context, ddl []string, fn func() error) error {
-	text := strings.Join(ddl, ";\n")
+// WithModel makes the table model of core and views (ModelDDL), unless it
+// is what was made last, and runs fn while no other call can replace it.
+// core runs in one transaction; views run after it, one statement each.
+func (e *Engine) WithModel(ctx context.Context, core, views []string, fn func() error) error {
+	text := strings.Join(core, ";\n") + ";\n-- views\n" + strings.Join(views, ";\n")
 	e.modelMu.Lock()
 	if text != e.model {
-		if err := e.applyModel(ctx, ddl); err != nil {
+		if err := e.applyModel(ctx, core, views); err != nil {
 			e.model = ""
 			e.modelMu.Unlock()
 			return err
@@ -229,16 +232,24 @@ func (e *Engine) WithModel(ctx context.Context, ddl []string, fn func() error) e
 	return fn()
 }
 
-func (e *Engine) applyModel(ctx context.Context, ddl []string) error {
+func (e *Engine) applyModel(ctx context.Context, core, views []string) error {
 	tx, err := e.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	for _, s := range ddl {
+	for _, s := range core {
 		if _, err := tx.ExecContext(ctx, s); err != nil {
 			tx.Rollback()
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, s := range views {
+		if _, err := e.db.ExecContext(ctx, s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
