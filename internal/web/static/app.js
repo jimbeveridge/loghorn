@@ -649,21 +649,20 @@ function wireBar() {
     }
   });
   $("refresh").addEventListener("click", () => refresh());
-  for (const b of document.querySelectorAll("#sb-view [data-view]")) {
-    b.addEventListener("click", () => setView(b.dataset.view));
-  }
+  $("sb-view").addEventListener("change", () => {
+    setView($("sb-view").value);
+    $("sb-view").value = state.view; // a refused view (Heatmap outside Spans) leaves it as it was
+  });
 }
 
-// ---- view tabs ----
+// ---- view ----
 
-// syncView marks the current tab and shows only the sidebar sections whose
-// data-views list the current view.
+// syncView shows the current view in the View select and only the sidebar
+// sections whose data-views list the current view.
 function syncView() {
-  for (const b of document.querySelectorAll("#sb-view [data-view]")) {
-    const on = b.dataset.view === state.view;
-    b.classList.toggle("active", on);
-    b.setAttribute("aria-selected", String(on));
-  }
+  const heat = $("sb-view").querySelector('option[value="heatmap"]');
+  heat.hidden = heat.disabled = state.source !== "otel"; // only spans have durations
+  $("sb-view").value = state.view;
   for (const s of document.querySelectorAll("[data-views]")) {
     s.hidden = !s.dataset.views.split(" ").includes(state.view);
   }
@@ -671,7 +670,6 @@ function syncView() {
   $("table").hidden = state.view === "graph";
   $("graph").hidden = state.view !== "graph";
   $("heatmap").hidden = state.view !== "heatmap";
-  document.querySelector('#sb-view [data-view="heatmap"]').hidden = state.source !== "otel";
 }
 
 function setView(v) {
@@ -2940,6 +2938,7 @@ function setRail(tab) {
     b.setAttribute("aria-selected", String(on));
   }
   $("sb-query").hidden = rail !== "query";
+  $("run-query").hidden = rail !== "query"; // Apply runs the Query pane's controls
   $("sb-favs").hidden = rail !== "favs";
   if (rail === "favs") closeColumnMenu();
 }

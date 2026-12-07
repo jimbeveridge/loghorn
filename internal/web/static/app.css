@@ -178,7 +178,7 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .ctx-detail { margin: 2px 0 6px 16px; }
 .ctx-more { display: block; margin: 2px 0; font-size: 11px; padding: 0 8px; color: var(--muted); }
 /* The header: the title and the focus path (app › workspace › run), then
-   the view tabs, the result's counts and its actions, the favorite heart
+   the App/Tests scope, the result's counts and its actions, the favorite heart
    last. The results part wraps under the path when the window is narrow. */
 .top { align-items: center; flex-wrap: wrap; column-gap: 16px; }
 .top-left { flex: 0 1 auto; align-items: center; }
@@ -202,8 +202,6 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .ctx-scope { flex: none; margin-left: 10px; }
 .ctx-scope .tab { padding: 1px 8px; font-size: 12.5px; }
 @media (max-width: 1100px) { .ctx-path select { max-width: 16ch; } #ctx-run select { max-width: 22ch; } }
-/* Four view tabs only just fit the 300px sidebar at this padding; a fifth needs another layout. */
-#sb-view .tab { flex: 1 1 auto; padding: 2px 5px; font-size: 12.5px; white-space: nowrap; }
 .summary { flex: 1 1 auto; min-width: 0; font-size: 13.5px; }
 .results-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .fav-heart { display: inline-flex; align-items: center; padding: 3px 6px; color: var(--muted); }
@@ -257,7 +255,19 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .sb { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sb-pane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 /* Search: the sidebar's default button, under the filters. */
-.sb-submit { display: flex; justify-content: flex-end; }
+/* The rail's head: the Query and Favorites tabs, and Apply at the right. */
+.rail-head { display: flex; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--line); }
+.rail-head #run-query { margin: 0 0 4px auto; flex: none; }
+/* Mode and View share one row; From and To share one, until a custom or
+   relative time needs the width. */
+.sb-field.sb-modeview { display: flex; align-items: center; gap: 6px; }
+.sb-modeview .tabs { display: flex; flex: none; }
+.sb-modeview .tab { padding: 2px 6px; font-size: 12.5px; white-space: nowrap; }
+#sb-view { flex: 1 1 auto; min-width: 0; }
+.sb-form.sb-range { flex-direction: row; flex-wrap: wrap; gap: 8px 6px; }
+.sb-range > #sb-from { flex: 1 1 9rem; }
+.sb-range > #sb-to { flex: 1 1 6rem; grid-template-columns: auto minmax(0, 1fr); }
+.sb-range:has(#from-ago:not([hidden]), #from-custom:not([hidden]), #to-custom:not([hidden])) > .sb-field { flex-basis: 100%; grid-template-columns: 4.4rem minmax(0, 1fr); }
 button.primary { color: #fff; background: var(--accent); border-color: var(--accent); font-weight: 600; padding: 3px 14px; }
 button.primary:hover { filter: brightness(1.1); }
 .kbd { font-weight: 400; opacity: 0.8; margin-left: 2px; }
@@ -421,7 +431,6 @@ td .muted { color: var(--muted); }
 .menu-list { display: flex; flex-direction: column; gap: 1px; min-width: 160px; max-width: 280px; max-height: calc(60vh - 20px); overflow-y: auto; }
 .menu-empty { padding: 3px 6px; font-size: 12px; }
 /* Mode switch: a .tabs row inside a sidebar field body. */
-.sb-body.tabs { flex-direction: row; gap: 0; }
 /* Favorites list: one row per favorite with its count in the interval. */
 .fav-list { display: flex; flex-direction: column; max-height: 22rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
 .fav-list:empty { display: none; }
@@ -447,8 +456,8 @@ td .muted { color: var(--muted); }
 .fav-menu button:hover:not(:disabled) { background: var(--row-hover); }
 .fav-menu button:disabled { color: var(--muted); cursor: not-allowed; }
 /* The rail's two tabs: the query controls and the Favorites pane. */
-.rail-tabs { display: flex; border-bottom: 1px solid var(--line); }
-.rail-tabs .tab, .rail-tabs .tab:first-child, .rail-tabs .tab:last-child { flex: 1 1 0; margin: 0 0 -1px; padding: 4px 8px 5px; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-weight: 600; }
+.rail-tabs { display: flex; }
+.rail-tabs .tab, .rail-tabs .tab:first-child, .rail-tabs .tab:last-child { flex: none; margin: 0 0 -1px; padding: 4px 8px 5px; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-weight: 600; }
 .rail-tabs .tab:hover { color: var(--fg); }
 .rail-tabs .tab.active { color: var(--accent); background: transparent; border-bottom-color: var(--accent); }
 /* The Favorites pane: the filter box on top, then every favorite (name,

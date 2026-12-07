@@ -35,9 +35,12 @@
 <p id="empty" class="empty" hidden>No labelled records yet — lines need a labels.schema</p>
 <div class="layout">
 <aside id="sidebar" class="sidebar">
-  <div id="rail-tabs" class="tabs rail-tabs" role="tablist" aria-label="query or favorites">
-    <button type="button" class="tab" role="tab" data-rail="query" aria-controls="sb-query">Query</button>
-    <button type="button" class="tab" role="tab" data-rail="favs" aria-controls="sb-favs">Favorites</button>
+  <div class="rail-head">
+    <div id="rail-tabs" class="tabs rail-tabs" role="tablist" aria-label="query or favorites">
+      <button type="button" class="tab" role="tab" data-rail="query" aria-controls="sb-query">Query</button>
+      <button type="button" class="tab" role="tab" data-rail="favs" aria-controls="sb-favs">Favorites</button>
+    </div>
+    <button id="run-query" type="button" class="primary" title="apply the filters, search and settings and run the query (Enter in any field)">Apply <span class="kbd" aria-hidden="true">↵</span></button>
   </div>
   <div id="sb-favs" class="sb-pane" role="tabpanel" aria-label="favorites" hidden>
     <input id="fav-filter" type="search" placeholder="filter favorites" aria-label="filter favorites">
@@ -49,22 +52,21 @@
   <div id="sb-query" class="sb-pane" role="tabpanel">
   <p id="sb-note" class="sb-note" role="status" hidden><span id="sb-note-text"></span><button id="sb-note-back" type="button" class="link"></button>.</p>
   <div class="sb-form">
-    <div id="sb-mode" class="sb-field">
-      <span class="sb-l" id="sb-mode-label">Mode</span>
-      <div class="sb-body tabs" role="group" aria-labelledby="sb-mode-label">
+    <div id="sb-mode" class="sb-field sb-modeview">
+      <div class="tabs" role="group" aria-label="mode">
         <button type="button" class="tab" data-source="otel">Spans<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h7"/><path d="M5 8h8"/><path d="M7 12.5h5"/></svg></button>
         <button type="button" class="tab" data-source="log">Logs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3"/><path d="M6 8h4.5"/><path d="M6 11h4.5"/></svg></button>
         <button type="button" class="tab" data-source="runs" title="every run of the app, one row per run; click a run to focus it">Runs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5l8 5.5-8 5.5z"/><path d="M2.5 2.5v11"/></svg></button>
       </div>
+      <select id="sb-view" aria-label="view" title="how the results show">
+        <option value="samples">Samples</option>
+        <option value="table">Table</option>
+        <option value="graph">Graph</option>
+        <option value="heatmap" hidden disabled>Heatmap</option>
+      </select>
     </div>
   </div>
-  <section id="sb-view" class="sb tabs" role="tablist" aria-label="view">
-    <button type="button" class="tab" role="tab" data-view="samples">Samples<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h.01"/><path d="M5.5 4h8"/><path d="M2.5 8h.01"/><path d="M5.5 8h8"/><path d="M2.5 12h.01"/><path d="M5.5 12h8"/></svg></button>
-    <button type="button" class="tab" role="tab" data-view="table">Table<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v11H2z"/><path d="M2 6.2h12"/><path d="M2 9.8h12"/><path d="M6.5 2.5v11"/></svg></button>
-    <button type="button" class="tab" role="tab" data-view="graph">Graph<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 13.5h13"/><path d="M2 11l3.5-4.5 3 3L14 3"/></svg></button>
-    <button type="button" class="tab" role="tab" data-view="heatmap" hidden>Heatmap<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 1.5v12h13"/><path d="M4 10.5h2.5"/><path d="M8.5 10.5h2.5"/><path d="M4 7.5h2.5"/><path d="M8.5 4.5h2.5"/><path d="M12 7.5h1.5"/></svg></button>
-  </section>
-  <div class="sb-form">
+  <div class="sb-form sb-range">
     <div id="sb-from" class="sb-field">
       <label class="sb-l" for="from">From</label>
       <div class="sb-body">
@@ -133,9 +135,6 @@
       <span class="sb-l" id="sb-bucket-label">Granularity</span>
       <div id="sb-bucket-body" class="sb-body" role="group" aria-labelledby="sb-bucket-label"></div>
     </div>
-  </div>
-  <div class="sb-submit">
-    <button id="run-query" type="button" class="primary" title="apply the filters, search and settings above and run the query (Enter in any field)">Apply <span class="kbd" aria-hidden="true">↵</span></button>
   </div>
   <section id="sb-columns" class="sb" data-views="samples heatmap">
     <h2>Columns</h2>
