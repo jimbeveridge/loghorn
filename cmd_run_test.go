@@ -217,8 +217,10 @@ func TestRunServeDiesMidRun(t *testing.T) {
 	srv, _ := e.startServe(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	gate := filepath.Join(t.TempDir(), "go") // the rest is printed once serve is gone
 	cmd := e.cmd(t, ctx, "run", "--", "sh", "-c",
-		`echo first; sleep 1; i=0; while [ $i -lt 2000 ]; do echo line$i; i=$((i+1)); done`)
+		`echo first; while [ ! -e "$GATE" ]; do sleep 0.01; done; i=0; while [ $i -lt 2000 ]; do echo line$i; i=$((i+1)); done`)
+	cmd.Env = append(cmd.Env, "GATE="+gate)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Start(); err != nil {
@@ -226,6 +228,8 @@ func TestRunServeDiesMidRun(t *testing.T) {
 	}
 	e.waitLog(t, "first\n")
 	srv.Process.Signal(syscall.SIGKILL)
+	srv.Wait() // startServe's process: serve is gone before the child goes on
+	os.WriteFile(gate, nil, 0o644)
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("run: %v; stderr %q", err, stderr.String())
 	}

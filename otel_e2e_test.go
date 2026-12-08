@@ -120,11 +120,11 @@ func otelGRPCChild() int {
 	fmt.Println(`{"severity":"INFO","message":"before","labels":{"schema":"app"}}`)
 	fmt.Println("plain before")
 	waitStdoutStored()
-	// A bounded context: without -grpc the exporters retry against a port
-	// that never answers gRPC.
+	// No retries and a bounded context: without -grpc the port never
+	// answers gRPC, and one attempt is all loghorn needs to see.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	lexp, err := otlploggrpc.New(ctx)
+	lexp, err := otlploggrpc.New(ctx, otlploggrpc.WithRetry(otlploggrpc.RetryConfig{Enabled: false}))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "log exporter:", err)
 		return 98
@@ -140,7 +140,7 @@ func otelGRPCChild() int {
 	_ = provider.ForceFlush(ctx)
 	_ = provider.Shutdown(ctx)
 
-	texp, err := otlptracegrpc.New(ctx)
+	texp, err := otlptracegrpc.New(ctx, otlptracegrpc.WithRetry(otlptracegrpc.RetryConfig{Enabled: false}))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trace exporter:", err)
 		return 97

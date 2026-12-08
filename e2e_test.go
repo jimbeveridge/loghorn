@@ -262,7 +262,9 @@ func TestWrapperIgnoresSIGINTToItself(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := loghornCmd(t, ctx, dir, "--", "sh", "-c", "echo ready; sleep 1; echo done")
+	gate := filepath.Join(t.TempDir(), "go") // the child finishes once it exists
+	cmd := loghornCmd(t, ctx, dir, "--", "sh", "-c", `echo ready; while [ ! -e "$GATE" ]; do sleep 0.01; done; echo done`)
+	cmd.Env = append(cmd.Env, "GATE="+gate)
 	out, done := startUntil(t, cmd, "ready")
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
@@ -272,6 +274,7 @@ func TestWrapperIgnoresSIGINTToItself(t *testing.T) {
 		t.Fatalf("loghorn exited on SIGINT to itself; stdout %q", out.String())
 	case <-time.After(300 * time.Millisecond):
 	}
+	os.WriteFile(gate, nil, 0o644)
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
