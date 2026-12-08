@@ -26,7 +26,10 @@ type InstanceRow struct {
 
 // RunKey is the key of the row's run: "run:" and its run attribute's value
 // when it has one, else "test:" and its test run when it is a test row with
-// one, else its own key. duckstore's runKeySQL is the same rule.
+// one, else its own key. duckstore's runKeySQL is the same rule. A run
+// attribute's value is shared by instances of different services, so its
+// run spans several lanes; a loghorn.run.id launch's key is
+// launch:<id>\x1f<app>\x1f<service>, so each service's launch is its own run.
 func (r InstanceRow) RunKey() string {
 	if r.RunValue != nil {
 		return "run:" + *r.RunValue

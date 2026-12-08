@@ -2140,7 +2140,9 @@ function applyWraps(ths) {
 const AUTO_MAX_CH = 40;
 
 // RUNS_SHORT are the Runs columns whose default width (RunsFields) shows
-// about 10 characters, so the 8-character short id fills it.
+// about 10 characters, so the 8-character short id fills it. Cells are
+// 12.5px ui-monospace, about 7.5px a character in Chrome, and a column's px
+// width includes the cell's 10px right padding.
 const RUNS_SHORT = new Set(["commit", "key"]);
 const RUNS_SHORT_CH = 8;
 

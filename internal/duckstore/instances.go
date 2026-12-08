@@ -24,6 +24,11 @@ const PidGap = 30 * time.Minute
 // any of its records is a test record (isTestRecord), and test_run: its
 // test run's id (testRunOf; NULL for a group). "commit" is a SQL keyword,
 // so it is always quoted.
+//
+// A new column goes in five places that must agree: this DDL,
+// instanceColumns (the tests' ixRows scans it), allInstancesView's merge,
+// saveInstances' upsert and placeholders, and rebuildSQL's final SELECT.
+// Then bump instancesConfig, so existing files rebuild their index.
 func instancesDDL(ref string) string {
 	return "CREATE TABLE IF NOT EXISTS " + ref + ` (kind VARCHAR, key VARCHAR, app_key VARCHAR, host VARCHAR, repo VARCHAR, branch VARCHAR, env VARCHAR, service VARCHAR, "commit" VARCHAR, pid BIGINT, run_value VARCHAR, day INTEGER, first_time TIMESTAMP_NS, last_time TIMESTAMP_NS, first_id BIGINT, last_id BIGINT, n BIGINT, test BOOLEAN DEFAULT false, test_run VARCHAR, PRIMARY KEY (kind, key))`
 }

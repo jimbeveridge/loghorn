@@ -156,6 +156,8 @@
 - Playwright's evaluate can't drive the field picker (setting a value
   doesn't fire its commit); use `browser_run_code_unsafe` with
   `locator.fill(...)` and then a Tab.
+- Headless Chrome never paints a native `<select>` popup. To see its
+  options in a screenshot, set `sel.size = n` and capture the listbox.
 - A heatmap cell's list narrows with `Query.Cell` (`from <= time < to`,
   `lo <= duration_ms < hi` on the raw number), not with range + filters:
   `Range.To` is inclusive, so a span on a bucket edge would land in two

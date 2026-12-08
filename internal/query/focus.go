@@ -101,6 +101,11 @@ func knownFacet(s string) (Facet, bool) {
 // App comes from the request, not the focus's JSON: a client sending a
 // located focus must send its app with it, or the focus applies to the
 // request's app.
+//
+// A new field must be threaded through MarshalJSON, UnmarshalJSON,
+// Validate, FocusFromValues, Values, ParseFocusFlag, Key and String, the
+// web's focusURL keys, and every setFocus call in focus.js (pickRun,
+// pickWorkspace, focusRun, adoptDefault), or it is silently dropped.
 type Focus struct {
 	App         string
 	Constraints map[Facet]*string

@@ -112,7 +112,8 @@ export function rememberFocus(app) {
 // before the All runs default the page remembered run=this for every app it
 // visited, so those entries become run=all. The marker keeps it from running
 // again, so a This run picked afterwards stays. Entries that don't parse are
-// left alone.
+// left alone. A later migration of remembered focus needs a new marker
+// value, or browsers that ran this one skip it.
 const MIGRATED = "loghorn.focus.migrated";
 function migrateRemembered() {
   try {
@@ -475,7 +476,8 @@ function previousRun(all) {
 // gave it); Previous run; the newest few runs (neither under All
 // workspaces); the newest commits; all runs; Browse runs…. Under All apps
 // it is disabled. The segment is muted on all runs, and otherwise shows ✕
-// to go back to all runs.
+// to go back to all runs. Some options sit inside optgroups, so insert a
+// top-level option before sel.children[i], never before sel.options[i].
 export function renderRuns(app, ls) {
   renderScope(app);
   const sel = $("run");

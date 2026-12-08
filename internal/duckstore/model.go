@@ -71,6 +71,10 @@ func WithFixed(s schema.Schema) schema.Schema {
 // loghorn.fields, loghorn.instances, loghorn.runs and loghorn.favorites (m.Favorites). Everything is dropped and made again, so
 // a table that is gone loses its view. views makes favorites."<id>" for each
 // favorite with a View body; WithModel applies them after core, one by one.
+//
+// A view added to the loghorn schema changes the loghorn.tables list that
+// TestModelViews (here) and store's TestTablesListsModel and
+// TestStoreSQLOneTablePerSource assert; update all three.
 func ModelDDL(m Model) (core, views []string) {
 	core = []string{
 		"DROP SCHEMA IF EXISTS memory.favorites CASCADE",

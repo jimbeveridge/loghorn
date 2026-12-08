@@ -50,7 +50,9 @@ func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Ti
 // keeps f's app, its Tests scope (as query's matching: test rows of a
 // process or launch under TestsOnly, every other row otherwise), its
 // constraints (NULL as IS NULL) and the rows that started at or before at
-// (or have no time). Values are always bound.
+// (or have no time). Values are always bound. It must agree with query's Go
+// matching (InstanceRow.inScope, Resolve, Lanes): the scope is applied in
+// both.
 func focusWhere(f query.Focus, at time.Time) (string, []any) {
 	where := []string{"app_key = ?"}
 	args := []any{f.App}

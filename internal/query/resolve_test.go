@@ -56,7 +56,8 @@ func wantKeys(t *testing.T, what string, rows []InstanceRow, want ...string) {
 }
 
 // workspace is the fixtures' workspace, This run (WorkspaceFocus reads all
-// runs).
+// runs). A new test of This run must set Run: RunThis too: Run "" reads
+// all runs.
 func workspace() Focus {
 	f := WorkspaceFocus("shop", sp(wsHost), sp(wsRepo), sp(wsBranch))
 	f.Run = RunThis

@@ -187,6 +187,8 @@ func MergeFields(dir, source string, fields []Field) (path string, err error) {
 // Type/Unit/Visualizer/Label/Hidden/Width/Wrap win for fields present in both
 // (flagged Saved); saved paths absent from inferred are ignored, since the
 // saved file is source-wide. Columns are inferred.Columns minus hidden fields.
+// Fields come out sorted by path, so a schema whose field order matters (as
+// duckstore's RunsFields) must not pass through here.
 func Effective(inferred Schema, saved []Field) Schema {
 	out := Schema{Source: inferred.Source}
 	byPath := map[string]int{}
