@@ -552,10 +552,10 @@ scripts and test harnesses" (`2026-11-19-otel-receiver-design.md`). Commit
   once OTLP arrives; adoption of lines recorded while serve was down
   (`incoming/<id>/`, `adopt.go`); linking the launch's captured lines to
   the child's OTLP app and service (above); and the instance fallback
-  `launch:<id>`. Until the rest of this design lands, the user-facing
-  pieces also remain: the `this-run` range, the
-  `loghorn.this_run_id()` / `loghorn.this_run_start()` macros and
-  `runStart` in `/api/session` (§4–§6 remove them).
+  `launch:<id>`. The user-facing pieces are gone: `88aa944` removed the
+  `this-run` range, the `loghorn.this_run_id()` /
+  `loghorn.this_run_start()` macros and `runStart` in `/api/session`
+  (§4–§6).
 
 ## Calls made (correct any)
 
