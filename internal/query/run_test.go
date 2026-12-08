@@ -357,7 +357,7 @@ func TestColumnsAndCells(t *testing.T) {
 		schema.Field{Path: "ok", Type: schema.TBool},
 		schema.Field{Path: "f", Type: schema.TFloat},
 	)
-	recs := []record.Record{rec(1, t0, "", "d", "50ms", "at", json.Number("1763400000123"), "ok", true, "f", json.Number("1.5"))}
+	recs := []record.Record{rec(1, t0, "", "d", "50ms", "at", json.Number("1763400000123"), "ok", true, "f", json.Number("1.5"), "ghost", nil)}
 	res := run(t, recs, s, Query{Columns: []string{"d", "at", "ok", "f", "ghost"}})
 	if res.Columns[0].Label != "Latency" || res.Columns[4].Type != schema.TString || res.Columns[4].Label != "ghost" {
 		t.Errorf("columns = %+v", res.Columns)
@@ -478,10 +478,17 @@ func TestIntervalColumns(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"bar"}) {
 		t.Fatalf("interval columns = %v, want [bar]", got)
 	}
+	q.Columns = []string{"bar"}
+	res = run(t, recs, s, q)
+	if len(res.Columns) != 1 || res.Columns[0].Path != "bar" {
+		t.Fatalf("explicit columns = %+v", res.Columns)
+	}
+	// A pin no matched record holds is dropped; with none left, fill shows
+	// the inferred columns.
 	q.Columns = []string{"foo"}
 	res = run(t, recs, s, q)
-	if len(res.Columns) != 1 || res.Columns[0].Path != "foo" {
-		t.Fatalf("explicit columns = %+v", res.Columns)
+	if len(res.Columns) != 1 || res.Columns[0].Path != "bar" || !res.Columns[0].Adaptive {
+		t.Fatalf("absent pin columns = %+v", res.Columns)
 	}
 }
 
@@ -630,16 +637,16 @@ func colPaths(res Result) []string {
 func TestColumnsFromWholeResult(t *testing.T) {
 	s := sch(schema.Field{Path: "a", Type: schema.TString}, schema.Field{Path: "cart.size", Type: schema.TInt})
 	var recs []record.Record
-	for i := 1; i <= 150; i++ {
-		if i <= 10 { // the oldest 10 fall past the 100-row page
-			recs = append(recs, rec(i, t0.Add(time.Duration(i)*time.Second), "", "a", "x", "cart.size", json.Number("3")))
+	for i := 1; i <= 15; i++ {
+		if i <= 10 { // the oldest 10 (at least half, for fill) fall past the 5-row page
+			recs = append(recs, rec(i, t0.Add(time.Duration(i)*time.Second), "", "a", "x", "cart.size", json.Number(fmt.Sprint(i))))
 		} else {
 			recs = append(recs, rec(i, t0.Add(time.Duration(i)*time.Second), "", "a", "x"))
 		}
 	}
-	res := run(t, recs, s, Query{})
-	if len(res.Rows) != 100 {
-		t.Fatalf("%d rows, want a 100-row page", len(res.Rows))
+	res := run(t, recs, s, Query{Limit: 5})
+	if len(res.Rows) != 5 {
+		t.Fatalf("%d rows, want a 5-row page", len(res.Rows))
 	}
 	if !slices.Contains(colPaths(res), "cart.size") {
 		t.Errorf("columns = %v, want cart.size", colPaths(res))

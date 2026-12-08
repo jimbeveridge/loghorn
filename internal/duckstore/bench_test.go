@@ -97,6 +97,8 @@ const perDay = 300_000
 // shop-api, the two closed days archived to Parquet and today in the DuckDB
 // file. A third each are server spans with an HTTP method, client spans with
 // a database system, and internal spans; attributes of a realistic size.
+// Every span holds a constant service name and one of two host names, so
+// the samples fill reads its constant check.
 func presenceEngine(b *testing.B) *Engine {
 	b.Helper()
 	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: b.TempDir(), KeepDays: 7})
@@ -110,14 +112,15 @@ func presenceEngine(b *testing.B) *Engine {
 		['server', 'client', 'internal'][i % 3 + 1],
 		'INFO', 'op ' || (i % 50), (i % 997) / 10.0,
 		CAST(CASE i % 3
-			WHEN 0 THEN '{"http.request.method":"GET","http.route":"/items/{id}","http.response.status_code":200,"url.path":"/items/' || i || '","server.address":"localhost","user_agent.original":"Mozilla/5.0","name":"GET /items/{id}","kind":"server"}'
-			WHEN 1 THEN '{"db.system.name":"postgresql","db.query.text":"SELECT * FROM items WHERE id = $1","db.namespace":"shop","db.operation.name":"SELECT","server.address":"db","name":"SELECT items","kind":"client"}'
-			ELSE '{"job":"sweep","name":"sweep ' || (i % 7) || '","kind":"internal"}' END AS JSON),
-		encode('{"span_id":"' || printf('%016x', i) || '"}')
+			WHEN 0 THEN '{"otel.resource.service.name":"shop-api","otel.resource.host.name":"h' || (i % 2) || '","http.request.method":"GET","http.route":"/items/{id}","http.response.status_code":200,"url.path":"/items/' || i || '","server.address":"localhost","user_agent.original":"Mozilla/5.0","name":"GET /items/{id}","kind":"server"}'
+			WHEN 1 THEN '{"otel.resource.service.name":"shop-api","otel.resource.host.name":"h' || (i % 2) || '","db.system.name":"postgresql","db.query.text":"SELECT * FROM items WHERE id = $1","db.namespace":"shop","db.operation.name":"SELECT","server.address":"db","name":"SELECT items","kind":"client"}'
+			ELSE '{"otel.resource.service.name":"shop-api","otel.resource.host.name":"h' || (i % 2) || '","job":"sweep","name":"sweep ' || (i % 7) || '","kind":"internal"}' END AS JSON),
+		encode('{"span_id":"' || printf('%016x', i) || '"}'),
+		CAST(timezone('UTC', CAST(make_timestamp_ns((CAST(? AS BIGINT) * 86400 + i // 4) * 1000000000) AS TIMESTAMP)) AS TIMESTAMPTZ)
 		FROM range(` + itoa(perDay) + `) t(i)`
 	e.wmu.Lock()
 	for d := today - 2; d <= today; d++ {
-		if err := e.exec("INSERT INTO "+e.dest.ref()+" ("+columnList()+") "+gen, d, d); err != nil {
+		if err := e.exec("INSERT INTO "+e.dest.ref()+" ("+columnList()+") "+gen, d, d, d); err != nil {
 			e.wmu.Unlock()
 			b.Fatal(err)
 		}
@@ -184,14 +187,20 @@ func BenchmarkFavoriteCounts(b *testing.B) {
 func benchSamples(b *testing.B, search string) {
 	e := presenceEngine(b)
 	defer e.Close()
-	tl, err := e.Tallies(record.SourceOtel, "*")
-	if err != nil {
-		b.Fatal(err)
-	}
-	sch := schema.FromTallies(record.SourceOtel, tl)
 	q := query.Query{App: "*", Source: record.SourceOtel, Search: search, Range: query.Range{}}
 	now := time.Now()
 	ctx := context.Background()
+	// presenceEngine's INSERT writes no tallies, so the schema is built from
+	// a first run's field counts; with no fields, fill would pick nothing.
+	first, err := query.RunSQL(ctx, e, schema.Schema{Source: record.SourceOtel}, q, now, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	tl := map[string]schema.Tally{}
+	for p, n := range first.FieldCounts {
+		tl[p] = schema.Tally{Count: n, Kinds: schema.Classify("x")}
+	}
+	sch := schema.FromTallies(record.SourceOtel, tl)
 	var took []time.Duration
 	b.ResetTimer()
 	for range b.N {
@@ -203,6 +212,13 @@ func benchSamples(b *testing.B, search string) {
 		took = append(took, time.Since(start))
 		if res.Matched == 0 {
 			b.Fatal("nothing matched")
+		}
+		var cols []string
+		for _, c := range res.Columns {
+			cols = append(cols, c.Path)
+		}
+		if slices.Contains(cols, "otel.resource.service.name") || !slices.Contains(cols, "otel.resource.host.name") {
+			b.Fatalf("columns %v: want the constant check to drop the service name and keep the host", cols)
 		}
 	}
 	slices.Sort(took)
