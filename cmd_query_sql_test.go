@@ -103,7 +103,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 	for _, want := range []string{
 		`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
 		`-sql @- <<'SQL'`,              // quoting: SQL literals need single quotes
-		"a note on stderr says when rows were cut",
+		"a note on stderr says when rows or values were\ncut", "-max-cell", "-max-bytes", "instead of SELECT *", "unnest(json_keys(attributes))",
 		"printed in UTC",
 		`"span.kind"`,
 		"attributes",
@@ -209,5 +209,40 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 	}
 	if r := runCLI(t, opts{sql: `SELECT count(*) AS n FROM favorites.slow_cart`}, nil, path); r.stdout != "n\n3\n" {
 		t.Errorf("slow_cart view: %q %q", r.stdout, r.stderr)
+	}
+}
+
+func TestQuerySQLCaps(t *testing.T) {
+	path := sqlSocket(t)
+	long := `SELECT repeat('x', 1000) AS s`
+	r := runCLI(t, opts{sql: long}, nil, path)
+	if r.code != 0 || r.stdout != "s\n"+strings.Repeat("x", 500)+"…[+500 bytes]\n" || !strings.Contains(r.stderr, "1 values cut to 500 bytes") {
+		t.Fatalf("default: exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
+	}
+	r = runCLI(t, opts{sql: long, maxCell: 0, maxCellSet: true}, nil, path)
+	if r.stdout != "s\n"+strings.Repeat("x", 1000)+"\n" || r.stderr != "" {
+		t.Fatalf("-max-cell 0: %q %q", r.stdout, r.stderr)
+	}
+	r = runCLI(t, opts{sql: `SELECT seq FROM logs ORDER BY seq`, maxBytes: 1, maxBytesSet: true}, nil, path)
+	if tsvRows(r.stdout) != 1 || !strings.Contains(r.stderr, "-max-bytes 0") {
+		t.Fatalf("-max-bytes 1: %q %q", r.stdout, r.stderr)
+	}
+	// A file gets whole values unless a cap is given.
+	out := filepath.Join(t.TempDir(), "q.tsv")
+	r = runCLI(t, opts{sql: long, out: out}, nil, path)
+	if b, _ := os.ReadFile(out); r.code != 0 || string(b) != "s\n"+strings.Repeat("x", 1000)+"\n" {
+		t.Fatalf("-o: exit %d; file %q; stderr %q", r.code, b, r.stderr)
+	}
+	r = runCLI(t, opts{sql: long, out: out, maxCell: 10, maxCellSet: true}, nil, path)
+	if b, _ := os.ReadFile(out); string(b) != "s\nxxxxxxxxxx…[+990 bytes]\n" {
+		t.Fatalf("-o -max-cell 10: file %q; stderr %q", b, r.stderr)
+	}
+	for _, o := range []opts{
+		{sql: long, maxCell: -1, maxCellSet: true},
+		{sql: long, maxBytes: -1, maxBytesSet: true},
+	} {
+		if r := runCLI(t, o, nil, path); r.code != 2 {
+			t.Errorf("%+v: exit %d; stderr %q", o, r.code, r.stderr)
+		}
 	}
 }

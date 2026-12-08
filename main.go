@@ -36,9 +36,13 @@ type opts struct {
 	format   string
 	limit    int
 	limitSet bool // -limit was given
-	toSQL    bool
-	sql      string // -sql: SQL text, @file or @-
-	focus    string // -focus: a focus like host=laptop,branch=main,run=this
+	// -max-cell and -max-bytes (-sql only): caps on the answer's text; set
+	// when given (unset: serve's defaults, or none with -o).
+	maxCell, maxBytes       int
+	maxCellSet, maxBytesSet bool
+	toSQL                   bool
+	sql                     string // -sql: SQL text, @file or @-
+	focus                   string // -focus: a focus like host=laptop,branch=main,run=this
 
 	args []string
 }

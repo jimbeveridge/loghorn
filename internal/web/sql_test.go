@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -131,5 +132,78 @@ func TestSQLLimitAboveMax(t *testing.T) {
 	}
 	if resp, got := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT 1","limit":100000}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("limit at the max: %d %s", resp.StatusCode, got)
+	}
+}
+
+func TestSQLCapsCells(t *testing.T) {
+	c, _ := sqlServer(t, 3)
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT raw FROM logs","max_cell":20}`)
+	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+	if resp.StatusCode != 200 || len(lines) != 4 {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	for _, l := range lines[1:] {
+		if !strings.HasPrefix(l, `{"time":"2026-11-17`) || !strings.Contains(l, "…[+") {
+			t.Fatalf("not cut: %q", l)
+		}
+	}
+	if note := resp.Header.Get("X-Loghorn-Note"); note != "3 values cut to 20 bytes; pass -max-cell 0 to see them whole" {
+		t.Fatalf("note %q", note)
+	}
+	// A cut JSON value is a string, so the answer still parses.
+	resp, body = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT attributes FROM logs LIMIT 1","format":"jsonl","max_cell":10}`)
+	var row map[string]any
+	if err := json.Unmarshal([]byte(body), &row); err != nil || !strings.Contains(row["attributes"].(string), "…[+") {
+		t.Fatalf("%d %q %v", resp.StatusCode, body, err)
+	}
+	// 0 is no cap; the default (500) cuts none of these short lines.
+	for _, req := range []string{`{"sql":"SELECT raw FROM logs","max_cell":0}`, `{"sql":"SELECT raw FROM logs"}`} {
+		resp, body = postSQL(t, c, "http://loghorn/api/sql", req)
+		if strings.Contains(body, "…[+") || resp.Header.Get("X-Loghorn-Note") != "" {
+			t.Fatalf("%s: %q note %q", req, body, resp.Header.Get("X-Loghorn-Note"))
+		}
+	}
+}
+
+func TestSQLCapsBytes(t *testing.T) {
+	c, _ := sqlServer(t, 5)
+	// "seq\n" is 4 bytes and each row is about 2 more.
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT seq % 10 AS seq FROM logs ORDER BY seq","max_bytes":9,"limit":3}`)
+	if resp.StatusCode != 200 || tsvLines(body) != 3 {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if note := resp.Header.Get("X-Loghorn-Note"); note != "showing the first 2 rows, about 9 bytes; select fewer or narrower columns, or pass -max-bytes 0 for all" {
+		t.Fatalf("note %q", note)
+	}
+	// Only the rows shown count toward the values cut.
+	resp, body = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT raw FROM logs","max_cell":20,"max_bytes":80}`)
+	if note := resp.Header.Get("X-Loghorn-Note"); tsvLines(body) != 3 || !strings.HasSuffix(note, "; 2 values cut to 20 bytes; pass -max-cell 0 to see them whole") {
+		t.Fatalf("%q note %q", body, note)
+	}
+	// The first row is kept even when it alone is over the cap.
+	resp, body = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT raw FROM logs","max_bytes":1}`)
+	if tsvLines(body) != 2 || !strings.Contains(resp.Header.Get("X-Loghorn-Note"), "first 1 rows") {
+		t.Fatalf("%q note %q", body, resp.Header.Get("X-Loghorn-Note"))
+	}
+	resp, body = postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT raw FROM logs","max_bytes":0}`)
+	if tsvLines(body) != 6 || resp.Header.Get("X-Loghorn-Note") != "" {
+		t.Fatalf("no cap: %q note %q", body, resp.Header.Get("X-Loghorn-Note"))
+	}
+	for _, req := range []string{`{"sql":"SELECT 1","max_cell":-1}`, `{"sql":"SELECT 1","max_bytes":-1}`} {
+		if resp, _ := postSQL(t, c, "http://loghorn/api/sql", req); resp.StatusCode != 400 {
+			t.Fatalf("%s: %d", req, resp.StatusCode)
+		}
+	}
+}
+
+func tsvLines(s string) int { return strings.Count(s, "\n") }
+
+func TestCapCellsRuneBoundary(t *testing.T) {
+	rows := [][]any{{"héllo", json.RawMessage(`{"a":1}`), int64(123456)}}
+	if n := capCells(rows, 2); len(n) != 1 || n[0] != 2 {
+		t.Fatalf("cut %v", n)
+	}
+	if rows[0][0] != "h…[+5 bytes]" || rows[0][1] != `{"…[+5 bytes]` || rows[0][2] != int64(123456) {
+		t.Fatalf("%q", rows[0])
 	}
 }

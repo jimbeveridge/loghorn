@@ -30,8 +30,24 @@ for the running serve, or @file / @- to read it from a file or stdin.
 
 With -sql, run one read-only DuckDB query over the running serve's records
 and print its rows (TSV by default; -format csv, md, json or jsonl). At most
-1000 rows are printed unless -limit says more (at most 100000), and
-a note on stderr says when rows were cut.
+1000 rows are printed unless -limit says more (at most 100000). Each value
+is cut to 500 bytes (-max-cell; a cut value ends "…[+N bytes]") and rows
+past about 64 KiB of output are left out (-max-bytes), so a stray raw or
+attributes column can't flood the terminal. 0 turns a cap off, and with
+-o both are off unless given; a note on stderr says when rows or values were
+cut.
+
+raw and attributes each hold a whole record, often over a kilobyte, as can
+events, exception.stacktrace and db.query.text: name the columns you need
+instead of SELECT *. To see which attribute paths a query's rows carry, in
+what share of rows, and how long their values run (biggest first):
+  loghorn query -sql @- <<'SQL'
+  WITH r AS (SELECT attributes FROM spans WHERE "time" >= now() - INTERVAL 1 HOUR)
+  SELECT k AS path, count(*) AS n, round(100.0 * count(*) / (SELECT count(*) FROM r), 1) AS pct,
+         round(avg(length(CAST(loghorn.attr(attributes, k) AS VARCHAR)))) AS avg_len
+  FROM (SELECT attributes, unnest(json_keys(attributes)) AS k FROM r)
+  GROUP BY k ORDER BY avg_len * n DESC LIMIT 20
+  SQL
 
 Tables: logs for log records and spans for spans. Each has seq (store
 order), "time" (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
@@ -142,16 +158,25 @@ func cmdQuery(args []string, env cliEnv) int {
 	fs.BoolVar(&o.toSQL, "to-sql", false, "print the DuckDB SQL of the URL's query instead of its data")
 	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. host=laptop,branch=main,run=this; tests=only reads only test processes (wins over the URL's own focus)")
 	fs.StringVar(&o.sql, "sql", "", "run this read-only DuckDB query (or @file, @-) over serve's records instead of a URL")
+	fs.IntVar(&o.maxCell, "max-cell", web.DefaultSQLMaxCell, "-sql: cut each value to this many bytes (0: whole; default none with -o)")
+	fs.IntVar(&o.maxBytes, "max-bytes", web.DefaultSQLMaxBytes, "-sql: leave out rows past about this many bytes of output (0: all; default none with -o)")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
 		return code
 	}
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "limit" {
+		switch f.Name {
+		case "limit":
 			o.limitSet = true
+		case "max-cell":
+			o.maxCellSet = true
+		case "max-bytes":
+			o.maxBytesSet = true
 		}
 	})
 	switch {
+	case o.sql == "" && (o.maxCellSet || o.maxBytesSet):
+		return usageError(env, "-max-cell and -max-bytes apply to -sql only; run 'loghorn help query'")
 	case o.sql != "" && len(pos) > 0:
 		return usageError(env, "-sql takes no URL; run 'loghorn help query'")
 	case o.sql != "":
@@ -401,6 +426,10 @@ func runSQL(o opts, env queryEnv) int {
 		return usage("-limit must be at least 1")
 	case o.limitSet && o.limit > web.MaxSQLLimit:
 		return usage("-limit must be at most %d", web.MaxSQLLimit)
+	case o.maxCellSet && o.maxCell < 0:
+		return usage("-max-cell must be at least 0 (0: whole values)")
+	case o.maxBytesSet && o.maxBytes < 0:
+		return usage("-max-bytes must be at least 0 (0: every row)")
 	}
 	text, err := readURLArg(o.sql, env.stdin)
 	if err != nil {
@@ -419,12 +448,29 @@ func runSQL(o opts, env queryEnv) int {
 		return usage("-sql prints tsv, csv, md, json or jsonl, not %s", f)
 	}
 	req := struct {
-		SQL    string `json:"sql"`
-		Format string `json:"format"`
-		Limit  int    `json:"limit,omitempty"`
-	}{text, string(f), 0}
+		SQL      string `json:"sql"`
+		Format   string `json:"format"`
+		Limit    int    `json:"limit,omitempty"`
+		MaxCell  *int   `json:"max_cell,omitempty"`
+		MaxBytes *int   `json:"max_bytes,omitempty"`
+	}{SQL: text, Format: string(f)}
 	if o.limitSet {
 		req.Limit = o.limit
+	}
+	// The caps keep a terminal (or an agent's context) from filling up; a
+	// file written with -o gets every byte unless a cap is given.
+	none := 0
+	switch {
+	case o.maxCellSet:
+		req.MaxCell = &o.maxCell
+	case o.out != "":
+		req.MaxCell = &none
+	}
+	switch {
+	case o.maxBytesSet:
+		req.MaxBytes = &o.maxBytes
+	case o.out != "":
+		req.MaxBytes = &none
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
