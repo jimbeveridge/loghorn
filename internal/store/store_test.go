@@ -467,10 +467,11 @@ func TestAddWaitNeverSkips(t *testing.T) {
 	s := New(ModeLive)
 	defer s.Close()
 	s.e.SetMaxQueue(1)
-	for i := 0; i < 2000; i++ {
+	// With a queue of 1, each record waits for a write: 200 is plenty.
+	for i := 0; i < 200; i++ {
 		s.AddWait(rec(t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
 	}
-	if n := mustInfo(t, s).Count; n != 2000 {
-		t.Fatalf("stored %d of 2000", n)
+	if n := mustInfo(t, s).Count; n != 200 {
+		t.Fatalf("stored %d of 200", n)
 	}
 }

@@ -2,8 +2,10 @@ package duckstore
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +33,27 @@ func wideRec(t *testing.T, seq int, at time.Time, width int) record.Record {
 	return r
 }
 
+// wideDay is n timed wideRec records, the i-th (from 0) with Seq first+i at
+// start + i ms. It parses one and copies it: parsing each takes ~20 s under
+// -race for a 90k-row day.
+func wideDay(t *testing.T, n, first int, start time.Time, width int) []record.Record {
+	t.Helper()
+	tmpl := wideRec(t, first, start, width)
+	payload := strconv.Quote(strings.Repeat("x", width))
+	out := make([]record.Record, n)
+	for i := range out {
+		seq, at := first+i, start.Add(time.Duration(i)*time.Millisecond).UTC()
+		ts, msg := at.Format(time.RFC3339Nano), "m"+strconv.Itoa(seq)
+		r := tmpl
+		r.Seq, r.Time = seq, at
+		r.Fields = maps.Clone(tmpl.Fields)
+		r.Fields["timestamp"], r.Fields["message"] = ts, msg
+		r.Raw = []byte(`{"timestamp":"` + ts + `","severity":"INFO","message":"` + msg + `","service":{"name":"svc"},"payload":` + payload + `}`)
+		out[i] = r
+	}
+	return out
+}
+
 func lowMemory(t *testing.T, limit int64) {
 	old := memoryLimit
 	memoryLimit = limit
@@ -47,10 +70,7 @@ func TestArchiveWideDayUnderLowMemory(t *testing.T) {
 	defer e.Close()
 	base := time.Date(2025, 11, 22, 0, 0, 0, 0, time.UTC)
 	const n = 90_000 // ~300 MB
-	recs := make([]record.Record, n)
-	for i := range recs {
-		recs[i] = wideRec(t, (archDay-1)<<32+i+1, base.Add(time.Duration(i)*time.Millisecond), 1500)
-	}
+	recs := wideDay(t, n, (archDay-1)<<32+1, base, 1500)
 	addSync(t, e, recs...)
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)

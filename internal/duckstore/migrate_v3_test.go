@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
-	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // v2ColumnNames are the version 2 records columns as a query reports them,
@@ -285,10 +284,7 @@ func TestMigrateV3WideArchiveLowMemory(t *testing.T) {
 	e := openFiles(t, dir, nil)
 	base := time.Date(2025, 11, 22, 0, 0, 0, 0, time.UTC)
 	const n = 90_000 // ~300 MB
-	recs := make([]record.Record, n)
-	for i := range recs {
-		recs[i] = wideRec(t, (archDay-1)<<32+i+1, base.Add(time.Duration(i)*time.Millisecond+500), 1500)
-	}
+	recs := wideDay(t, n, (archDay-1)<<32+1, base.Add(500), 1500)
 	addSync(t, e, recs...)
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)
