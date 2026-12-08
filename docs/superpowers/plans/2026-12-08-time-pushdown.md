@@ -462,7 +462,7 @@ so `duckstore`'s own tests could not import it.
 
 **Files:**
 - Create: `internal/duckstore/spanbound.go`, `internal/duckstore/spanbound_test.go`
-- Modify: `internal/store/store.go` (`AggregateRecords`), `internal/store/aggregate_test.go`
+- Modify: `internal/store/store.go` (`AggregateRecords`), `internal/store/aggregate_test.go`, `README.md`, `docs/features.md`
 
 **Interfaces:**
 - Consumes: Task 1 (`plantest`, `duckstoretest.OpenPushdown`, `PushdownFrom/To`, `PushdownScans`). Independent of Tasks 2–3 (the outer bound is on `_time`).
@@ -527,9 +527,17 @@ only a `to`.
 - [ ] **Step 4: Run, expect PASS** — same command as Step 2, plus
   `go test ./internal/store/ -count=1` (`TestAggregateRecordsScoped` keeps passing).
 
-- [ ] **Step 5: Run the suite** — `go test ./... -count=1`, `go vet ./...`, `gofmt -l .`
+- [ ] **Step 5: User docs (required by the user)** — state the limit where
+  users read about the aggregate view: in `README.md`'s **Aggregate operation
+  view** paragraph and in `docs/features.md`'s "Range and cap" bullet, add
+  that a trace's spans are read from the range widened by the longest stored
+  span on each side, so a span that starts after its trace's root span has
+  ended (an async follow-up, say) can be left out of the aggregate. Plain
+  user wording; no internal names.
 
-- [ ] **Step 6: Commit** — `perf(store): bound the aggregate view's trace scan by the range and the longest span`
+- [ ] **Step 6: Run the suite** — `go test ./... -count=1`, `go vet ./...`, `gofmt -l .`
+
+- [ ] **Step 7: Commit** — `perf(store): bound the aggregate view's trace scan by the range and the longest span`
 
 ---
 
