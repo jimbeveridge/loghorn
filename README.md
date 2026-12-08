@@ -122,7 +122,8 @@ Read
   config           show the config file in effect
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
-Run 'loghorn help <command>' for its flags.
+Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
+topic: sql, runs, favorites, incident.
 ```
 <!-- /loghorn help -->
 
@@ -581,8 +582,11 @@ loghorn query '/?q=…'                            # no host: the running serve,
   it collapses one test invocation or one `loghorn run` to a row:
   `loghorn query -sql 'SELECT key, service, "commit", first_time, records FROM loghorn.runs WHERE NOT is_test ORDER BY last_time DESC LIMIT 10'`,
   then `loghorn query -focus run=<key> '/?q={"app":"shop","source":"otel","range":{"from":"all"}}'` for that run's spans.
-  `loghorn help query` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than
-  100,000, and a query that runs longer than 10 s is stopped. DESCRIBE, SHOW and
+  `loghorn help sql` describes the tables, `loghorn help runs` runs and focus, and
+  `loghorn help incident` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than
+  100,000, and a query that runs longer than 10 s is stopped. Each value is cut to
+  500 bytes (`-max-cell`) and rows past about 64 KiB are left out (`-max-bytes`); 0
+  turns a cap off, and with `-o` both are off unless given. DESCRIBE, SHOW and
   SUMMARIZE are accepted. Text after a trailing `;` is refused.
 - Flags may come before or after the URL.
 - The page's Copy button copies the same export for Samples, Table and Graph. In the
@@ -593,14 +597,15 @@ loghorn query '/?q=…'                            # no host: the running serve,
 
 ### Commands and flags
 
-`loghorn help <command>` lists a command's flags. Flags take one dash or two.
+`loghorn help <command>` lists a command's flags, and `loghorn help <topic>` (sql,
+runs, favorites, incident) covers a topic. Help prints on stdout. Flags take one dash or two.
 
 | Command | Flags |
 |---|---|
 | `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
 | `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
 | `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run` |
-| `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows, 10 s) |
+| `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows, 10 s), `-max-cell`, `-max-bytes` |
 | `ui` | `-print` |
 | `here` | `-json` |
 | `status` | `-env` |

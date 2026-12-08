@@ -94,8 +94,42 @@ func TestHelpExit0(t *testing.T) {
 		t.Fatalf("help run: code %d stdout %q", code, out)
 	}
 	_, stderr, code := dispatchIn(t, devNull(t), "help", "nope")
-	if code != 2 || !strings.Contains(stderr, `unknown command "nope"`) {
+	if code != 2 || !strings.Contains(stderr, `unknown command or topic "nope"`) || !strings.Contains(stderr, "sql, runs") {
 		t.Fatalf("help nope: code %d stderr %q", code, stderr)
+	}
+}
+
+// TestHelpOnStdout: help that was asked for goes to stdout, whichever way it
+// is asked for, and a bad flag gets a one-line pointer on stderr instead of
+// the whole help.
+func TestHelpOnStdout(t *testing.T) {
+	for _, args := range [][]string{{"query", "--help"}, {"query", "-h"}, {"help", "query"}} {
+		out, stderr, code := dispatchIn(t, devNull(t), args...)
+		if code != 0 || stderr != "" || !strings.HasPrefix(out, "Usage: loghorn query") || !strings.Contains(out, "-max-cell") || !strings.Contains(out, "loghorn help <topic>") {
+			t.Fatalf("%q: code %d stdout %q stderr %q", args, code, out, stderr)
+		}
+	}
+	for _, name := range []string{"sql", "runs", "favorites", "incident"} {
+		out, stderr, code := dispatchIn(t, devNull(t), "help", name)
+		if code != 0 || stderr != "" || !strings.HasPrefix(out, "loghorn help "+name+":") {
+			t.Fatalf("help %s: code %d stdout %q stderr %q", name, code, out, stderr)
+		}
+	}
+	out, stderr, code := dispatchIn(t, devNull(t), "query", "-nope")
+	want := "flag provided but not defined: -nope\nrun 'loghorn help query' for its flags\n"
+	if code != 2 || out != "" || stderr != want {
+		t.Fatalf("bad flag: code %d stdout %q stderr %q", code, out, stderr)
+	}
+	// topHelp (and README) name every topic.
+	for _, tp := range helpTopics {
+		if !strings.Contains(topHelp, tp.name) {
+			t.Errorf("topHelp doesn't name topic %q", tp.name)
+		}
+	}
+	// After a bad flag, -h on a new flag set prints the whole help again.
+	out, _, code = dispatchIn(t, devNull(t), "status", "-h")
+	if code != 0 || !strings.Contains(out, "Flags:") {
+		t.Fatalf("status -h: code %d stdout %q", code, out)
 	}
 }
 

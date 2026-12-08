@@ -39,6 +39,11 @@
 - `topHelp` in `dispatch.go` is copied into README.md between the
   `<!-- loghorn help -->` markers; `TestReadmeUsageMatchesHelp` keeps them
   equal, so edit both.
+- `query`'s help stays short (a test caps it at 30 lines); detail goes in
+  a topic (`helpTopics` in `help_topics.go`, `loghorn help <topic>`).
+  `TestQueryUsageExamplesRun` runs every `loghorn query -sql` example in
+  both. Help that was asked for prints on stdout; a bad flag prints the
+  flag package's error and a one-line pointer on stderr (`newFlagSet`).
 - `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*")`); favorite
   views are applied after the model's core DDL, one by one, so a bad one is
   skipped; `where_sql` and the views are compiled against the model's own

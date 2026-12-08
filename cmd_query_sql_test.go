@@ -99,32 +99,62 @@ func TestQuerySQLErrors(t *testing.T) {
 	}
 }
 
+// TestQueryUsageTeachesSQL: each lesson is in the page that should hold it,
+// and query's own help stays short and names every topic.
 func TestQueryUsageTeachesSQL(t *testing.T) {
-	for _, want := range []string{
-		`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
-		`-sql @- <<'SQL'`,              // quoting: SQL literals need single quotes
-		"a note on stderr says when rows or values were\ncut", "-max-cell", "-max-bytes", "instead of SELECT *", "unnest(json_keys(attributes))",
-		"printed in UTC",
-		`"span.kind"`,
-		"attributes",
-		"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields",
-		"loghorn.attr(attributes,", "Investigating an incident", `"service.name"`,
+	topic := func(name string) string {
+		tp, ok := findTopic(name)
+		if !ok {
+			t.Fatalf("no topic %q", name)
+		}
+		return tp.text
+	}
+	for page, wants := range map[string][]string{
+		"query": {
+			`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
+			"a note\non stderr says when rows or values were cut", "-max-cell", "-max-bytes",
+			"loghorn help <topic>", "sql ", "runs ", "favorites ", "incident ",
+		},
+		"sql": {
+			`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes
+			"printed in UTC", `"span.kind"`, `"service.name"`, "DESCRIBE spans",
+			"SELECT app_key, count(*) AS n FROM logs", "loghorn.attr(attributes,",
+			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
+		},
+		"runs":      {"loghorn.runs", "loghorn.instances", "-focus run=", "tests=only", "-to-sql URL"},
+		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields"},
+		"incident":  {"favorites.slow_cart", "baseline"},
 	} {
-		if !strings.Contains(queryUsage, want) {
-			t.Errorf("help lacks %q", want)
+		text := queryUsage
+		if page != "query" {
+			text = topic(page)
+		}
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s help lacks %q", page, want)
+			}
 		}
 	}
-	if strings.Contains(queryUsage, "this_run") || strings.Contains(queryUsage, "loghorn.run.id") {
-		t.Error("help still teaches the retired run macros or loghorn.run.id")
+	if n := strings.Count(queryUsage, "\n"); n > 30 {
+		t.Errorf("query's help is %d lines; keep it short and move detail to a topic", n)
 	}
-	if strings.Contains(queryUsage, `logs."`) || strings.Contains(queryUsage, `spans."`) {
-		t.Error(`help still names per-stream tables (logs."<stream>"), gone since schema v2`)
-	}
-	for _, want := range []string{"DESCRIBE spans", "SELECT app_key, count(*) AS n FROM logs"} {
-		if !strings.Contains(queryUsage, want) {
-			t.Errorf("help lacks %q", want)
+	for _, text := range helpTexts() {
+		if strings.Contains(text, "this_run") || strings.Contains(text, "loghorn.run.id") {
+			t.Error("help still teaches the retired run macros or loghorn.run.id")
+		}
+		if strings.Contains(text, `logs."`) || strings.Contains(text, `spans."`) {
+			t.Error(`help still names per-stream tables (logs."<stream>"), gone since schema v2`)
 		}
 	}
+}
+
+// helpTexts are query's help and every topic's.
+func helpTexts() []string {
+	out := []string{queryUsage}
+	for _, tp := range helpTopics {
+		out = append(out, tp.text)
+	}
+	return out
 }
 
 func TestQuerySQLLimitAboveMax(t *testing.T) {
@@ -142,12 +172,12 @@ func TestQuerySQLFavorites(t *testing.T) {
 	}
 }
 
-// helpExamples are the SQL statements queryUsage teaches: each -sql '...'
+// helpExamples are the SQL statements query's help and the topics teach: each -sql '...'
 // one-liner (its '\” quoting undone) and each -sql @- heredoc block.
 func helpExamples(t *testing.T) []string {
 	t.Helper()
 	var out []string
-	lines := strings.Split(queryUsage, "\n")
+	lines := strings.Split(strings.Join(helpTexts(), "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimSpace(lines[i])
 		switch {

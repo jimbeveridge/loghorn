@@ -39,7 +39,8 @@ Read
   config           show the config file in effect
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
-Run 'loghorn help <command>' for its flags.
+Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
+topic: sql, runs, favorites, incident.
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
@@ -108,17 +109,23 @@ func stdinHasInput(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice == 0 && (fi.Mode().IsRegular() || fi.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0)
 }
 
+// cmdHelp prints the top help, a command's help or a topic (helpTopics), all
+// on stdout.
 func cmdHelp(args []string, env cliEnv) int {
 	if len(args) == 0 {
 		fmt.Fprint(env.stdout, topHelp)
 		return 0
 	}
+	if t, ok := findTopic(args[0]); ok {
+		fmt.Fprint(env.stdout, t.text)
+		return 0
+	}
 	run, ok := commands()[args[0]]
 	if !ok || args[0] == "help" {
-		fmt.Fprintf(env.stderr, "loghorn: unknown command %q; the commands are %s\n", args[0], commandNames())
+		fmt.Fprintf(env.stderr, "loghorn: unknown command or topic %q; the commands are %s, the topics %s\n", args[0], commandNames(), topicNames())
 		return 2
 	}
-	run([]string{"-h"}, cliEnv{stdin: env.stdin, stdout: env.stdout, stderr: env.stdout})
+	run([]string{"-h"}, env)
 	return 0
 }
 
@@ -164,18 +171,44 @@ func migrationMessage(name string) (string, bool) {
 
 // newFlagSet returns a command's flag set. usage is the synopsis line(s) and
 // a sentence on what the command does; the flags follow it in -h.
+//
+// Help that was asked for (-h, -help, --help) goes to stdout, so it pages
+// and pipes. A bad flag is an error: the flag package's message goes to
+// stderr with a one-line pointer to the help, not the whole help.
 func newFlagSet(name, usage string, env cliEnv) *flag.FlagSet {
 	fs := flag.NewFlagSet("loghorn "+name, flag.ContinueOnError)
-	fs.SetOutput(env.stderr)
+	errOut := &flagErrors{w: env.stderr}
+	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), usage)
-		if !strings.HasSuffix(usage, "\n") {
-			fmt.Fprintln(fs.Output())
+		if errOut.wrote {
+			// The flag package wrote why the flags failed just before.
+			errOut.wrote = false
+			fmt.Fprintf(env.stderr, "run 'loghorn help %s' for its flags\n", name)
+			return
 		}
-		fmt.Fprintln(fs.Output(), "\nFlags:")
+		fs.SetOutput(env.stdout)
+		defer fs.SetOutput(errOut)
+		fmt.Fprint(env.stdout, usage)
+		if !strings.HasSuffix(usage, "\n") {
+			fmt.Fprintln(env.stdout)
+		}
+		fmt.Fprintln(env.stdout, "\nFlags:")
 		fs.PrintDefaults()
 	}
 	return fs
+}
+
+// flagErrors is a flag set's output between helps: it passes the flag
+// package's error messages on and notes that one was written, which is how
+// Usage tells a bad flag from -h.
+type flagErrors struct {
+	w     io.Writer
+	wrote bool
+}
+
+func (f *flagErrors) Write(p []byte) (int, error) {
+	f.wrote = true
+	return f.w.Write(p)
 }
 
 // parseCmd parses a command's flags: interspersed with its arguments, or (for
