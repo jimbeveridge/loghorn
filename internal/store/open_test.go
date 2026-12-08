@@ -401,7 +401,7 @@ func TestOpenMigratesStoredFiles(t *testing.T) {
 	if want := []string{"m1", "m3", "m4"}; !reflect.DeepEqual(msgs, want) {
 		t.Errorf("messages = %v, want %v", msgs, want)
 	}
-	if !strings.Contains(progress.String(), "upgrading stored records to schema 2") || !strings.Contains(progress.String(), "upgrade done") {
+	if !strings.Contains(progress.String(), fmt.Sprintf("upgrading stored records to schema %d", duckstore.SchemaVersion)) || !strings.Contains(progress.String(), "upgrade done") {
 		t.Errorf("progress = %q, want the header and the done line", progress.String())
 	}
 }
@@ -443,7 +443,7 @@ func TestOpenRefusesNewer(t *testing.T) {
 			}
 			v1Folder(t, dir)
 			arch := duckstoretest.ArchivePath(dir, dayNow.AddDate(0, 0, -1))
-			if err := duckstoretest.StampArchive(arch, 3); err != nil {
+			if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 				t.Fatal(err)
 			}
 			_, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}})

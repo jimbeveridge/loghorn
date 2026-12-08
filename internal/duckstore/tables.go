@@ -20,7 +20,16 @@ var columns = []struct{ name, typ string }{
 	{`"span.kind"`, "VARCHAR"},
 	{"severity", "VARCHAR"}, {"message", "VARCHAR"}, {"duration_ms", "DOUBLE"},
 	{"attributes", "JSON"}, {"_raw", "BLOB"},
+	// _ts is _time as the model shows it (tsExpr), stored so a filter on
+	// the model's "time" prunes: on the cast, nothing does. Last, so a
+	// DuckDB file migrated by ALTER TABLE ... ADD COLUMN has this order.
+	{"_ts", "TIMESTAMPTZ"},
 }
+
+// tsExpr is _ts as SQL computes it from _time: the model's "time". Every
+// writer of _time writes _ts too; in an UPDATE, from the new value, not the
+// column.
+const tsExpr = "CAST(timezone('UTC', _time) AS TIMESTAMPTZ)"
 
 // columnList is the columns' names, comma separated.
 func columnList() string {

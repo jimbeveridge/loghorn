@@ -26,22 +26,36 @@ type MigrateOptions struct {
 	Now func() time.Time
 }
 
-// step takes stored rows from version from to from+1. oldRows is a SELECT
-// over one file's rows in version from's layout; apply writes every one of
-// them, changed, through put (in batches, see recordBatches). A step that
-// re-normalizes _raw must carry over the values _raw can't reproduce: _id,
-// _time, _time_inherited, _source, the app key and the run id (runIDSQL),
-// as Rebuild does. put takes
-// records and stores them with row(), the current layout: a chain of more
-// than one step must give each earlier step its own layout.
+// step takes stored rows from version from to from+1, in one of two forms.
+//
+// The record form, apply: oldRows is a SELECT over one file's rows in
+// version from's layout; apply writes every one of them, changed, through
+// put (in batches, see recordBatches). A step that re-normalizes _raw must
+// carry over the values _raw can't reproduce: _id, _time, _time_inherited,
+// _source, the app key and the run id (runIDSQL), as Rebuild does. put
+// takes records and stores them with row(), the current layout, so it
+// already holds the columns of every later column step.
+//
+// The column form, rows and alter: the new layout computed from the old
+// columns, no record rebuilt. rows is the new layout as a SELECT over
+// oldRows (an archive is copied through it); alter is the statements that
+// take the DuckDB file's records table there in place.
+//
+// When every step a file needs is a column step, the file is copied (an
+// archive) or altered (the DuckDB file). Otherwise its rows go through the
+// record steps (chain): a column step before a record step feeds it its
+// rows, one after the last record step is skipped, and a chain of more than
+// one record step must give each earlier step its own layout.
 type step struct {
 	from  int
-	apply func(e *Engine, oldRows string, put func([]record.Record) error) error
+	apply func(e *Engine, oldRows string, put func([]record.Record) error) error // record form
+	rows  func(oldRows string) string                                            // column form
+	alter func(table string) []string                                            // column form
 }
 
 // steps are the migrations Migrate runs, one per version below
 // SchemaVersion.
-var steps = []step{{from: 1, apply: renormalizeV1}}
+var steps = []step{{from: 1, apply: renormalizeV1}, {from: 2, rows: addTsRows, alter: addTsAlter}}
 
 // migrator migrates the stored files to version target.
 type migrator struct {
@@ -133,24 +147,58 @@ func (m migrator) failHere(i int) error {
 	return nil
 }
 
-// chain runs the steps from version from to m.target over oldRows, each
-// step reading the previous one's output (an in-memory table), the last
-// writing through put.
-func (m migrator) chain(e *Engine, from int, oldRows string, put func([]record.Record) error) error {
-	src := oldRows
-	for v := from; v < m.target; v++ {
-		var s *step
-		for i := range m.steps {
-			if m.steps[i].from == v {
-				s = &m.steps[i]
-			}
+// stepFrom is the step from version v.
+func (m migrator) stepFrom(v int) (*step, error) {
+	for i := range m.steps {
+		if m.steps[i].from == v {
+			return &m.steps[i], nil
 		}
-		if s == nil {
-			return fmt.Errorf("no migration from schema %d", v)
+	}
+	return nil, fmt.Errorf("no migration from schema %d", v)
+}
+
+// columnOnly reports whether every step from version from to m.target is a
+// column step.
+func (m migrator) columnOnly(from int) (bool, error) {
+	only := true
+	for v := from; v < m.target; v++ {
+		s, err := m.stepFrom(v)
+		if err != nil {
+			return false, err
+		}
+		if s.rows == nil {
+			only = false
+		}
+	}
+	return only, nil
+}
+
+// chain runs the record steps from version from to m.target over oldRows,
+// each step reading the previous one's output (an in-memory table), the
+// last writing through put. A column step before a record step rewrites
+// the SELECT that step reads; column steps after the last record step are
+// skipped, as put writes their columns already.
+func (m migrator) chain(e *Engine, from int, oldRows string, put func([]record.Record) error) error {
+	last := 0 // the last record step's version
+	for v := from; v < m.target; v++ {
+		s, err := m.stepFrom(v)
+		if err != nil {
+			return err
+		}
+		if s.apply != nil {
+			last = v
+		}
+	}
+	src := oldRows
+	for v := from; v <= last; v++ {
+		s, _ := m.stepFrom(v)
+		if s.apply == nil {
+			src = s.rows(src)
+			continue
 		}
 		out := put
 		var next string
-		if v+1 < m.target {
+		if v < last {
 			name := "mig_v" + itoa(v+1)
 			next = "memory.main." + name
 			if err := e.exec("DROP TABLE IF EXISTS " + next); err != nil {
@@ -170,41 +218,28 @@ func (m migrator) chain(e *Engine, from int, oldRows string, put func([]record.R
 	return nil
 }
 
-// migrateArchive rewrites one archive: its rows through the steps into an
-// in-memory table, then to a temporary file beside it with the new stamp;
-// once that holds the same rows (validateRows, without attributes) and is
-// on disk, it replaces the archive.
+// migrateArchive rewrites one archive to a temporary file beside it with
+// the new stamp, keeping its commit and producer; once that holds the same
+// rows (validateRows, without attributes) and is on disk, it replaces the
+// archive under the same name. Column steps only: a copy through their
+// rows. Otherwise the rows go through the steps into an in-memory table
+// first.
 func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) error {
-	const name = "mig_out"
-	ref := "memory.main." + name
+	only, err := m.columnOnly(f.version)
+	if err != nil {
+		return err
+	}
 	tmp := f.path + ".tmp"
 	os.Remove(tmp)
-	if err := e.exec("DROP TABLE IF EXISTS " + ref); err != nil {
-		return err
-	}
-	if err := e.exec(tableDDL(ref)); err != nil {
-		return err
-	}
-	defer e.exec("DROP TABLE IF EXISTS " + ref)
-	put := func(recs []record.Record) error {
-		if err := e.appendTo("memory", name, recs); err != nil {
-			return err
-		}
-		p.add(len(recs))
-		return nil
-	}
 	old := "SELECT * FROM read_parquet(" + lit(f.path) + ")"
-	err := m.chain(e, f.version, old, put)
-	if err == nil {
-		err = m.failHere(i)
-	}
 	// The rewrite keeps the file's name and its commit and producer.
-	var kv []string
+	kv, err := e.archiveKV(f.path, kvCommitKey, kvProducerKey)
 	if err == nil {
-		kv, err = e.archiveKV(f.path, kvCommitKey, kvProducerKey)
-	}
-	if err == nil {
-		err = e.exportParquet("SELECT "+columnList()+" FROM "+ref, tmp, kvMetadata(m.target, kv...))
+		if only {
+			err = m.copyArchive(e, f, old, tmp, kv, i)
+		} else {
+			err = m.rebuildArchive(e, f, old, tmp, kv, p, i)
+		}
 	}
 	if err == nil {
 		err = e.validateRows(old, tmp, false)
@@ -225,13 +260,58 @@ func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) er
 	return syncFile(filepath.Dir(f.path))
 }
 
+// copyArchive writes the archive's rows through the column steps to tmp.
+func (m migrator) copyArchive(e *Engine, f storedFile, old, tmp string, kv []string, i int) error {
+	src := old
+	for v := f.version; v < m.target; v++ {
+		s, err := m.stepFrom(v)
+		if err != nil {
+			return err
+		}
+		src = s.rows(src)
+	}
+	if err := e.exportParquet("SELECT "+columnList()+" FROM ("+src+")", tmp, kvMetadata(m.target, kv...)); err != nil {
+		return err
+	}
+	return m.failHere(i)
+}
+
+// rebuildArchive writes the archive's rows through the steps (chain) to an
+// in-memory table, then to tmp.
+func (m migrator) rebuildArchive(e *Engine, f storedFile, old, tmp string, kv []string, p *progress, i int) error {
+	const name = "mig_out"
+	ref := "memory.main." + name
+	if err := e.exec("DROP TABLE IF EXISTS " + ref); err != nil {
+		return err
+	}
+	if err := e.exec(tableDDL(ref)); err != nil {
+		return err
+	}
+	defer e.exec("DROP TABLE IF EXISTS " + ref)
+	put := func(recs []record.Record) error {
+		if err := e.appendTo("memory", name, recs); err != nil {
+			return err
+		}
+		p.add(len(recs))
+		return nil
+	}
+	if err := m.chain(e, f.version, old, put); err != nil {
+		return err
+	}
+	if err := m.failHere(i); err != nil {
+		return err
+	}
+	return e.exportParquet("SELECT "+columnList()+" FROM "+ref, tmp, kvMetadata(m.target, kv...))
+}
+
 // migAlias is the catalog the migration attaches the DuckDB file as.
 const migAlias = "loghorn_migrate"
 
 // migrateFile rewrites the DuckDB file's tables in one transaction: a new
 // records table filled through the steps and validated against the old one
 // replaces it, the field tallies are rebuilt from the new rows and the
-// (already migrated) archives, and the stamp is set. A failure rolls it all
+// (already migrated) archives, and the stamp is set. Column steps only alter
+// the records table in place (alterFile). A failure rolls it all
 // back.
 func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err error) {
 	if err := e.exec("ATTACH " + lit(f.path) + " AS " + ident(migAlias)); err != nil {
@@ -270,6 +350,13 @@ func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err 
 // fillFile is migrateFile's transaction.
 func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	pt := &part{alias: migAlias, writable: true, file: true}
+	only, err := m.columnOnly(f.version)
+	if err != nil {
+		return err
+	}
+	if only {
+		return m.alterFile(e, pt, f, i)
+	}
 	const newName = "records_new"
 	newRef := ident(migAlias) + ".main." + newName
 	if err := e.exec(tableDDL(newRef)); err != nil {
@@ -292,6 +379,9 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 		return err
 	}
 	if err := e.compareRows(old, "SELECT * FROM "+newRef, false, false); err != nil {
+		return err
+	}
+	if err := e.checkTs("SELECT * FROM " + newRef); err != nil {
 		return err
 	}
 	for _, q := range []string{
@@ -327,6 +417,30 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 		}
 	}
 	if err := e.insertTallies(pt, tl); err != nil {
+		return err
+	}
+	return e.stampFile(migAlias, m.target)
+}
+
+// alterFile is fillFile for column steps only: each step's statements alter
+// the records table in place. No row is rebuilt, so the tallies and
+// _instances stay as they are.
+func (m migrator) alterFile(e *Engine, pt *part, f storedFile, i int) error {
+	for v := f.version; v < m.target; v++ {
+		s, err := m.stepFrom(v)
+		if err != nil {
+			return err
+		}
+		for _, q := range s.alter(pt.ref()) {
+			if err := e.exec(q); err != nil {
+				return err
+			}
+		}
+	}
+	if err := m.failHere(i); err != nil {
+		return err
+	}
+	if err := e.checkTs("SELECT * FROM " + pt.ref()); err != nil {
 		return err
 	}
 	return e.stampFile(migAlias, m.target)

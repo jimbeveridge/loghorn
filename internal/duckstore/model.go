@@ -277,10 +277,11 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	return append(cols, rest...)
 }
 
-// modelSelect is the body of t's view.
+// modelSelect is the body of t's view. Its "time" is the stored _ts (tsExpr),
+// not a cast of _time, so a filter on it reaches the scans and prunes.
 func modelSelect(t ModelTable) string {
 	cols := modelColumnsOf(t)
-	out := []string{"_id AS seq", `CAST(timezone('UTC', _time) AS TIMESTAMPTZ) AS "time"`, "_app_key AS app_key", "_text AS raw"}
+	out := []string{"_id AS seq", `_ts AS "time"`, "_app_key AS app_key", "_text AS raw"}
 	for _, a := range record.IdentityColumns {
 		out = append(out, identityColumn(a)+" AS "+ident(a))
 	}
@@ -288,7 +289,7 @@ func modelSelect(t ModelTable) string {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
 	out = append(out, "attributes")
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", promotedIdentity(), lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", append(promotedIdentity(), "_ts"), lit) + ")"
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

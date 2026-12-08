@@ -188,8 +188,8 @@ func TestMigrateV2(t *testing.T) {
 		t.Errorf("files %v", vs)
 	}
 	for name, v := range vs {
-		if v != 2 {
-			t.Errorf("%s at version %d, want 2", name, v)
+		if v != SchemaVersion {
+			t.Errorf("%s at version %d, want %d", name, v, SchemaVersion)
 		}
 	}
 	got, n := v2Rows(t, dir)
@@ -239,6 +239,14 @@ func TestMigrateV2(t *testing.T) {
 		if strings.Join(cols, ", ") != strings.ReplaceAll(columnList(), `"`, "") {
 			t.Errorf("%s: columns %v", src, cols)
 		}
+		// Version 1 to 3: the record step, then the column step adding _ts.
+		var bad, ts, tm int
+		if err := e.wc.QueryRowContext(bg, "SELECT count(*) FILTER (WHERE _ts IS DISTINCT FROM "+tsExpr+"), count(_ts), count(_time) FROM ("+src+")").Scan(&bad, &ts, &tm); err != nil {
+			t.Fatal(err)
+		}
+		if bad != 0 || ts != tm || ts == 0 {
+			t.Errorf("%s: %d rows with _ts not the cast of _time; count(_ts) %d, count(_time) %d", src, bad, ts, tm)
+		}
 	}
 	fcols := strings.Join(columnsOf(t, e, "SELECT * FROM f.main._fields"), ",")
 	if fcols != "day,app_key,source,path,n,kinds" {
@@ -267,8 +275,8 @@ func TestMigrateV2DayInBothTableAndArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, v := range versions(t, dir) {
-		if v != 2 {
-			t.Errorf("%s at version %d, want 2", name, v)
+		if v != SchemaVersion {
+			t.Errorf("%s at version %d, want %d", name, v, SchemaVersion)
 		}
 	}
 	_, stored := v2Rows(t, dir)

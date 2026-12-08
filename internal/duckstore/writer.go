@@ -167,10 +167,24 @@ func nullStr(s string) any {
 
 // minTime and maxTime bound what _time (TIMESTAMP_NS) can hold. A time
 // outside them is stored as NULL, as a missing time is; _raw keeps it.
+// DuckDB reads ±math.MaxInt64 ns as ±infinity, whose cast is an infinite
+// _ts that no finite tsMicros matches, so neither counts as a time.
 var (
-	minTime = time.Unix(0, math.MinInt64+1).UTC()
-	maxTime = time.Unix(0, math.MaxInt64).UTC()
+	minTime = time.Unix(0, math.MinInt64+2).UTC()
+	maxTime = time.Unix(0, math.MaxInt64-1).UTC()
 )
+
+// tsMicros is Unix time ns in microseconds as DuckDB casts TIMESTAMP_NS to
+// TIMESTAMPTZ: rounded half away from zero (-500 ns is -1 µs).
+func tsMicros(ns int64) int64 {
+	us, r := ns/1000, ns%1000
+	if r >= 500 {
+		us++
+	} else if r <= -500 {
+		us--
+	}
+	return us
+}
 
 // TimeFits reports whether t is a real time _time can hold. A record whose
 // time doesn't fit is stored with a NULL _time.
@@ -180,9 +194,10 @@ func TimeFits(t time.Time) bool {
 
 // row is a record's values in column order.
 func row(r record.Record) []driver.Value {
-	var tm any
+	var tm, ts any
 	if TimeFits(r.Time) {
 		tm = r.Time.UTC()
+		ts = time.UnixMicro(tsMicros(r.Time.UnixNano())).UTC()
 	}
 	src := r.SourceOrLog()
 	pr := record.PromotedOf(r)
@@ -215,7 +230,7 @@ func row(r record.Record) []driver.Value {
 		nullStr(pr.ServiceName), nullStr(pr.ServiceNamespace), nullStr(pr.ServiceInstanceID),
 		nullStr(pr.DeploymentEnvironmentName), pid, nullStr(pr.OtelScopeName),
 		nullStr(tid), nullStr(sid), parent, nullStr(pr.SpanKind),
-		nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw}
+		nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw, ts}
 }
 
 func (e *Engine) appendRows(p *part, recs []record.Record) error {
@@ -316,7 +331,8 @@ func (e *Engine) applyFill(f *fill) {
 		if !p.writable {
 			continue
 		}
-		if err := e.exec("UPDATE "+p.ref()+" SET _time = make_timestamp_ns(CAST(? AS BIGINT)) WHERE _id IN ("+in+")", ns); err != nil {
+		// _ts from the new time, not the column: SET reads the old _time.
+		if err := e.exec("UPDATE "+p.ref()+" SET _time = make_timestamp_ns(CAST(? AS BIGINT)), _ts = CAST(timezone('UTC', make_timestamp_ns(CAST(? AS BIGINT))) AS TIMESTAMPTZ) WHERE _id IN ("+in+")", ns, ns); err != nil {
 			e.warnOnce("loghorn: DuckDB: " + err.Error())
 		}
 	}

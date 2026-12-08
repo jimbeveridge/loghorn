@@ -403,9 +403,27 @@ func (e *Engine) heavyProducers(src string) (heavy []heavyProducer, total int, e
 // validateRows compares the rows of query src, one per _id as
 // exportParquet writes them, with the Parquet file: the count, the ids, and
 // hashes of every _raw, and of every attributes when attrs is set (a
-// migration may change attributes, so it doesn't compare them).
+// migration may change attributes, so it doesn't compare them), and that
+// the file's _ts is its _time cast (checkTs).
 func (e *Engine) validateRows(src, file string, attrs bool) error {
-	return e.compareRows(src, archiveSelect([]string{file}), attrs, true)
+	dst := archiveSelect([]string{file})
+	if err := e.compareRows(src, dst, attrs, true); err != nil {
+		return err
+	}
+	return e.checkTs(dst)
+}
+
+// checkTs fails unless every row of query src has _ts equal to tsExpr
+// (NULL where _time is).
+func (e *Engine) checkTs(src string) error {
+	var n int64
+	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM ("+src+") WHERE _ts IS DISTINCT FROM "+tsExpr).Scan(&n); err != nil {
+		return fmt.Errorf("validating _ts: %w", err)
+	}
+	if n > 0 {
+		return fmt.Errorf("%d rows with _ts not their _time", n)
+	}
+	return nil
 }
 
 // compareRows compares the rows of queries src and dst as validateRows does;

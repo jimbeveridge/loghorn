@@ -749,7 +749,7 @@ func TestStartFailsOnNewerSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	arch := duckstoretest.ArchivePath(o.DataDir, day)
-	if err := duckstoretest.StampArchive(arch, 3); err != nil {
+	if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Start(o)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
@@ -276,14 +278,14 @@ func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
 	e := newServeEnv(t)
 	e.userPorts(t, freePort(t), freePort(t), freePort(t))
 	arch := e.v1Data(t)
-	if err := duckstoretest.StampArchive(arch, 3); err != nil {
+	if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "LOGHORN_ALLOW_AGENT=1"}, "run", "-serve", "--", "sh", "-c", "echo child-ran; exit 3")
 	if r.code != 3 || !strings.Contains(r.stdout, "child-ran") {
 		t.Fatalf("code %d stdout %q stderr %q; want the command run, exit 3", r.code, r.stdout, r.stderr)
 	}
-	if !strings.Contains(r.stderr, "loghorn: can't start serve: "+arch+" was written by a newer loghorn (schema 3;") {
+	if !strings.Contains(r.stderr, "loghorn: can't start serve: "+arch+fmt.Sprintf(" was written by a newer loghorn (schema %d;", duckstore.SchemaVersion+1)) {
 		t.Errorf("stderr %q; want the newer-schema error", r.stderr)
 	}
 	if _, err := os.Stat(arch); err != nil {

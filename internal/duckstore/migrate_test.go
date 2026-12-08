@@ -29,6 +29,12 @@ const (
 // It returns the archives' paths, oldest first.
 func writeV1Folder(t *testing.T, dir string) []string {
 	t.Helper()
+	return writeFolder(t, dir)
+}
+
+// writeFolder is writeV1Folder with extra records added too.
+func writeFolder(t *testing.T, dir string, extra ...record.Record) []string {
+	t.Helper()
 	// No merge: one file per archived day.
 	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3, NoMerge: true})
 	if err != nil {
@@ -40,6 +46,7 @@ func writeV1Folder(t *testing.T, dir string) []string {
 			recs = append(recs, withSeq(logRec(t, "shop-api", "api", fmt.Sprintf(`,"n":%d`, k)), d<<32+k))
 		}
 	}
+	recs = append(recs, extra...)
 	addSync(t, e, recs...)
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)
