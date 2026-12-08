@@ -6,7 +6,7 @@ import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
 import { copyButton, copyTableBar } from "./copy.js";
-import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, stableAdaptive, unhide } from "./columns.js";
+import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, stableAdaptive, stateKey, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { back as navBack, currentCrumbs, goTo as navGoTo, initNav, navState, runsCrumb } from "./nav.js";
 import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadRuns, loadWorkspaces, noteSince, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
@@ -454,9 +454,62 @@ function stateQ() {
 }
 
 function saveURL() {
-  const q = "?q=" + encodeURIComponent(stateQ()) +focusParams() + favParam() + traceURLParams() + aggURLParams();
+  const q = "?q=" + encodeURIComponent(stateQ()) + focusParams() + favParam() + traceURLParams() + aggURLParams();
   // history.state marks an entry the trace or aggregate view pushed; keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
+  rememberState();
+}
+
+// ---- remembered state ----
+
+// restoredFav is the favorite a restoreState named, until the next list
+// load checks that it is still listed (a deleted one closes; the query
+// stays).
+let restoredFav = null;
+
+// rememberState writes the state under stateKey(app, mode), so that the
+// next load, mode or app switch can restore it (restoreState). Runs mode
+// keeps none, and nothing is written before the app is chosen or while
+// openDefault is replacing the state.
+function rememberState() {
+  if (!state.app || state.source === "runs" || (pendingDefault && pendingDefault === defaultSeq)) return;
+  try {
+    localStorage.setItem(stateKey(state.app, state.source), JSON.stringify({ q: stateQ(), fav: favValue() }));
+  } catch {
+    // remembered state is a per-browser convenience only
+  }
+}
+
+// readState reads the remembered state of app and source: {q, fav}, or
+// null when there is none or it is unreadable (no banner: the default
+// opens instead).
+function readState(app, source) {
+  try {
+    const e = JSON.parse(localStorage.getItem(stateKey(app, source)) || "null");
+    const q = e && (typeof e.q === "string" ? JSON.parse(e.q) : e.q);
+    if (!q || typeof q !== "object" || Array.isArray(q)) return null;
+    return { q, fav: typeof e.fav === "string" ? e.fav : "" };
+  } catch {
+    return null;
+  }
+}
+
+// restoreState applies the state remembered for app (the selected one) and
+// source through switchMode, so a newer selection drops its loads. It
+// resolves false when nothing readable is remembered (nothing changed), else
+// true once the query ran or a newer selection took over.
+async function restoreState(app, source) {
+  if (!app || source === "runs") return false;
+  const e = readState(app, source);
+  if (!e) return false;
+  const loaded = switchMode(source, Object.assign({}, e.q, { source }));
+  openFav = withView(parseFav(e.fav));
+  restoredFav = openFav;
+  renderFavList();
+  if (!(await loaded)) return true; // a newer selection took over
+  rebuildExplore();
+  await runQuery();
+  return true;
 }
 
 // liveFrom maps a retired From to what it now reads as: this-run (gone with
@@ -497,6 +550,10 @@ function applyQuery(q) {
   delete state.offset; // a batch offset is never part of a saved query
 }
 
+// urlHadQuery is whether the page loaded with a q: the URL's state wins over
+// the remembered one (see start).
+let urlHadQuery = false;
+
 // loadURL reads the query (q), the open favorite and the focus from the
 // page URL. A top-level app= (the URL ui and locate open, which has no q)
 // names the app when q names none.
@@ -504,6 +561,7 @@ function loadURL() {
   const p = new URLSearchParams(location.search);
   urlFocus = focusFromParams(p);
   const raw = p.get("q");
+  urlHadQuery = !!raw;
   if (raw) {
     try {
       applyQuery(JSON.parse(raw));
@@ -1111,6 +1169,14 @@ async function loadLists() {
   if (mine !== listsSeq || w === null || r === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
+  // A remembered favorite since deleted closes; its query stays.
+  if (restoredFav) {
+    if (restoredFav === openFav && !curFav()) {
+      openFav = null;
+      saveURL();
+    }
+    restoredFav = null;
+  }
   // With no focus the server applied its default, the most recently active
   // workspace; the page now names it. A result already drawn for the
   // default belongs to the adopted focus too.
@@ -1479,6 +1545,9 @@ async function openFavorite(f, { push = true } = {}) {
     history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
   }
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: state.view };
+  // An app favorite under All switches to its app: All's state is kept
+  // under All's key first, the favorite then becomes the app's.
+  if (f.scope === "app" && f.app && prev.app === ALL_APPS) rememberState();
   const q = normalizeFav(f.query, { view: state.view, range: state.range });
   applyQuery(q);
   state.app = prev.app;
@@ -1500,6 +1569,10 @@ async function openFavorite(f, { push = true } = {}) {
 }
 
 let defaultSeq = 0;
+// pendingDefault is the defaultSeq of an openDefault still waiting for its
+// list: until its favorite applies, the state is a placeholder and
+// rememberState writes nothing.
+let pendingDefault = 0;
 
 // openDefault opens the default built-in of source (All spans, All logs)
 // once the favorites list is in, in place unless push. With no such
@@ -1507,10 +1580,8 @@ let defaultSeq = 0;
 // false when a newer load or open superseded it.
 async function openDefault(source, { push = false } = {}) {
   const mine = ++defaultSeq;
-  if (source !== state.source) {
-    state.source = source; // the list is per mode
-    resetQueryParts();
-  }
+  pendingDefault = mine;
+  if (source !== state.source) enterMode(source); // the list is per mode
   if (!(await loadLists()) || mine !== defaultSeq) return false;
   const f = favs.find((x) => x.builtin && x.id === DEFAULT_FAV[source]);
   if (f) {
@@ -1519,9 +1590,10 @@ async function openDefault(source, { push = false } = {}) {
   }
   if (push && state.source !== "runs") {
     await closeViews();
-    if (document.body.classList.contains("in-view")) return false;
+    if (document.body.classList.contains("in-view") || mine !== defaultSeq) return false;
     history.pushState(null, "", location.search);
   }
+  pendingDefault = 0;
   state.source = source;
   resetQueryParts(); // no columns and fill unset: fill on
   openFav = null;
@@ -1537,27 +1609,34 @@ async function openDefault(source, { push = false } = {}) {
   return true;
 }
 
-// setMode switches between Spans, Logs and Runs: the open favorite closes
-// and the query runs over every record of the new mode. Entering Runs from
-// another mode adds a history entry with a runs crumb (nav.js), so Back
-// returns to that mode and its query.
+// setMode switches between Spans, Logs and Runs. Spans and Logs keep their
+// state per app (rememberState): the new mode's remembered state returns,
+// or its default built-in opens. Entering Runs from another mode adds a
+// history entry with a runs crumb (nav.js), so Back returns to that mode
+// and its query; Runs itself starts from every run.
 async function setMode(src) {
   if (src === state.source || !SOURCES.includes(src)) return;
+  rememberState();
   if (src === "runs") {
     const crumb = { kind: "runs", from: state.source, q: new URLSearchParams(location.search).get("q") };
     history.pushState(navState(crumb, true), "", location.search);
   } else if (state.source === "runs") {
     history.replaceState(null, "", location.search); // the runs crumb goes with the mode
   }
+  if (src !== "runs") {
+    if (await restoreState(state.app, src)) return;
+    enterMode(src);
+    await openDefault(src);
+    return;
+  }
   if (!(await switchMode(src))) return; // a newer selection took over
   rebuildExplore();
   runQuery();
 }
 
-// switchMode is setMode's change of mode up to the schema load, with q (a
-// query to apply) or else an empty query. It returns false when a newer
-// selection superseded the load.
-function switchMode(src, q) {
+// enterMode is the page's change of mode before any load: src with q (a
+// query to apply) or else an empty query, and no favorite open.
+function enterMode(src, q) {
   const app = state.app;
   if (q) {
     applyQuery(q);
@@ -1575,6 +1654,14 @@ function switchMode(src, q) {
   clearExplore();
   syncBar();
   syncView();
+}
+
+// switchMode is enterMode plus the list and schema loads. It returns false
+// when a newer selection superseded the schema load; a default still
+// waiting for its list (openDefault) is superseded too.
+function switchMode(src, q) {
+  defaultSeq++;
+  enterMode(src, q);
   reloadLists();
   return loadSchema();
 }
@@ -1673,13 +1760,24 @@ function syncFilterWorkspace() {
     .map((fc) => fc + (ws[fc] === null ? " is empty" : " = " + ws[fc])).join(", ");
 }
 
-// setApp switches the app and remembers it in this browser. The query stays;
-// an open app favorite closes, since it belongs to the previous app.
+// setApp switches the app and remembers it in this browser. In Spans and
+// Logs the state is kept per app (rememberState): the old app's is kept,
+// the new app's returns, or the mode's default built-in opens. In Runs the
+// query stays; an open app favorite closes, since it belongs to the
+// previous app.
 async function setApp(app) {
   if (app === state.app) return;
+  rememberState();
   state.app = app;
   storeApp(app);
   syncReadOnly();
+  if (state.source !== "runs") {
+    if (await restoreState(app, state.source)) return;
+    enterMode(state.source);
+    await openDefault(state.source);
+    return;
+  }
+  defaultSeq++;
   if (openFav && openFav.scope === "app") openFav = null;
   closeColumnMenu();
   tempWidths = {};
@@ -4646,6 +4744,19 @@ function watchInstance() {
   syncEvents();
 }
 
+// start is the first load: with a q in the URL, the URL's state (refresh);
+// else the state remembered for the app and mode, or the mode's default
+// built-in.
+async function start() {
+  if (urlHadQuery) return refresh();
+  try {
+    await loadSession();
+    if (!(await restoreState(state.app, state.source))) await openDefault(state.source);
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
 async function init() {
   wireSidebarToggle();
   watchInstance();
@@ -4669,7 +4780,7 @@ async function init() {
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
   initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
   initFocus({ api, onChange: focusChanged, onBrowse: () => setMode("runs") });
-  await refresh();
+  await start();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views
   rebuildExplore();
