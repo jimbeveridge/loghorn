@@ -34,7 +34,9 @@ export function initNav(deps) {
 }
 
 // crumbFromURL is the crumb of the view the page URL names; null when it
-// names none.
+// names none. Every Runs-mode URL reads as a runs crumb, so an entry pushed
+// in Runs mode with history.state null loses its crumb: a new push must
+// skip Runs mode or carry history.state.
 function crumbFromURL() {
   const p = new URLSearchParams(location.search);
   if (p.get("trace") || p.get("span")) {

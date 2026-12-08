@@ -12,7 +12,9 @@ export const MODIFIED_KEYS = [
 ];
 
 // fillOn reports whether the interval adds columns: an explicit fill wins,
-// else it is on exactly when nothing is pinned.
+// else it is on exactly when nothing is pinned. So an edit that pins must
+// write fill explicitly (fillOn of the state before the edit): left unset,
+// the first pin turns the adaptive columns off.
 export function fillOn(q) {
   if (q && typeof q.fill === "boolean") return q.fill;
   return !(q && Array.isArray(q.columns) && q.columns.length);

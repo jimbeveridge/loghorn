@@ -56,6 +56,11 @@ func (b backend) schema(t *testing.T, svc, src string) schema.Schema {
 // is not a line the adapter would read back into the same fields; SQL
 // still decides which records match, their order, groups and metrics, and
 // the engine still supplies each row's id, time and service.
+//
+// A record's fields are its attributes here, and Samples fill skips a field
+// fewer than half the matched records hold or that has one value in all of
+// them: a test that wants a field as an adaptive column must give it to
+// most records, with more than one value.
 type keptBackend struct {
 	backend
 	recs map[int]record.Record

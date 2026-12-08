@@ -1571,7 +1571,10 @@ async function openFavorite(f, { push = true } = {}) {
 let defaultSeq = 0;
 // pendingDefault is the defaultSeq of an openDefault still waiting for its
 // list: until its favorite applies, the state is a placeholder and
-// rememberState writes nothing.
+// rememberState writes nothing. Both start at 0, so the test must also
+// check pendingDefault !== 0 (else it holds before any openDefault), and
+// openDefault clears it in a finally, so a superseded or failed load can't
+// leave it set.
 let pendingDefault = 0;
 
 // openDefault opens the default built-in of source (All spans, All logs)

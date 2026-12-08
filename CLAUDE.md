@@ -139,7 +139,12 @@
   `runQuery`) takes a sequence number and drops its answer when a newer call
   superseded it, and its callers bail out on a superseded load. A new loader
   must do the same, or a slow answer for the previous app or range
-  overwrites the current state.
+  overwrites the current state. A guard compared to a counter must also
+  check it is nonzero (both start at 0), and a "pending" flag is cleared in
+  a `finally` (see `pendingDefault`).
+- A column edit that pins must write `fill` explicitly (see `fillOn` in
+  `columns.js`). `columns.js` holds the page's pure column logic; its tests
+  (`internal/web/jstest/`) run under `go test` as `TestColumnsJS`.
 - App favorites and field settings belong to the selected app. Read and
   write them for `state.app` only. Under All (`*`) the favorites list shows
   every app's favorites, but writes to app favorites (and field settings)
@@ -184,6 +189,7 @@
   must use `navState(crumb, push)` for the state and call `syncNav()` after
   any show, hide or URL write, or the breadcrumb, back labels and sidebar
   lock go stale. Close through `nav.back()`, never `history.back()` directly.
+  A push in Runs mode must carry `history.state` (see `crumbFromURL`).
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the
