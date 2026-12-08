@@ -82,6 +82,21 @@ List every table with its columns, ready to paste, or one table's columns
 Count each app's log records:
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
+Span columns: name (the span's name; message is NULL on spans), kind (as
+"span.kind"), start and end (TIMESTAMPTZ; start is "time"), duration_ms
+(DOUBLE, milliseconds), status ('error', 'ok', or NULL when unset: use
+status IS DISTINCT FROM 'error' for the rest), status_message, trace_id, span_id,
+parent_span_id (NULL at the root), events (JSON array) and
+"span.event_count". severity on spans is made from status (ERROR or INFO),
+not logged. timestamp is a copy of start, as logs have their own timestamp;
+use "time" to line up logs and spans. A log written inside a span carries
+its trace_id and span_id. One trace, root first:
+  loghorn query -sql @- <<'SQL'
+  SELECT span_id, parent_span_id, name, duration_ms, status FROM spans
+  WHERE trace_id = (SELECT trace_id FROM spans ORDER BY seq DESC LIMIT 1) ORDER BY start
+  SQL
+TSV prints NULL as NULL, so an empty cell is the empty string.
+
 Quote dotted names and keywords: "http.route", "time"; service.name unquoted
 is table service. loghorn.attr(attributes, 'key') reads a flat dotted key of
 attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
@@ -108,8 +123,12 @@ says when rows or values were cut.
 
 A query is stopped after 10 s; -timeout allows up to 60 s. While it runs it
 holds up the day's archiving, and the page and other queries wait behind
-that, so narrow a slow query (a "time" range, fewer columns) before
-lengthening it.
+that, so narrow a slow query before lengthening it: name fewer columns, and
+bound seq, which skips older records unread. seq >> 32 is the day a record
+arrived (seq counts from 0 each day), so this reads today's spans only;
+subtract from the day to reach back further:
+  loghorn query -sql 'SELECT name, count(*) AS n FROM spans WHERE seq >= ((SELECT max(seq) FROM spans) >> 32) << 32 GROUP BY ALL ORDER BY n DESC LIMIT 10'
+A "time" range selects the right rows but still reads every record.
 `
 
 const runsHelp = `loghorn help runs: read one run's or one worktree's records

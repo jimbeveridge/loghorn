@@ -8,13 +8,16 @@ import (
 
 // WriteRows writes the rows of a SQL answer, columns cols, in format f:
 // csv, tsv, md, jsonl, or json (an array of objects). Values are export
-// values (nil, string, int64, float64, bool, json.Number, json.RawMessage).
+// values (nil, string, int64, float64, bool, json.Number, json.RawMessage);
+// TSV prints nil as NULL.
 func WriteRows(w io.Writer, f Format, cols []string, rows [][]any) error {
 	t := table{header: cols, rows: rows}
 	switch f {
 	case CSV:
 		return writeCSV(w, t)
 	case TSV:
+		// NULL, as the DuckDB CLI prints it: an empty cell would read as ''.
+		t.null = "NULL"
 		return writeLines(w, t, tsvEscape, "\t", "", "")
 	case MD:
 		return writeMD(w, t)

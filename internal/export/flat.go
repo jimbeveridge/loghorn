@@ -24,6 +24,7 @@ type value = any
 type table struct {
 	header []string
 	rows   [][]value
+	null   string // the text of a nil value (empty unless set)
 }
 
 func writeFlat(w io.Writer, f Format, res *query.Result) error {
@@ -323,7 +324,11 @@ func writeLines(w io.Writer, t table, esc func(string) string, sep, open, close 
 		for i := range cells {
 			cells[i] = ""
 			if i < len(row) {
-				cells[i] = text(row[i])
+				if row[i] == nil {
+					cells[i] = t.null
+				} else {
+					cells[i] = text(row[i])
+				}
 			}
 		}
 		line(cells)

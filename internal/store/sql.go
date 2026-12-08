@@ -117,7 +117,7 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) 
 			}
 			rows, err := conn.QueryContext(ctx, run)
 			if err != nil {
-				return err
+				return unwrapLines(err)
 			}
 			defer rows.Close()
 			if res.Columns, err = rows.Columns(); err != nil {
@@ -144,10 +144,10 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) 
 				}
 				res.Rows = append(res.Rows, vals)
 			}
-			return rows.Err()
+			return unwrapLines(rows.Err())
 		})
 	})
-	return res, err
+	return res, dottedHint(err, q, tables)
 }
 
 // modelTables is the logs and spans tables, each with its source's schema

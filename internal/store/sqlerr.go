@@ -1,0 +1,139 @@
+package store
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/record"
+)
+
+// sqlError is an error from DuckDB with its text rewritten for the caller;
+// Unwrap keeps errors.Is working (a deadline, say).
+type sqlError struct {
+	msg string
+	err error
+}
+
+func (e *sqlError) Error() string { return e.msg }
+func (e *sqlError) Unwrap() error { return e.err }
+
+// rewrite is err with its text replaced by msg, or err itself when msg is
+// its text already.
+func rewrite(err error, msg string) error {
+	if msg == err.Error() {
+		return err
+	}
+	return &sqlError{msg: msg, err: err}
+}
+
+var lineRE = regexp.MustCompile(`(?m)^LINE (\d+):`)
+
+// unwrapLines renumbers the LINE n: of an error from the query as Store.SQL
+// runs it, inside a wrapper whose first line is not the caller's, so the
+// number counts the caller's lines. The prefix keeps its width, so the
+// caret line under it still lines up.
+func unwrapLines(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := lineRE.ReplaceAllStringFunc(err.Error(), func(m string) string {
+		n, _ := strconv.Atoi(lineRE.FindStringSubmatch(m)[1])
+		if n < 2 {
+			return m
+		}
+		out := fmt.Sprintf("LINE %d:", n-1)
+		return out + strings.Repeat(" ", len(m)-len(out))
+	})
+	return rewrite(err, msg)
+}
+
+var (
+	// DuckDB's answer to a.b where no table or alias a exists.
+	missingTableRE = regexp.MustCompile(`Referenced table "([^"]+)" not found`)
+	// DuckDB's answer to t.a.b where t is a table or alias without a
+	// column a.
+	missingColumnRE = regexp.MustCompile(`(?:Table|Values list) "([^"]+)" does not have a column named "([^"]+)"`)
+)
+
+// dottedHint adds a hint to a DuckDB error that comes from an unquoted
+// dotted column name (http.route read as column route of table http): the
+// quoted name and an example. tables are the model's tables; a path that is
+// no column of one gets no hint, so other binder errors stay as they are.
+func dottedHint(err error, q string, tables []duckstore.ModelTable) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	// pat matches the start of the name in the query; the path starts
+	// with prefix and goes on with the segments after pat.
+	var pat, prefix string
+	if m := missingTableRE.FindStringSubmatch(msg); m != nil {
+		pat, prefix = regexp.QuoteMeta(m[1]), m[1]
+	} else if m := missingColumnRE.FindStringSubmatch(msg); m != nil {
+		pat, prefix = regexp.QuoteMeta(m[1])+`\.`+regexp.QuoteMeta(m[2]), m[2]
+	} else {
+		return err
+	}
+	// The unquoted name: pat and one or more .segments, not opening a
+	// quoted name or string, nor after another dot.
+	re, rerr := regexp.Compile(`(?i)(?:^|[^\w."'])` + pat + `((?:\.[A-Za-z_]\w*)+)`)
+	if rerr != nil {
+		return err
+	}
+	for _, m := range re.FindAllStringSubmatch(q, -1) {
+		segs := strings.Split(strings.TrimPrefix(m[1], "."), ".")
+		// The longest path that is a column: http.route.x may be
+		// http.route with a struct field after it. DuckDB reads a.b.c as
+		// column c of table a.b, so prefix alone may be the path.
+		least := 1
+		if strings.Contains(prefix, ".") {
+			least = 0
+		}
+		for n := len(segs); n >= least; n-- {
+			path := strings.Join(append([]string{prefix}, segs[:n]...), ".")
+			if table := columnTable(path, q, tables); table != "" {
+				return rewrite(err, fmt.Sprintf("%s\n%q is a column: quote dotted names, e.g. SELECT %q FROM %s", msg, path, path, table))
+			}
+		}
+	}
+	return err
+}
+
+// columnTable is the model table with a column path (case-insensitive, as
+// DuckDB binds names), or "". A column of both tables is named by the table
+// the query reads, spans when it reads both or neither.
+func columnTable(path, q string, tables []duckstore.ModelTable) string {
+	in := map[string]bool{}
+	for _, id := range record.IdentityColumns {
+		if strings.EqualFold(id, path) {
+			in["logs"], in["spans"] = true, true
+		}
+	}
+	for _, t := range tables {
+		for _, f := range t.Fields {
+			if strings.EqualFold(f.Path, path) {
+				in[duckstore.ModelTableName(t.Source)] = true
+			}
+		}
+	}
+	switch {
+	case in["logs"] && in["spans"]:
+		if readsLogs.MatchString(q) && !readsSpans.MatchString(q) {
+			return "logs"
+		}
+		return "spans"
+	case in["logs"]:
+		return "logs"
+	case in["spans"]:
+		return "spans"
+	}
+	return ""
+}
+
+var (
+	readsLogs  = regexp.MustCompile(`(?i)\blogs\b`)
+	readsSpans = regexp.MustCompile(`(?i)\bspans\b`)
+)

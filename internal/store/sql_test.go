@@ -345,3 +345,53 @@ func TestStoreSQLServiceNameTrap(t *testing.T) {
 		t.Fatalf("unquoted service.name: err = %v; want DuckDB's error naming service", err)
 	}
 }
+
+func sqlErrText(t *testing.T, s *Store, q string) string {
+	t.Helper()
+	_, err := s.SQL(context.Background(), q, 5, nil)
+	if err == nil {
+		t.Fatalf("%s: no error", q)
+	}
+	return err.Error()
+}
+
+func TestStoreSQLDottedNameHint(t *testing.T) {
+	s := sqlStore(t, 2)
+	for q, want := range map[string]string{
+		`SELECT service.name FROM logs`:                     `"service.name" is a column: quote dotted names, e.g. SELECT "service.name" FROM logs`,
+		`SELECT l.service.name FROM logs l`:                 `"service.name" is a column: quote dotted names, e.g. SELECT "service.name" FROM logs`,
+		"SELECT code\nFROM logs WHERE Service.Name = 'api'": `"Service.Name" is a column`,
+		`SELECT service.name.x FROM logs`:                   `"service.name" is a column`,
+	} {
+		if got := sqlErrText(t, s, q); !strings.Contains(got, want) {
+			t.Errorf("%s:\n got %s\nwant it to contain %s", q, got, want)
+		}
+	}
+	// No hint when the dotted name is no column.
+	for _, q := range []string{`SELECT foo.bar FROM logs`, `SELECT l.foo.bar FROM logs l`, `SELECT "service".name FROM logs`, `SELECT 'service.name', service.nope FROM logs`} {
+		if got := sqlErrText(t, s, q); strings.Contains(got, "is a column") {
+			t.Errorf("%s: unexpected hint in %s", q, got)
+		}
+	}
+}
+
+func TestStoreSQLErrorLineNumbers(t *testing.T) {
+	s := sqlStore(t, 2)
+	if got := sqlErrText(t, s, `SELECT nope FROM logs`); !strings.Contains(got, "LINE 1: SELECT nope") {
+		t.Errorf("one line: %s", got)
+	}
+	if got := sqlErrText(t, s, "SELECT code,\n  nope FROM logs"); !strings.Contains(got, "LINE 2:   nope") {
+		t.Errorf("two lines: %s", got)
+	}
+}
+
+func TestModelSpanFixedColumns(t *testing.T) {
+	s := viewStore(t) // spans with no status, status_message or events
+	res := sqlRows(t, s, `SELECT count(*) FILTER (WHERE status IS NULL), count(*) FILTER (WHERE status IS DISTINCT FROM 'error'), count(status_message), count(events) FROM spans`, 10)
+	if got := fmt.Sprint(res.Rows); got != "[[3 3 0 0]]" {
+		t.Fatalf("rows %s", got)
+	}
+	if got := sqlErrText(t, s, `SELECT status FROM logs`); !strings.Contains(got, `"status"`) {
+		t.Fatalf("logs.status: %s", got)
+	}
+}

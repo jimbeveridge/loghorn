@@ -109,7 +109,11 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	res, err := s.o.Store.SQL(ctx, req.SQL, req.Limit, favs)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
-			err = fmt.Errorf("the query ran longer than %v and was stopped; narrow it, or pass -timeout (at most %v)", timeout, store.MaxSQLTimeout)
+			// A "time" range doesn't narrow what is read: the column is a
+			// cast of _time, which no scan can prune by. seq is _id itself.
+			err = fmt.Errorf("the query ran longer than %v and was stopped. Narrow it: name only the columns you need, and bound seq "+
+				"by arrival day (WHERE seq >= ((SELECT max(seq) FROM spans) >> 32) << 32 reads only today's records; a \"time\" range alone still reads every one). "+
+				"Or pass -timeout (at most %v)", timeout, store.MaxSQLTimeout)
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

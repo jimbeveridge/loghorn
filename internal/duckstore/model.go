@@ -37,12 +37,26 @@ var FixedFields = []schema.Field{
 	{Path: "duration_ms", Type: schema.TFloat},
 }
 
-// WithFixed is a copy of s whose Fields hold every FixedFields path: the
-// schema's own field when it has one, else the default.
+// SpanFixedFields are the fields the spans table has a column for even when
+// no stored span carries them (an unset status is left out of the span), so
+// a query naming them binds on any store.
+var SpanFixedFields = []schema.Field{
+	{Path: "status", Type: schema.TString},
+	{Path: "status_message", Type: schema.TString},
+	{Path: "events", Type: schema.TJSON},
+}
+
+// WithFixed is a copy of s whose Fields hold every FixedFields path, and for
+// spans every SpanFixedFields path: the schema's own field when it has one,
+// else the default.
 func WithFixed(s schema.Schema) schema.Schema {
 	out := s
 	out.Fields = slices.Clone(s.Fields)
-	for _, f := range FixedFields {
+	fixed := FixedFields
+	if s.Source == record.SourceOtel {
+		fixed = append(slices.Clone(FixedFields), SpanFixedFields...)
+	}
+	for _, f := range fixed {
 		if !slices.ContainsFunc(s.Fields, func(g schema.Field) bool { return g.Path == f.Path }) {
 			out.Fields = append(out.Fields, f)
 		}
@@ -71,7 +85,7 @@ func ModelDDL(m Model) (core, views []string) {
 	}
 	seen := map[string]bool{}
 	for _, t := range m.Tables {
-		name := modelTable(t.Source)
+		name := ModelTableName(t.Source)
 		if !seen[name] {
 			seen[name] = true
 			core = append(core, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t))
@@ -85,9 +99,9 @@ func ModelDDL(m Model) (core, views []string) {
 	return append(core, fieldsView(m), favoritesView(m.Favorites), tablesView), views
 }
 
-// modelTable is the model's table name for source: spans for spans, logs
+// ModelTableName is the model's table name for source: spans for spans, logs
 // for everything else.
-func modelTable(source string) string {
+func ModelTableName(source string) string {
 	if source == record.SourceOtel {
 		return "spans"
 	}
@@ -135,7 +149,7 @@ func fieldsView(m Model) string {
 	var rows []string
 	seen := map[string]bool{}
 	for _, t := range m.Tables {
-		name := modelTable(t.Source)
+		name := ModelTableName(t.Source)
 		if seen[name] {
 			continue
 		}

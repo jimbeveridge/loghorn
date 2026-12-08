@@ -11,7 +11,7 @@ func TestWriteRows(t *testing.T) {
 	cols := []string{"service", "n", "tags"}
 	rows := [][]any{{"api", int64(2), json.RawMessage(`["a"]`)}, {nil, math.Inf(1), nil}, {"tab\there", int64(0), nil}}
 	cases := map[Format]string{
-		TSV:   "service\tn\ttags\napi\t2\t[\"a\"]\n\tInfinity\t\ntab\\there\t0\t\n",
+		TSV:   "service\tn\ttags\napi\t2\t[\"a\"]\nNULL\tInfinity\tNULL\ntab\\there\t0\tNULL\n",
 		CSV:   "service,n,tags\napi,2,\"[\"\"a\"\"]\"\n,Infinity,\ntab\there,0,\n",
 		MD:    "| service | n | tags |\n| --- | --- | --- |\n| api | 2 | [\"a\"] |\n|  | Infinity |  |\n| tab\there | 0 |  |\n",
 		JSONL: "{\"service\":\"api\",\"n\":2,\"tags\":[\"a\"]}\n{\"service\":null,\"n\":\"Infinity\",\"tags\":null}\n{\"service\":\"tab\\there\",\"n\":0,\"tags\":null}\n",
