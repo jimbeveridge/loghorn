@@ -573,10 +573,10 @@ func (s *Store) AggregateRecords(name, service string, from, to time.Time, f *qu
 // With a range, the outer scan is bounded too, so it skips archives outside
 // it: a trace's spans start within its root's span, so every span of a trace
 // with a candidate in [from, to] starts in [from − D, to + D], D the longest
-// stored span. A span outside that (an async span starting after its root
-// ended) is left out. Untimed spans follow the page's range rules: out with
-// a from, in with only a to. When D can't be told, the outer scan stays
-// unbounded.
+// stored span, plus spanSlack for clock skew and rounding. A span outside
+// that (an async span starting after its root ended) is left out. Untimed
+// spans of a picked trace always come with it. When D can't be told, the
+// outer scan stays unbounded.
 func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, to time.Time, f *query.Focus) (string, []any, error) {
 	cand := "_source = 'otel' AND message = ?"
 	args := []any{name}
@@ -607,6 +607,9 @@ func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, 
 	var outer []any
 	if !from.IsZero() || !to.IsZero() {
 		if d, ok := s.e.MaxSpanDuration(ctx); ok {
+			if d < 1<<62 {
+				d += spanSlack
+			}
 			lo, loOK := padNanos(from, -d)
 			hi, hiOK := padNanos(to, d)
 			switch {
@@ -616,12 +619,13 @@ func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, 
 					outer = append(outer, hi)
 				}
 			case loOK:
-				where += " AND _time >= make_timestamp_ns(CAST(? AS BIGINT))"
+				bound := "_time >= make_timestamp_ns(CAST(? AS BIGINT))"
 				outer = append(outer, lo)
 				if !to.IsZero() && hiOK {
-					where += " AND _time <= make_timestamp_ns(CAST(? AS BIGINT))"
+					bound += " AND _time <= make_timestamp_ns(CAST(? AS BIGINT))"
 					outer = append(outer, hi)
 				}
+				where += " AND (_time IS NULL OR " + bound + ")"
 			}
 		}
 	}
@@ -629,6 +633,11 @@ func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, 
 		" OR span_id IN (SELECT parent_span_id FROM all_records WHERE " + cand + " AND parent_span_id IS NOT NULL))"
 	return where, append(append(outer, args...), args...), nil
 }
+
+// spanSlack widens the aggregate's outer bound past the longest span, for a
+// child whose clock runs a little off its root's, or a duration_ms rounded
+// as a float.
+const spanSlack = time.Second
 
 // padNanos is t moved by d, in Unix nanoseconds; ok is false when that
 // leaves the range an int64 holds (no bound on that side).

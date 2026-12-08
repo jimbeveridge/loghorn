@@ -98,15 +98,19 @@ func TestAggregateRecordsScoped(t *testing.T) {
 }
 
 // TestAggregateRecordsKeepsSpansBeforeRange: a trace whose root starts
-// before the range still comes whole when a candidate is in the range,
-// and a trace with no candidate in it stays out.
+// before the range still comes whole when a candidate is in the range (its
+// untimed spans too, and a span whose clock runs a little behind), and a
+// trace with no candidate in it stays out.
 func TestAggregateRecordsKeepsSpansBeforeRange(t *testing.T) {
 	s := New(ModeHistorical)
 	at := t0
+	untimed := spanFor(t, "1", "14", "0000000000000011", "flush", "a", time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC), time.Millisecond) // stored untimed: TIMESTAMP_NS can't hold it
 	for _, r := range []record.Record{
 		spanFor(t, "1", "11", "", "checkout", "a", at.Add(-time.Second), 3*time.Second),
 		spanFor(t, "1", "12", "0000000000000011", "work", "a", at.Add(500*time.Millisecond), 10*time.Millisecond),
 		spanFor(t, "1", "13", "0000000000000011", "audit", "a", at.Add(-900*time.Millisecond), 5*time.Millisecond),
+		spanFor(t, "1", "15", "0000000000000011", "skewed", "a", at.Add(-3500*time.Millisecond), 5*time.Millisecond), // its clock runs behind: before the longest span reaches
+		untimed,
 		spanFor(t, "2", "21", "", "work", "a", at.Add(2*time.Hour), 10*time.Millisecond),
 	} {
 		s.Add(r, time.Time{})
@@ -115,7 +119,7 @@ func TestAggregateRecordsKeepsSpansBeforeRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"11", "12", "13"}; !reflect.DeepEqual(spanIDs(got), want) {
+	if want := []string{"11", "12", "13", "14", "15"}; !reflect.DeepEqual(spanIDs(got), want) {
 		t.Fatalf("spans %v, want %v", spanIDs(got), want)
 	}
 }

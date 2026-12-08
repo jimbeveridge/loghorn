@@ -544,8 +544,8 @@ root, with the number of traces holding it, calls per trace, p50 and p95, total
 and self time as shares of the operation's time, and an errors badge; `slowest`
 opens the slowest trace holding that span. It aggregates the page's time range,
 at most the 1000 most recent traces. A trace's spans are read from that range
-widened on each side by the longest span stored, so a span that starts after its
-trace's root span has ended (an async follow-up, say) can be left out. See
+widened on each side by the longest span stored, plus a second, so a span that
+starts after its trace's root span has ended (an async follow-up, say) can be left out. See
 `docs/features.md`.
 
 ### Query from the command line
