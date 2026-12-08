@@ -6,9 +6,9 @@ import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
 import { copyButton, copyTableBar } from "./copy.js";
-import { fillOn, pinAt, removeColumn, stableAdaptive, unhide } from "./columns.js";
+import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, stableAdaptive, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
-import { back as navBack, initNav, navState, runsCrumb } from "./nav.js";
+import { back as navBack, currentCrumbs, goTo as navGoTo, initNav, navState, runsCrumb } from "./nav.js";
 import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadRuns, loadWorkspaces, noteSince, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
@@ -63,7 +63,10 @@ const stackable = (plot) => !plot || plot.op === "count" || plot.op === "sum";
 let session = null;
 let favs = []; // last /api/favorites answer: the favorites of the mode and app, counted, in server order
 let apps = []; // [{key, count}] of every app in the interval
-let openFav = null; // {scope, app, id} of the favorite open now; app is "" for a global one
+// openFav is the favorite the state was opened from: {scope, app, id, view};
+// app is "" for a global one, and view is the view on show when it opened
+// (a favorite naming no view keeps it, so "modified" compares against it).
+let openFav = null;
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
 const ALL_APPS = "*";
@@ -406,10 +409,21 @@ function schemaURL(source) {
 // favParam is the &fav= URL parameter of the open favorite: global:<id>,
 // app:<id> for the selected app, or under All app:<app>:<id>.
 function favParam() {
+  const v = favValue();
+  return v ? "&fav=" + encodeURIComponent(v) : "";
+}
+
+// favValue is favParam's value, "" when no favorite is open.
+function favValue() {
   if (!openFav) return "";
-  let v = openFav.scope + ":" + openFav.id;
-  if (openFav.scope === "app" && state.app === ALL_APPS) v = "app:" + openFav.app + ":" + openFav.id;
-  return "&fav=" + encodeURIComponent(v);
+  if (openFav.scope === "app" && state.app === ALL_APPS) return "app:" + openFav.app + ":" + openFav.id;
+  return openFav.scope + ":" + openFav.id;
+}
+
+// withView stamps ref (a parsed fav=) with the view on show, the view a
+// favorite naming none opened in (see openFav); null stays null.
+function withView(ref) {
+  return ref ? Object.assign(ref, { view: state.view }) : null;
 }
 
 // parseFav reads a fav= URL value. An app's key may contain ":", an id
@@ -428,14 +442,19 @@ function parseFav(v) {
   return { scope, app: i === j ? state.app : v.slice(i + 1, j), id };
 }
 
-function saveURL() {
+// stateQ is the q URL parameter of the state, as saveURL writes it.
+function stateQ() {
   // Columns are written as they are: empty means "inferred over the
   // interval".
   const full = Object.assign({}, state);
   // A missing source means otel (Spans), so only log and runs are written.
   if (full.source === "otel") delete full.source;
   if (!full.app) delete full.app;
-  const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + focusParams() + favParam() + traceURLParams() + aggURLParams();
+  return JSON.stringify(full);
+}
+
+function saveURL() {
+  const q = "?q=" + encodeURIComponent(stateQ()) +focusParams() + favParam() + traceURLParams() + aggURLParams();
   // history.state marks an entry the trace or aggregate view pushed; keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
 }
@@ -488,7 +507,7 @@ function loadURL() {
   if (raw) {
     try {
       applyQuery(JSON.parse(raw));
-      openFav = parseFav(p.get("fav"));
+      openFav = withView(parseFav(p.get("fav")));
     } catch {
       showError("ignoring an unreadable query in the URL");
     }
@@ -1319,8 +1338,9 @@ function renderFavList() {
   const list = shown.filter(fits);
   const npin = list.filter((f) => f.pin).length;
   const out = list.map((f, i) => favRow(f, npin > 0 && i === npin));
-  const sel = openFav && favs.find((f) => sameFav(f, openFav));
+  const sel = curFav();
   if (sel && !sel.hidden && !list.includes(sel)) out.unshift(favRow(sel, false));
+  syncFavHead();
   $("fav-list").replaceChildren(...out);
   $("fav-none").hidden = out.length > 0 || !needle;
   const hb = $("fav-hidden");
@@ -1426,32 +1446,44 @@ async function deleteFav(f, confirmIt) {
   await favWrite(f.builtin ? "resetting the favorite" : "deleting the favorite", "DELETE", f);
 }
 
-// openFavorite applies f's query: its mode, range, filters and saved
-// columns (else the columns follow the interval). The view stays unless f
-// names one. Under All an app favorite switches to its app.
+// closeViews closes an open trace or aggregate view through nav and
+// resolves once it has gone (its popstate ran), so a new history entry
+// lands on the results' entry, not on the view's.
+function closeViews() {
+  if (!document.body.classList.contains("in-view")) return Promise.resolve();
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, 1000); // goTo refused (a go is on its way): don't hang
+    window.addEventListener("popstate", () => {
+      clearTimeout(t);
+      setTimeout(resolve, 0); // after the views' own popstate handlers
+    }, { once: true });
+    navGoTo(-1);
+  });
+}
+
+// openFavorite applies f's query: its mode, range, filters, columns, hide
+// and fill. The view stays unless f names one. Under All an app favorite
+// switches to its app. Opening is a history step (push), so Back returns
+// to the state before; Revert and the default on load open in place.
 //
-// A stored favorite comes from Go, whose zero values (an empty sort field,
-// the default range) arrive as real values, and applyQuery takes them
-// literally. Treat each default here as unset before applying.
-async function openFavorite(f) {
-  const q = JSON.parse(JSON.stringify(f.query || {}));
-  const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range) };
-  if (!q.view) q.view = state.view;
-  if (!q.sort || !q.sort.field) delete q.sort; // no sort field: the default order, newest first
-  // A favorite on the default range (every built-in) opens in the range on
-  // show, so the table matches the count the user just read; only a saved
-  // range of its own replaces it.
-  const r = q.range || {};
-  if (liveFrom(r.from || DEFAULT_FROM) === DEFAULT_FROM && (r.to || "now") === "now") q.range = JSON.parse(prev.range);
+// normalizeFav (columns.js) treats Go's zero values (an empty sort field,
+// the default range) as unset; isModified compares through the same
+// normalization, so a favorite just opened never reads as modified.
+async function openFavorite(f, { push = true } = {}) {
+  if (push) {
+    await closeViews();
+    history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
+  }
+  const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: state.view };
+  const q = normalizeFav(f.query, { view: state.view, range: state.range });
   applyQuery(q);
-  state.columns = Array.isArray(q.columns) ? q.columns : [];
   state.app = prev.app;
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
     state.app = f.app;
     storeApp(f.app);
     syncReadOnly();
   }
-  openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id };
+  openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id, view: prev.view };
   closeColumnMenu();
   tempWidths = {};
   clearExplore();
@@ -1461,6 +1493,43 @@ async function openFavorite(f) {
   if (!(await loadSchema())) return; // a newer selection took over
   rebuildExplore();
   runQuery();
+}
+
+let defaultSeq = 0;
+
+// openDefault opens the default built-in of source (All spans, All logs)
+// once the favorites list is in, in place unless push. With no such
+// built-in listed it falls back to an empty query with fill on. It returns
+// false when a newer load or open superseded it.
+async function openDefault(source, { push = false } = {}) {
+  const mine = ++defaultSeq;
+  if (source !== state.source) {
+    state.source = source; // the list is per mode
+    resetQueryParts();
+  }
+  if (!(await loadLists()) || mine !== defaultSeq) return false;
+  const f = favs.find((x) => x.builtin && x.id === DEFAULT_FAV[source]);
+  if (f) {
+    await openFavorite(f, { push });
+    return true;
+  }
+  if (push) {
+    await closeViews();
+    history.pushState(null, "", location.search);
+  }
+  state.source = source;
+  resetQueryParts(); // no columns and fill unset: fill on
+  openFav = null;
+  closeColumnMenu();
+  tempWidths = {};
+  clearExplore();
+  syncBar();
+  syncView();
+  renderFavList();
+  if (!(await loadSchema())) return false;
+  rebuildExplore();
+  runQuery();
+  return true;
 }
 
 // setMode switches between Spans, Logs and Runs: the open favorite closes
@@ -1517,9 +1586,11 @@ function chooseMode(src) {
 }
 
 // followURL follows Back or Forward to an entry in another mode (Runs and
-// the mode it was entered from, or the run picked there): the URL's query,
-// favorite and focus replace the page's. Within a mode the trace and
-// aggregate views follow the URL themselves.
+// the mode it was entered from, or the run picked there), or to an entry
+// of this mode with another query or favorite (a favorite opened): the
+// URL's query, favorite and focus replace the page's. An entry with a
+// view's crumbs (a trace, an aggregate) is left to those views: they
+// follow the URL themselves, so Back from a trace closes the trace first.
 async function followURL() {
   const p = new URLSearchParams(location.search);
   let q = {};
@@ -1529,10 +1600,13 @@ async function followURL() {
     // an unreadable q reads as Spans
   }
   const src = SOURCES.includes(q.source) ? q.source : "otel";
-  if (src === state.source) return;
+  if (src === state.source) {
+    if (currentCrumbs().length) return;
+    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue()) return;
+  }
   setFocusFromURL(state.app, focusFromParams(p));
   if (!(await switchMode(src, Object.assign({}, q, { source: src })))) return;
-  openFav = parseFav(p.get("fav"));
+  openFav = withView(parseFav(p.get("fav")));
   renderFavList();
   rebuildExplore();
   runQuery();
@@ -2509,6 +2583,8 @@ async function fillContext(container, sec, body, seq, before, after) {
 let querySeq = 0;
 
 export async function runQuery() {
+  dropClearedFav();
+  syncFavHead();
   saveURL();
   const mine = ++querySeq;
   if (state.view === "heatmap") return runHeatmapQuery(mine);
@@ -4248,6 +4324,91 @@ function savedQuery() {
   return q;
 }
 
+// pinsOf sets q's columns, hide and fill to the state's pins (not the
+// columns on show), with fill written as a boolean so a saved favorite
+// never reads as an override saved before favorites carried columns.
+function pinsOf(q) {
+  q.columns = Array.isArray(state.columns) ? state.columns.slice() : [];
+  q.hide = Array.isArray(state.hide) ? state.hide.slice() : [];
+  q.fill = fillOn(state);
+  return q;
+}
+
+// ---- the open favorite: modified, Save, Revert, Reset ----
+
+// curFav is the listed favorite openFav names, or null.
+function curFav() {
+  return (openFav && favs.find((f) => sameFav(f, openFav))) || null;
+}
+
+// favModified reports whether the state differs from f's query (range,
+// focus and app don't count; see columns.js isModified).
+function favModified(f) {
+  return isModified(state, f.query, { DEFAULT_FROM, DEFAULT_TOP, view: (openFav && openFav.view) || state.view, range: state.range });
+}
+
+// dropClearedFav closes the open favorite's label when the filters and the
+// search were all removed from a favorite that has some: the state no
+// longer is that favorite. The columns stay.
+function dropClearedFav() {
+  if (!openFav || state.filters.length || state.search) return;
+  const f = curFav();
+  const q = (f && f.query) || {};
+  if (!((Array.isArray(q.filters) && q.filters.length) || (typeof q.search === "string" && q.search))) return;
+  openFav = null;
+  renderFavList();
+}
+
+// syncFavHead shows the open favorite in the results header, with Save and
+// Revert while the state differs from it, and Reset whenever the state
+// isn't the mode's default built-in as saved. Runs mode shows none.
+function syncFavHead() {
+  const runs = state.source === "runs";
+  const f = runs ? null : curFav();
+  const modified = !!f && favModified(f);
+  $("fav-head").hidden = !f;
+  if (f) $("fav-name").textContent = rootLabel();
+  const save = $("fav-head-save");
+  save.hidden = !modified;
+  save.disabled = !!f && !favWritable(f);
+  save.title = !f ? "" : favWritable(f) ? "save this query over \"" + f.name + "\"" : NEED_APP;
+  $("fav-revert").hidden = !modified;
+  if (f) $("fav-revert").title = "back to \"" + f.name + "\" as saved";
+  const isDefault = !!f && f.builtin && f.id === DEFAULT_FAV[state.source] && !modified;
+  $("fav-reset").hidden = runs || isDefault;
+}
+
+// saveOverFav is the header's Save: the state into the open favorite (a
+// built-in's global override), keeping the favorite's own saved range so a
+// favorite on the default range still opens in the range on show.
+async function saveOverFav() {
+  const f = curFav();
+  if (!f || !favWritable(f) || state.source === "runs") return;
+  const q = pinsOf(savedQuery());
+  q.range = f.query && f.query.range ? JSON.parse(JSON.stringify(f.query.range)) : { from: DEFAULT_FROM, to: "now" };
+  try {
+    await api("PUT", favPath(f), { name: f.name, description: f.description || "", scope: f.scope, query: q });
+  } catch (err) {
+    showError("saving the favorite: " + (err.detail || err.message));
+    return;
+  }
+  favSaved(f.name);
+  reloadLists();
+}
+
+function wireFavHead() {
+  // The header redraws on every query; keep a press from losing its click.
+  for (const id of ["fav-head-save", "fav-revert", "fav-reset"]) $(id).addEventListener("mousedown", (e) => e.preventDefault());
+  $("fav-head-save").addEventListener("click", () => saveOverFav());
+  $("fav-revert").addEventListener("click", () => {
+    const f = curFav();
+    if (f) openFavorite(f, { push: false }).catch((err) => showError(err.message));
+  });
+  $("fav-reset").addEventListener("click", () => {
+    openDefault(state.source === "runs" ? "otel" : state.source, { push: true }).catch((err) => showError(err.message));
+  });
+}
+
 // ---- the Save dialog ----
 
 let favDlg = null; // {cur: the open favorite (listed) or null, orig and range: {from, to}, busy}
@@ -4265,7 +4426,7 @@ const resolvedTime = (v) => (typeof v === "string" && v && !v.startsWith("0001-"
 // openSaveDialog opens the Save dialog for the query on show, filled from
 // the open favorite when there is one.
 function openSaveDialog() {
-  const cur = (openFav && favs.find((f) => sameFav(f, openFav))) || null;
+  const cur = curFav();
   const fixed = readOnly() || !!(cur && cur.builtin); // a built-in (or its override) is global
   // An empty From stays empty: the server reads it as no start (an
   // absolute range saved from all, or a run with no start).
@@ -4279,8 +4440,6 @@ function openSaveDialog() {
   $("fd-scope-app").disabled = fixed;
   $("fd-scope-global").disabled = fixed;
   $("fd-scope").title = fixed ? (readOnly() ? "under All a favorite is saved for all apps" : "a built-in belongs to all apps") : "";
-  const cols = cur && cur.query && Array.isArray(cur.query.columns) ? cur.query.columns : [];
-  $("fd-columns").checked = cols.length > 0;
   const rel = relativeRange(range);
   $("fd-rel").checked = rel;
   $("fd-abs").checked = !rel;
@@ -4341,7 +4500,7 @@ async function saveFromDialog(asNew) {
   }
   const q = savedQuery();
   q.range = { ...favDlg.range };
-  q.columns = $("fd-columns").checked ? currentColumns() : [];
+  pinsOf(q);
   const body = { name, description: $("fd-desc").value.trim(), scope: $("fd-scope-global").checked ? "global" : "app", query: q };
   favDlg.busy = true;
   let l;
@@ -4355,11 +4514,10 @@ async function saveFromDialog(asNew) {
     favDlg.busy = false;
   }
   $("fav-dialog").close();
-  openFav = { scope: l.scope, app: l.scope === "app" ? l.app || state.app : "", id: l.id };
+  openFav = { scope: l.scope, app: l.scope === "app" ? l.app || state.app : "", id: l.id, view: state.view };
   // The page now shows the favorite as saved.
   const ranged = JSON.stringify(q.range) !== JSON.stringify(state.range);
   state.range = q.range;
-  if (q.columns.length) state.columns = q.columns.slice();
   syncBar();
   saveURL();
   favSaved(l.name);
@@ -4430,8 +4588,8 @@ function wireSidebarToggle() {
 // view tab and the open favorite.
 function rootLabel() {
   const view = state.view.charAt(0).toUpperCase() + state.view.slice(1);
-  const f = openFav && favs.find((x) => sameFav(x, openFav));
-  return f ? view + " · " + f.name : view;
+  const f = curFav();
+  return f ? view + " · " + f.name + (favModified(f) ? " · modified" : "") : view;
 }
 
 // ---- serve restarts ----
@@ -4495,6 +4653,7 @@ async function init() {
   wireLimit();
   wireSchema();
   wireFavorites();
+  wireFavHead();
   wireSubmit();
   wireRail();
   watchTableShown();

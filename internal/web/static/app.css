@@ -223,6 +223,11 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .ctx-scope .tab { padding: 1px 8px; font-size: 12.5px; }
 @media (max-width: 1100px) { .ctx-path select { max-width: 16ch; } #ctx-run select { max-width: 22ch; } }
 .summary { flex: 1 1 auto; min-width: 0; font-size: 13.5px; }
+.fav-head { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13.5px; font-weight: 600; }
+.fav-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fav-head .link, .fav-reset { font-weight: normal; font-size: 12.5px; }
+/* A trace or aggregate view covers the results: their favorite controls wait. */
+body.in-view .fav-head, body.in-view .fav-reset { display: none; }
 .results-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .fav-heart { display: inline-flex; align-items: center; padding: 3px 6px; color: var(--muted); }
 .fav-heart svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
