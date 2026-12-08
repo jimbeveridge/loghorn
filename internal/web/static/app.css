@@ -235,7 +235,13 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .chip-x { border: none; background: transparent; color: var(--muted); padding: 0 6px; line-height: 1.2; border-radius: 10px; }
 .chip-x:hover { color: var(--fg); background: var(--row-hover); }
 .colnames { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
-.colnames .sep { color: var(--muted); }
+.colnames { display: flex; flex-direction: column; max-height: 11em; overflow-y: auto; }
+.colnames .colname { display: flex; align-items: baseline; gap: 4px; width: 100%; text-align: left; line-height: 1.35; }
+.colname .col-mark { flex: 0 0 1em; color: var(--accent); text-align: center; }
+.colname .col-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.colname .col-pct { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.colname.col-hid .col-path { color: var(--muted); text-decoration: line-through; }
+.colname.col-auto .col-path { font-style: italic; }
 .fpath { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .flabel { color: var(--muted); }
 .muted { color: var(--muted); }

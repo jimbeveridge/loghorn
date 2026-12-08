@@ -2582,20 +2582,56 @@ function currentColumns() {
   return schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns.slice() : [];
 }
 
+// sharePercent is how many of the matched records hold path, as a whole
+// percent ("<1%" for a share under 1%); "" when the result has no counts.
+function sharePercent(path, shown) {
+  const r = lastResult && lastResultKey === resultKey() ? lastResult : null;
+  if (!r || !r.fieldCounts || !r.matched) return "";
+  const n = r.fieldCounts[path];
+  if (n === undefined) return shown ? "" : "0%"; // a basic column is not an attribute: no count
+  if (n <= 0) return "0%";
+  const pct = (n / r.matched) * 100;
+  if (pct < 1) return "<1%";
+  return Math.min(n < r.matched ? 99 : 100, Math.round(pct)) + "%";
+}
+
+// fieldMarks says how the picker shows a field: pinned, adaptive (shown by
+// the interval), hidden (removed), or none.
+function fieldMark(path, cols) {
+  const c = cols.find((x) => x.path === path);
+  if (c) return c.adaptive ? ["auto", "adaptive: added automatically"] : ["pin", "pinned"];
+  if (state.hide.includes(path)) return ["hid", "hidden"];
+  return ["", ""];
+}
+
+// renderColumnNames draws the sidebar's field list: every field by path, A
+// to Z, marked pinned / adaptive / hidden, with its share of the matches. A
+// shown field opens its menu; any other is added as a pin.
 function renderColumnNames() {
   const box = $("colnames");
   box.replaceChildren();
-  const cols = lastResult ? lastResult.columns : [];
-  const names = shortNames(cols.map((c) => c.path));
-  cols.forEach((c, i) => {
-    if (i) box.append(el("span", "sep", " · "));
-    const b = el("button", "colname", colName(c, names));
+  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+  const paths = new Set(cols.map((c) => c.path));
+  for (const f of schemaFields()) paths.add(f.path);
+  for (const p of state.hide) paths.add(p);
+  for (const path of Array.from(paths).sort()) {
+    const c = cols.find((x) => x.path === path);
+    const [mark, tip] = fieldMark(path, cols);
+    const b = el("button", "colname" + (mark ? " col-" + mark : ""));
     b.type = "button";
-    b.title = c.path;
-    b.setAttribute("aria-haspopup", "true");
-    b.addEventListener("click", () => openColumnMenu(c.path, b));
+    b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to add as a column");
+    b.setAttribute("aria-label", path + (tip ? ", " + tip : ""));
+    b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
+    b.append(el("span", "col-path", path));
+    b.append(el("span", "col-pct", sharePercent(path, !!c)));
+    if (c) {
+      b.setAttribute("aria-haspopup", "true");
+      b.addEventListener("click", () => openColumnMenu(path, b));
+    } else {
+      b.addEventListener("click", () => addColumn(path));
+    }
     box.append(b);
-  });
+  }
 }
 
 // ---- field picker ----
@@ -3888,6 +3924,8 @@ function openColumnSubmenu(path, anchorEl) {
       b.append(document.createTextNode(p));
       if (f && f.label) b.append(el("span", "flabel", " " + f.label));
       if (state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
+      const pct = sharePercent(p, shown.includes(p));
+      if (pct) b.append(el("span", "flabel", " · " + pct));
       b.title = tip(p);
       box.append(b);
     }
