@@ -58,6 +58,11 @@
   `LOGHORN_SOCKET` and `LOGHORN_DATA_DIR` (the e2e helpers `loghornCmd` and
   `newServeEnv` do), and make socket paths under `os.MkdirTemp("/tmp", …)`:
   macOS `t.TempDir()` paths overflow sun_path (103 bytes).
+- A page query that selects records by time must add a case to
+  `TestPageQueriesPushTimeDown` (`internal/store/pushdown_test.go`).
+  Plan tests use `plantest.TimeFilters` over `duckstoretest.OpenPushdown`;
+  their bounds must fall inside every part's time range, or DuckDB's
+  statistics drop the filter (always true) or the scan (always false).
 - Only `serve` and `run -serve` check for an AI agent (`CLAUDECODE`,
   `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`): `serve` refuses to
   start and `run -serve` is ignored. Every client (`query`, `query -sql`,

@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
+	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -234,6 +237,55 @@ func TestToSQLFocusOverModel(t *testing.T) {
 			}
 			if len(want) == 0 || strings.Join(got, ",") != strings.Join(want, ",") {
 				t.Fatalf("seqs\n got %v\nwant %v\nSQL:\n%s", got, want, sql)
+			}
+		})
+	}
+}
+
+// TestToSQLPushesTimeDown: a log samples query with a time range, with and
+// without a resolved focus, reads every records scan with a filter on _ts
+// once the model's "time" is the stored _ts column.
+func TestToSQLPushesTimeDown(t *testing.T) {
+	e := duckstoretest.OpenPushdown(t, t.TempDir())
+	defer e.Close()
+	b := backend{e}
+	sch := duckstore.WithFixed(b.schema(t, "shop", record.SourceLog))
+	spanSch := duckstore.WithFixed(b.schema(t, "shop", record.SourceOtel))
+	ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{
+		{Source: record.SourceLog, Fields: sch.Fields},
+		{Source: record.SourceOtel, Fields: spanSch.Fields},
+	}})
+	now := duckstoretest.PushdownTo.Add(time.Hour)
+	rows := instanceRows(t, e.DB())
+	// The query selects only message: the model has columns for the rest.
+	qsch := schema.Schema{Source: record.SourceLog, Fields: []schema.Field{{Path: "message", Type: schema.TString}}}
+	q := Query{App: "shop", Source: record.SourceLog, Limit: 50, Columns: []string{"message"}, Range: Range{
+		From: duckstoretest.PushdownFrom.Format(time.RFC3339), To: duckstoretest.PushdownTo.Format(time.RFC3339)}}
+	cases := []struct {
+		name string
+		rf   *Resolved
+	}{
+		{"range", nil},
+		{"instance focus", Resolve(Focus{App: "shop", Run: "I-mid"}, rows, now)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := RunSQL(context.Background(), b, qsch, q, now, c.rf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := ToSQL(q, qsch, &res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = e.WithModel(context.Background(), ddl, views, func() error {
+				return e.ReadOnly(context.Background(), func(conn *sql.Conn) error {
+					plantest.TimeFilters(t, conn, text, nil, "_ts", duckstoretest.PushdownScans)
+					return nil
+				})
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

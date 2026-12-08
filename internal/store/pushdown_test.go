@@ -1,0 +1,99 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
+	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
+	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
+)
+
+// recordingBackend notes every statement and its arguments before running it.
+type recordingBackend struct {
+	query.Backend
+	mu    *sync.Mutex
+	stmts *[]recorded
+}
+
+type recorded struct {
+	q    string
+	args []any
+}
+
+func (r recordingBackend) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	r.mu.Lock()
+	*r.stmts = append(*r.stmts, recorded{q, args})
+	r.mu.Unlock()
+	return r.Backend.QueryContext(ctx, q, args...)
+}
+
+// TestPageQueriesPushTimeDown: every statement a page query sends over the
+// records reads each records scan with a filter on _time, so a time range
+// skips archives outside it. A new page query that selects records by time
+// adds a case here.
+func TestPageQueriesPushTimeDown(t *testing.T) {
+	e := duckstoretest.OpenPushdown(t, t.TempDir())
+	defer e.Close()
+	s := wrap(e, ModeHistorical)
+	var mu sync.Mutex
+	var stmts []recorded
+	queryBackend = func(b query.Backend) query.Backend { return recordingBackend{b, &mu, &stmts} }
+	t.Cleanup(func() { queryBackend = func(b query.Backend) query.Backend { return b } })
+
+	from, to := duckstoretest.PushdownFrom, duckstoretest.PushdownTo
+	rng := query.Range{From: from.Format(time.RFC3339), To: to.Format(time.RFC3339)}
+	focus := &query.Focus{App: "shop", Run: "I-mid"}
+	lo := 0.0
+	cases := []struct {
+		name   string
+		source string
+		q      query.Query
+	}{
+		{"samples", record.SourceLog, query.Query{Range: rng, Limit: 20}},
+		{"samples to only", record.SourceLog, query.Query{Range: query.Range{From: "all", To: to.Format(time.RFC3339)}, Limit: 20}},
+		{"focus", record.SourceLog, query.Query{Range: query.Range{From: "all"}, Focus: focus, Limit: 20}},
+		{"focus and range", record.SourceLog, query.Query{Range: rng, Focus: focus, Limit: 20}},
+		{"search", record.SourceLog, query.Query{Range: rng, Search: "m", Limit: 20}},
+		{"table", record.SourceLog, query.Query{Range: rng, View: "table", GroupBy: []string{"message"}}},
+		{"graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h"}},
+		{"heatmap", record.SourceOtel, query.Query{Range: rng, View: "heatmap"}},
+		{"heatmap cell", record.SourceOtel, query.Query{Range: rng, View: "heatmap", Cell: &query.HeatCell{
+			From: from.Add(24 * time.Hour), To: to.Add(-24 * time.Hour), Lo: &lo, Hi: 100}}},
+	}
+	now := to.Add(time.Hour)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sch, err := s.Schema("shop", c.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.q.App, c.q.Source = "shop", c.source
+			mu.Lock()
+			stmts = nil
+			mu.Unlock()
+			if _, err := s.Query(context.Background(), sch, c.q, now); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			got := append([]recorded(nil), stmts...)
+			mu.Unlock()
+			checked := 0
+			for _, r := range got {
+				if strings.HasSuffix(strings.TrimSpace(r.q), "SELECT (SELECT count(*) FROM r), (SELECT count(*) FROM m)") {
+					continue
+				}
+				plantest.TimeFilters(t, e.DB(), r.q, r.args, "_time", duckstoretest.PushdownScans)
+				checked++
+			}
+			if checked == 0 {
+				t.Fatalf("no statement checked of %d recorded", len(got))
+			}
+		})
+	}
+}

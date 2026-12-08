@@ -89,7 +89,9 @@ status IS DISTINCT FROM 'error' for the rest), status_message, trace_id, span_id
 parent_span_id (NULL at the root), events (JSON array) and
 "span.event_count". severity on spans is made from status (ERROR or INFO),
 not logged. timestamp is a copy of start, as logs have their own timestamp;
-use "time" to line up logs and spans. A log written inside a span carries
+use "time" to line up logs and spans, and for time ranges: a "time" range
+skips archived records outside it unread, where start, end and timestamp
+are read from every record. A log written inside a span carries
 its trace_id and span_id. One trace, root first:
   loghorn query -sql @- <<'SQL'
   SELECT span_id, parent_span_id, name, duration_ms, status FROM spans
@@ -128,7 +130,7 @@ bound seq, which skips older records unread. seq >> 32 is the day a record
 arrived (seq counts from 0 each day), so this reads today's spans only;
 subtract from the day to reach back further:
   loghorn query -sql 'SELECT name, count(*) AS n FROM spans WHERE seq >= ((SELECT max(seq) FROM spans) >> 32) << 32 GROUP BY ALL ORDER BY n DESC LIMIT 10'
-A "time" range selects the right rows but still reads every record.
+A "time" range skips older records unread too.
 `
 
 const runsHelp = `loghorn help runs: read one run's or one worktree's records
