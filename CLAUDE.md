@@ -262,6 +262,12 @@ float64 math.
   the cap; any other file put in by hand is read as current. A merge must
   consume every current shared file its range overlaps (`mergeGroups`), or
   the names stop telling which files it replaced.
+- A Parquet fixture of wide rows needs a small `ROW_GROUP_SIZE` (about
+  1024 rows of 3 KB, as `exportParquet` writes under a low memory limit),
+  or a test engine with a 256 MB limit runs out of memory reading it.
+- To store an untimed record in a store test, give it a time
+  `TimeFits` rejects (year 1600): a zero `Record.Time` is filled in from
+  the next timed record, so it never reaches `_time` as NULL.
 - A record added straight to an engine in a test needs
   `Seq = DayNumber(day)<<32 + n`: the archive reads the arrival day from
   `_id`'s high 32 bits, so a small `Seq` is day 0 and expires at once.

@@ -603,6 +603,9 @@ func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, 
 		cand += " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))"
 		args = append(args, to.UnixNano())
 	}
+	// The outer bound keeps untimed rows on every side (_time IS NULL OR
+	// …), not only on the to side: a picked trace's untimed spans belong to
+	// it, and a bare _time >= drops them.
 	where := "_source = 'otel'"
 	var outer []any
 	if !from.IsZero() || !to.IsZero() {
