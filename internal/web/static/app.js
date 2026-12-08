@@ -472,7 +472,7 @@ let restoredFav = null;
 // keeps none, and nothing is written before the app is chosen or while
 // openDefault is replacing the state.
 function rememberState() {
-  if (!state.app || state.source === "runs" || (pendingDefault && pendingDefault === defaultSeq)) return;
+  if (!state.app || state.source === "runs" || pendingDefault === defaultSeq) return;
   try {
     localStorage.setItem(stateKey(state.app, state.source), JSON.stringify({ q: stateQ(), fav: favValue() }));
   } catch {
@@ -1581,6 +1581,17 @@ let pendingDefault = 0;
 async function openDefault(source, { push = false } = {}) {
   const mine = ++defaultSeq;
   pendingDefault = mine;
+  try {
+    return await openDefaultIn(source, push, mine);
+  } finally {
+    // However this call ends (superseded, failed, done), the state is no
+    // longer its placeholder.
+    if (pendingDefault === mine) pendingDefault = 0;
+  }
+}
+
+// openDefaultIn is openDefault's body; mine is its defaultSeq.
+async function openDefaultIn(source, push, mine) {
   if (source !== state.source) enterMode(source); // the list is per mode
   if (!(await loadLists()) || mine !== defaultSeq) return false;
   const f = favs.find((x) => x.builtin && x.id === DEFAULT_FAV[source]);
@@ -1695,6 +1706,14 @@ async function followURL() {
   if (src === state.source) {
     if (currentCrumbs().length) return;
     if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue()) return;
+  }
+  // An entry of another app (Back past an app favorite opened under All)
+  // returns to that app, so its query is not remembered under this one.
+  if (typeof q.app === "string" && q.app && q.app !== state.app) {
+    state.app = q.app;
+    storeApp(q.app);
+    syncReadOnly();
+    syncFocusApp();
   }
   setFocusFromURL(state.app, focusFromParams(p));
   if (!(await switchMode(src, Object.assign({}, q, { source: src })))) return;
@@ -4746,7 +4765,8 @@ function watchInstance() {
 
 // start is the first load: with a q in the URL, the URL's state (refresh);
 // else the state remembered for the app and mode, or the mode's default
-// built-in.
+// built-in. The mode itself is not remembered: a load with no q starts in
+// Spans.
 async function start() {
   if (urlHadQuery) return refresh();
   try {
