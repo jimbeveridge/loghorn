@@ -460,3 +460,32 @@ func TestTablesListsModel(t *testing.T) {
 		t.Fatalf("columns %s", got)
 	}
 }
+
+// A built-in with pinned columns is a view of those columns, both OTel names
+// included (the absent-drop rule has no SQL form); a fully adaptive one is
+// not a view.
+func TestBuiltinFavoriteViews(t *testing.T) {
+	s := viewStore(t)
+	var favs []SQLFavorite
+	var pins []string
+	for _, b := range favorites.Builtins() {
+		favs = append(favs, SQLFavorite{ID: b.ID, Name: b.Name, Scope: "global", Query: b.Query})
+		if b.ID == "server_http" {
+			pins = b.Query.Columns
+		}
+	}
+	res := favSQL(t, s, `SELECT * FROM favorites.server_http`, favs)
+	for _, p := range pins {
+		if p != "timestamp" && !slices.Contains(res.Columns, p) {
+			t.Errorf("favorites.server_http lacks pinned %s: %v", p, res.Columns)
+		}
+	}
+	for _, p := range []string{"http.method", "http.request.method"} {
+		if !slices.Contains(res.Columns, p) {
+			t.Errorf("favorites.server_http lacks %s: %v", p, res.Columns)
+		}
+	}
+	if err := sqlErr(t, s, `SELECT * FROM favorites.kind_server`, favs); !strings.Contains(err.Error(), "kind_server") {
+		t.Errorf("favorites.kind_server: %v", err)
+	}
+}

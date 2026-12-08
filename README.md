@@ -575,8 +575,9 @@ loghorn query '/?q=…'                            # no host: the running serve,
   serve instead of a URL: `loghorn query -sql 'SELECT count(*) FROM loghorn.tables'`.
   `loghorn.tables` lists the tables and views to query (`SHOW TABLES` is not the
   way). `loghorn.favorites` lists every favorite (built-ins, global and each app's) with its
-  filter as `where_sql` and its page link; a global favorite with saved columns is also
-  a view, `favorites."<id>"`. `loghorn.fields` lists field paths with their SQL names
+  filter as `where_sql` and its page link; a global favorite with pinned columns
+  (built-ins included) is also a view, `favorites."<id>"`, holding those columns, with
+  both names where OTel renamed an attribute. `loghorn.fields` lists field paths with their SQL names
   and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
   `loghorn.runs` lists every run, one row per run and lane, with its commit, times and
   record count; its `key` is what `-focus run=` takes, and `is_test` is true when one of

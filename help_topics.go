@@ -174,9 +174,10 @@ source, where_sql, range_from, range_to, columns, url): source is the table to
 query and where_sql the favorite's filter over it, ready to paste (NULL when
 it cannot be written for every app).
   loghorn query -sql 'SELECT id, name, source, where_sql FROM loghorn.favorites'
-favorites."<id>" is a view of each global favorite with saved columns, its
-source filtered and cut to those columns; it has no range and no focus, so
-add WHERE "time" ….
+favorites."<id>" is a view of each global favorite (built-ins included) with
+pinned columns, its source filtered and cut to those columns; where OTel
+renamed an attribute it holds both names, one of them empty. It has no range
+and no focus, so add WHERE "time" ….
 
 loghorn.fields counts each field path per arrival day, with its SQL name and
 type. The most common span fields:
