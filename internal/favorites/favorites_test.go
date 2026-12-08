@@ -490,3 +490,60 @@ func TestFavoriteDropsFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLegacyOverrideTakesBuiltinColumns(t *testing.T) {
+	b := newBook(t)
+	legacy := Favorite{Name: "Mine", Query: query.Query{Source: "otel", Search: "x", Columns: []string{}}}
+	if _, err := b.Update("", ScopeGlobal, "server_http", ScopeGlobal, legacy); err != nil {
+		t.Fatal(err)
+	}
+	bi, _ := builtinByID("server_http")
+	got, _ := find(mustList(t, b, ""), ScopeGlobal, "", "server_http")
+	if got.Name != "Mine" || got.Query.Search != "x" || !got.Overridden {
+		t.Fatalf("override not applied: %+v", got)
+	}
+	if !reflect.DeepEqual(got.Query.Columns, bi.Query.Columns) || got.Query.Fill == nil || !*got.Query.Fill {
+		t.Errorf("columns %v fill %v, want the built-in's %v and true", got.Query.Columns, got.Query.Fill, bi.Query.Columns)
+	}
+
+	on := true
+	adaptive := Favorite{Name: "Mine", Query: query.Query{Source: "otel", Fill: &on}}
+	if _, err := b.Update("", ScopeGlobal, "server_http", ScopeGlobal, adaptive); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = find(mustList(t, b, ""), ScopeGlobal, "", "server_http")
+	if len(got.Query.Columns) != 0 || got.Query.Fill == nil || !*got.Query.Fill {
+		t.Errorf("fill=true override changed: columns %v fill %v", got.Query.Columns, got.Query.Fill)
+	}
+}
+
+func TestFillRoundTripsTOML(t *testing.T) {
+	b := newBook(t)
+	off, on := false, true
+	for name, fill := range map[string]*bool{"off": &off, "on": &on, "unset": nil} {
+		f := Favorite{Name: name, Query: query.Query{Source: "otel", Columns: []string{"timestamp"}, Hide: []string{"a"}, Fill: fill}}
+		mustCreate(t, b, "", ScopeGlobal, f)
+	}
+	ls := mustList(t, b, "")
+	for name, fill := range map[string]*bool{"off": &off, "on": &on, "unset": nil} {
+		var got *Listed
+		for i := range ls {
+			if ls[i].Name == name && !ls[i].Builtin {
+				got = &ls[i]
+			}
+		}
+		if got == nil {
+			t.Fatalf("%s not listed", name)
+		}
+		if !reflect.DeepEqual(got.Query.Fill, fill) || !reflect.DeepEqual(got.Query.Hide, []string{"a"}) {
+			t.Errorf("%s: fill %v hide %v, want %v", name, got.Query.Fill, got.Query.Hide, fill)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(b.Base, "queries.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "fill"); n != 2 {
+		t.Errorf("queries.toml has %d fill keys, want 2 (nil writes none):\n%s", n, data)
+	}
+}

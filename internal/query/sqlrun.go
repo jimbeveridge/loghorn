@@ -360,21 +360,74 @@ func (x *sqlRun) samples(res *Result) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	var counts map[string]int
-	if len(x.q.Columns) == 0 {
-		if counts, err = x.fieldCounts(); err != nil {
+	var picked []pickedColumn
+	if x.runs {
+		var counts map[string]int
+		if len(x.q.Columns) == 0 {
+			if counts, err = x.fieldCounts(); err != nil {
+				return err
+			}
+		}
+		picked = legacyColumns(counts, x.s, x.q)
+	} else {
+		// Counts for every query, pinned or not: they drop absent pins, rank
+		// fill's candidates and are the page's per-field percentages.
+		counts, err := x.fieldCounts()
+		if err != nil {
+			return err
+		}
+		res.FieldCounts = counts
+		if picked, err = samplesColumns(counts, res.Matched, x.s, x.q, x.constant); err != nil {
 			return err
 		}
 	}
-	samplesRows(page, counts, x.s, x.q, res)
+	samplesRows(page, picked, x.s, res)
 	return nil
+}
+
+// constant reports, for each path, whether the matched records hold one
+// value there: one min = max per path, all in one statement over m. A path
+// held with no value (JSON null) in only some records is not constant.
+func (x *sqlRun) constant(paths []string) (map[string]bool, error) {
+	if len(paths) == 0 {
+		return map[string]bool{}, nil
+	}
+	exprs := make([]string, len(paths))
+	for i, p := range paths {
+		e := "json_extract_string(attributes, " + jsonPointer(p) + ")"
+		exprs[i] = "(coalesce(min(" + e + ") = max(" + e + "), true) AND count(" + e + ") IN (0, count(*)))"
+	}
+	got := make([]bool, len(paths))
+	dest := make([]any, len(paths))
+	for i := range got {
+		dest[i] = &got[i]
+	}
+	if err := x.row("SELECT "+strings.Join(exprs, ", ")+" FROM m", nil, dest...); err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(paths))
+	for i, p := range paths {
+		out[p] = got[i]
+	}
+	return out, nil
+}
+
+// jsonPointer is the SQL string literal of the JSON pointer to the top-level
+// key path: ~ and / escaped for the pointer, ' doubled for SQL (paths come
+// from record data).
+func jsonPointer(path string) string {
+	p := strings.NewReplacer("~", "~0", "/", "~1").Replace(path)
+	return "'/" + strings.ReplaceAll(p, "'", "''") + "'"
 }
 
 // columnTallyRows is how many of the most recent matched rows the column
 // tally reads; 0 means every matched row. Measured on 900,000 spans over 3
-// days (BenchmarkSamplesNoColumns, BenchmarkSearchRaw): p50 47 ms with the
-// tally over every row, 70 ms with a search, so no cap. If it passes 500 ms,
-// set 5000 and tally the most recent rows only.
+// days (BenchmarkSamplesNoColumns, BenchmarkSearchRaw): p50 43 ms with the
+// tally over every row, 57 ms with a search, before fill; with fill (field
+// counts for every samples query, the half rule and the constant check, the
+// fixture holding a constant and a two-valued field in every span) p50 69 ms,
+// 87 ms with a search, so no cap. If it passes 500 ms, set 5000 and tally the
+// most recent rows only.
 const columnTallyRows = 0
 
 // fieldCounts is, for each field path, the number of matched records

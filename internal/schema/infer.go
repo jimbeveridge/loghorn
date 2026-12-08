@@ -12,6 +12,10 @@ import (
 
 const maxDefaultColumns = 8
 
+// MaxColumns is the samples view's column limit: fill adds columns until
+// this many are shown, pinned ones included (pins themselves are never cut).
+const MaxColumns = maxDefaultColumns
+
 // kind is what one observed value looks like, before the path's values are
 // merged into a single Type.
 type kind int
@@ -150,9 +154,60 @@ var alwaysColumns = []string{"timestamp", "severity", "message", "latency", "dur
 // descending while fewer than maxDefaultColumns are picked. Hidden, labels.*
 // and json fields are skipped.
 func DefaultColumns(source string, fields []Field) []string {
+	var cols []string
+	for _, r := range rankFields(source, fields) {
+		if r.tier == tierRest && len(cols) >= maxDefaultColumns {
+			break
+		}
+		cols = append(cols, r.Path)
+	}
+	return cols
+}
+
+// FillCandidate is a field fill may add as a column. Basic is a lead field,
+// an always-shown field or, for spans, kind: those are exempt from fill's
+// half and constant rules.
+type FillCandidate struct {
+	Path  string
+	Basic bool
+}
+
+// FillRanking is every field fill may add, in DefaultColumns' order (lead,
+// always-shown, kind for spans, attributes, then the rest by Count), with no
+// limit: the caller stops at its own. matched is how many records the
+// fields' Counts are over; a non-basic field is kept only when at least half
+// of them hold it.
+func FillRanking(source string, fields []Field, matched int) []FillCandidate {
+	var out []FillCandidate
+	for _, r := range rankFields(source, fields) {
+		basic := r.tier == tierBasic
+		if !basic && 2*r.count < matched {
+			continue
+		}
+		out = append(out, FillCandidate{Path: r.Path, Basic: basic})
+	}
+	return out
+}
+
+const (
+	tierBasic = iota // lead, alwaysColumns, kind for spans
+	tierAttr         // attributes: DefaultColumns shows every one
+	tierRest         // by Count: DefaultColumns shows these up to its limit
+)
+
+type rankedField struct {
+	Path  string
+	count int
+	tier  int
+}
+
+// rankFields is DefaultColumns' order over every field it could show.
+func rankFields(source string, fields []Field) []rankedField {
 	lead := []string{"timestamp", "severity", "message"}
+	otel := false
 	if src, _ := record.ParseSource(source); src == record.SourceOtel {
 		lead = []string{"timestamp", "name", "duration_ms"}
+		otel = true
 	}
 	byPath := map[string]Field{}
 	for _, f := range fields {
@@ -161,26 +216,26 @@ func DefaultColumns(source string, fields []Field) []string {
 	shown := func(f Field) bool {
 		return !f.Hidden && !strings.HasPrefix(f.Path, "labels.") && f.Type != TJSON
 	}
-	var cols []string
+	var out []rankedField
 	used := map[string]bool{}
-	pick := func(p string) {
+	pick := func(p string, tier int) {
 		if f, ok := byPath[p]; ok && !used[p] && shown(f) {
-			cols = append(cols, p)
+			out = append(out, rankedField{p, f.Count, tier})
 			used[p] = true
 		}
 	}
 	for _, p := range lead {
-		if _, ok := byPath[p]; ok {
-			cols = append(cols, p)
+		if f, ok := byPath[p]; ok {
+			out = append(out, rankedField{p, f.Count, tierBasic})
 			used[p] = true
 		}
 	}
 	for _, p := range alwaysColumns {
-		pick(p)
+		pick(p, tierBasic)
 	}
 	isAttr := func(p string) bool { return strings.HasPrefix(p, "otel.attributes.") }
-	if src, _ := record.ParseSource(source); src == record.SourceOtel {
-		pick("kind")
+	if otel {
+		pick("kind", tierBasic)
 		isAttr = record.IsSpanAttribute
 	}
 	var attrs []string
@@ -191,7 +246,7 @@ func DefaultColumns(source string, fields []Field) []string {
 	}
 	sort.Strings(attrs)
 	for _, p := range attrs {
-		pick(p)
+		pick(p, tierAttr)
 	}
 	rest := make([]Field, 0, len(fields))
 	for _, f := range fields {
@@ -207,12 +262,9 @@ func DefaultColumns(source string, fields []Field) []string {
 		return rest[i].Path < rest[j].Path
 	})
 	for _, f := range rest {
-		if len(cols) >= maxDefaultColumns {
-			break
-		}
-		cols = append(cols, f.Path)
+		out = append(out, rankedField{f.Path, f.Count, tierRest})
 	}
-	return cols
+	return out
 }
 
 // Multiline reports whether s has more than one line once trailing

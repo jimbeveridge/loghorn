@@ -20,6 +20,8 @@ type Column struct {
 	Unit       string      `json:"unit"`
 	Visualizer string      `json:"visualizer"`
 	Group      bool        `json:"group,omitempty"` // a group-by column (table view)
+	// Adaptive marks a samples column fill added, not a pinned one.
+	Adaptive bool `json:"adaptive,omitempty"`
 }
 
 // Cell is one value; V is nil for empty, the raw string with Bad set when the
@@ -59,6 +61,9 @@ type Result struct {
 	// Resolved is the resolution itself, for the server's own use.
 	Focus    *FocusInfo `json:"focus,omitempty"`
 	Resolved *Resolved  `json:"-"`
+	// FieldCounts is, for a samples query outside Runs, how many matched
+	// records hold each field path.
+	FieldCounts map[string]int `json:"fieldCounts,omitempty"`
 }
 
 // maxExactInt is the largest magnitude a browser number holds exactly.
@@ -103,10 +108,26 @@ func compileFilters(s schema.Schema, fs []Filter) []compiled {
 	return out
 }
 
-// samplesRows fills res's columns and rows from the page of matched records.
-// counts is how many matched records hold each field path, over the whole
-// result (not just the page); it picks the default columns.
-func samplesRows(matched []*record.Record, counts map[string]int, s schema.Schema, q Query, res *Result) {
+// maxColumns is how many columns fill tops the samples view up to.
+const maxColumns = schema.MaxColumns
+
+// constantBatches is how many batches of fill candidates the constant
+// check reads; past them, candidates are taken unchecked.
+const constantBatches = 3
+
+// pickedColumn is one samples column: a pinned path or one fill added.
+type pickedColumn struct {
+	path     string
+	adaptive bool
+}
+
+// constantFunc reports, for each path asked, whether every matched record
+// holds the same value there.
+type constantFunc func(paths []string) (map[string]bool, error)
+
+// legacyColumns are a Runs query's samples columns: the query's own, or
+// with none, those inferred from counts, with no pins dropped and no fill.
+func legacyColumns(counts map[string]int, s schema.Schema, q Query) []pickedColumn {
 	paths := q.Columns
 	if len(paths) == 0 {
 		paths = intervalColumns(counts, s)
@@ -116,9 +137,104 @@ func samplesRows(matched []*record.Record, counts map[string]int, s schema.Schem
 		// schema's own default columns, or the table loses its headings.
 		paths = s.Columns
 	}
-	res.Columns = []Column{}
-	fields := make([]schema.Field, len(paths))
+	return asPicked(paths, false)
+}
+
+func asPicked(paths []string, adaptive bool) []pickedColumn {
+	out := make([]pickedColumn, len(paths))
 	for i, p := range paths {
+		out[i] = pickedColumn{p, adaptive}
+	}
+	return out
+}
+
+// samplesColumns picks the samples view's columns from counts, how many of
+// the matched records hold each field path: the pins (q.Columns) some
+// matched record holds, in order and never cut by the limit; then, when
+// q.FillOn() or no pin is held, fill's picks from schema.FillRanking until
+// maxColumns are shown. Fill skips pinned and hidden (q.Hide) paths, and a
+// non-basic field every matched record holds with one value (constant),
+// unless that would leave no column at all.
+// When nothing matched, the pins as given, or the schema's own default
+// columns without any, so the table keeps its headings.
+func samplesColumns(counts map[string]int, matched int, s schema.Schema, q Query, constant constantFunc) ([]pickedColumn, error) {
+	if matched == 0 || len(counts) == 0 {
+		if len(q.Columns) > 0 {
+			return asPicked(q.Columns, false), nil
+		}
+		return asPicked(s.Columns, false), nil
+	}
+	var cols []pickedColumn
+	skip := map[string]bool{}
+	for _, p := range q.Columns {
+		skip[p] = true
+		if counts[p] > 0 {
+			cols = append(cols, pickedColumn{p, false})
+		}
+	}
+	if !q.FillOn() && len(cols) > 0 {
+		return cols, nil
+	}
+	for _, p := range q.Hide {
+		skip[p] = true
+	}
+	var cands []schema.FillCandidate
+	for _, c := range schema.FillRanking(s.Source, intervalFields(counts, s), matched) {
+		if !skip[c.Path] {
+			cands = append(cands, c)
+		}
+	}
+	// Only a non-basic field every matched record holds can be constant; one
+	// record proves nothing (every field would be).
+	check := func(c schema.FillCandidate) bool { return matched > 1 && !c.Basic && counts[c.Path] == matched }
+	isConst := map[string]bool{}
+	checked := map[string]bool{}
+	batches := 0
+	var skipped []string
+	for i := 0; i < len(cands) && len(cols) < maxColumns; {
+		c := cands[i]
+		if check(c) && !checked[c.Path] && batches < constantBatches {
+			// The next unchecked candidates, enough to fill the remaining
+			// columns with a few to spare.
+			var batch []string
+			for _, d := range cands[i:] {
+				if len(batch) == maxColumns-len(cols)+4 {
+					break
+				}
+				if check(d) && !checked[d.Path] {
+					batch = append(batch, d.Path)
+				}
+			}
+			got, err := constant(batch)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range batch {
+				checked[p], isConst[p] = true, got[p]
+			}
+			batches++
+			continue
+		}
+		if isConst[c.Path] {
+			skipped = append(skipped, c.Path)
+		} else {
+			cols = append(cols, pickedColumn{c.Path, true})
+		}
+		i++
+	}
+	if len(cols) == 0 {
+		// Every candidate was constant: show them rather than no columns.
+		cols = asPicked(skipped[:min(len(skipped), maxColumns)], true)
+	}
+	return cols, nil
+}
+
+// samplesRows fills res's columns and rows from the page of matched records.
+func samplesRows(matched []*record.Record, picked []pickedColumn, s schema.Schema, res *Result) {
+	res.Columns = []Column{}
+	fields := make([]schema.Field, len(picked))
+	for i, pc := range picked {
+		p := pc.path
 		f, ok := s.Field(p)
 		if !ok {
 			f = schema.Field{Path: p, Type: schema.TString, Visualizer: schema.DefaultVisualizer(p, schema.TString)}
@@ -128,7 +244,7 @@ func samplesRows(matched []*record.Record, counts map[string]int, s schema.Schem
 		if label == "" {
 			label = p
 		}
-		res.Columns = append(res.Columns, Column{Path: p, Label: label, Type: f.Type, Unit: f.Unit, Visualizer: f.Visualizer})
+		res.Columns = append(res.Columns, Column{Path: p, Label: label, Type: f.Type, Unit: f.Unit, Visualizer: f.Visualizer, Adaptive: pc.adaptive})
 	}
 	res.Rows = make([]Row, 0, len(matched))
 	for _, r := range matched {
@@ -149,17 +265,22 @@ func samplesRows(matched []*record.Record, counts map[string]int, s schema.Schem
 }
 
 // intervalColumns is the default column list inferred from the matched
-// records: each schema field's Count becomes counts[path], the number of
-// matched records holding it, and fields with none are dropped. Types come
-// from s.
+// records (intervalFields). Types come from s.
 func intervalColumns(counts map[string]int, s schema.Schema) []string {
+	return schema.DefaultColumns(s.Source, intervalFields(counts, s))
+}
+
+// intervalFields is s's fields as the matched records hold them: each
+// field's Count becomes counts[path], the number of matched records holding
+// it, and fields with none are dropped.
+func intervalFields(counts map[string]int, s schema.Schema) []schema.Field {
 	fs := make([]schema.Field, 0, len(s.Fields))
 	for _, f := range s.Fields {
 		if f.Count = counts[f.Path]; f.Count > 0 {
 			fs = append(fs, f)
 		}
 	}
-	return schema.DefaultColumns(s.Source, fs)
+	return fs
 }
 
 // cell encodes a record value for the browser.

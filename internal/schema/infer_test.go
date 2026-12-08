@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -274,5 +275,92 @@ func TestInferMultilineStrings(t *testing.T) {
 	}
 	if v := vis("db.statement"); v != VSQL {
 		t.Errorf("db.statement=%s", v)
+	}
+}
+
+func fillPaths(cs []FillCandidate) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+// A non-basic field is a fill candidate only when at least half of the
+// matched records hold it; the lead fields are basic and always kept.
+func TestFillRankingHalfRule(t *testing.T) {
+	fs := []Field{
+		{Path: "timestamp", Type: TString, Count: 10}, {Path: "name", Type: TString, Count: 10},
+		{Path: "duration_ms", Type: TString, Count: 10}, {Path: "a", Type: TString, Count: 6},
+		{Path: "b", Type: TString, Count: 4},
+	}
+	got := FillRanking("otel", fs, 10)
+	paths := fillPaths(got)
+	if !slices.Contains(paths, "a") || slices.Contains(paths, "b") {
+		t.Fatalf("paths = %v, want a and not b", paths)
+	}
+	for _, c := range got {
+		basic := c.Path == "timestamp" || c.Path == "name" || c.Path == "duration_ms"
+		if c.Basic != basic {
+			t.Errorf("%s Basic = %v, want %v", c.Path, c.Basic, basic)
+		}
+	}
+}
+
+// A basic field is exempt from the half rule.
+func TestFillRankingBasicExempt(t *testing.T) {
+	fs := []Field{{Path: "timestamp", Type: TString, Count: 10}, {Path: "severity", Type: TString, Count: 1}}
+	got := FillRanking("log", fs, 10)
+	for _, c := range got {
+		if c.Path == "severity" {
+			if !c.Basic {
+				t.Errorf("severity not Basic")
+			}
+			return
+		}
+	}
+	t.Fatalf("severity dropped: %v", fillPaths(got))
+}
+
+// With every field in every matched record, the ranking starts with
+// exactly DefaultColumns' picks: the two share their ordering.
+func TestFillRankingOrderMatchesDefault(t *testing.T) {
+	all := func(fs []Field) []Field {
+		out := make([]Field, len(fs))
+		for i, f := range fs {
+			f.Count = 100
+			out[i] = f
+		}
+		return out
+	}
+	str := func(ps ...string) []Field {
+		var fs []Field
+		for _, p := range ps {
+			fs = append(fs, Field{Path: p, Type: TString})
+		}
+		return fs
+	}
+	cases := []struct {
+		src string
+		fs  []Field
+	}{
+		{"", append(str("timestamp", "severity", "message", "otel.resource.host.name", "loghorn.run.id", "latency", "span_id", "duration_ms",
+			"otel.attributes.z", "otel.attributes.a.b", "otel.attributes.c", "otel.attributes.d", "otel.attributes.e", "otel.attributes.f"),
+			Field{Path: "otel.attributes.hidden", Type: TString, Hidden: true}, Field{Path: "otel.attributes.obj", Type: TJSON})},
+		{"", str("timestamp", "message", "otel.attributes.x", "a", "b", "c", "d", "e", "f")},
+		{"otel", str("timestamp", "name", "duration_ms", "severity", "span_id", "trace_id")},
+		{"otel", str("timestamp", "name", "duration_ms", "severity", "trace_id", "parent_span_id",
+			"kind", "span_id", "end", "otel.resource.host.name", "otel.scope.name",
+			"db.system.name", "db.query.text", "db.namespace", "db.operation.name", "db.collection.name", "db.response.returned_rows", "attributes.name")},
+		{"", str("timestamp", "severity", "message", "labels.schema", "f00", "f01", "f02", "f03", "f04", "f05", "f06", "f07", "f08", "f09")},
+	}
+	for i, c := range cases {
+		fs := all(c.fs)
+		want := DefaultColumns(c.src, fs)
+		got := fillPaths(FillRanking(c.src, fs, 100))
+		n := min(len(want), maxDefaultColumns)
+		if len(got) < n || !reflect.DeepEqual(got[:n], want[:n]) {
+			t.Errorf("case %d: ranking %v\nwant prefix %v", i, got, want[:n])
+		}
 	}
 }

@@ -69,9 +69,19 @@ type Query struct {
 	Range   Range    `json:"range" toml:"range"`
 	Filters []Filter `json:"filters" toml:"filters"`
 	Search  string   `json:"search" toml:"search"`
+	// Columns are the samples view's pinned columns, shown in this order
+	// when some matched record holds them (a pin no matched record holds is
+	// dropped).
 	Columns []string `json:"columns" toml:"columns"`
-	Sort    Sort     `json:"sort" toml:"sort"`
-	Limit   int      `json:"limit" toml:"limit"`
+	// Hide lists paths fill never adds; a pinned path in it is still shown.
+	Hide []string `json:"hide,omitempty" toml:"hide,omitempty"`
+	// Fill adds columns inferred from the matched records after the pins,
+	// up to the column limit. nil means on when Columns is empty and off
+	// otherwise (FillOn), so links and favorites saved before it keep
+	// their columns.
+	Fill  *bool `json:"fill,omitempty" toml:"fill,omitempty"`
+	Sort  Sort  `json:"sort" toml:"sort"`
+	Limit int   `json:"limit" toml:"limit"`
 	// Offset skips that many sorted rows of a samples query, for the page's
 	// "load more". It is not saved with a favorite.
 	Offset int `json:"offset,omitempty" toml:"-"`
@@ -134,6 +144,15 @@ func (q *Query) UnmarshalJSON(b []byte) error {
 		}
 	}
 	return nil
+}
+
+// FillOn reports whether fill adds columns: Fill when set, otherwise on
+// exactly when no column is pinned.
+func (q Query) FillOn() bool {
+	if q.Fill != nil {
+		return *q.Fill
+	}
+	return len(q.Columns) == 0
 }
 
 // Charts are the graph styles the page can draw.

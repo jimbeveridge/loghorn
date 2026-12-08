@@ -1,0 +1,128 @@
+// columns.js is the page's column model as pure functions: which columns are
+// pinned, which the interval adds, and whether the table still matches the
+// favorite it was opened from. No DOM and no globals, so node can test it.
+
+export const DEFAULT_FAV = { otel: "all_spans", log: "all_logs" };
+
+// MODIFIED_KEYS are the query keys whose change marks a favorite modified.
+// Range, focus and app are not among them.
+export const MODIFIED_KEYS = [
+  "filters", "search", "sort", "view", "groupBy", "aggregates", "bucket",
+  "plot", "order", "chart", "top", "limit", "columns", "hide", "fill",
+];
+
+// fillOn reports whether the interval adds columns: an explicit fill wins,
+// else it is on exactly when nothing is pinned.
+export function fillOn(q) {
+  if (q && typeof q.fill === "boolean") return q.fill;
+  return !(q && Array.isArray(q.columns) && q.columns.length);
+}
+
+// stableAdaptive orders the adaptive columns so those already shown keep
+// their place and new ones come last.
+export function stableAdaptive(prevAdaptive, nextAdaptive) {
+  const next = new Set(nextAdaptive);
+  const kept = prevAdaptive.filter((p) => next.has(p));
+  const keptSet = new Set(kept);
+  return kept.concat(nextAdaptive.filter((p) => !keptSet.has(p)));
+}
+
+// pinAt moves or adds path as a pin at display index toIndex among the
+// shown non-path columns. Pins that are absent from the results keep their
+// relative place.
+export function pinAt(pinned, shownPinned, path, toIndex) {
+  const rest = pinned.filter((p) => p !== path);
+  const shownRest = shownPinned.filter((p) => p !== path);
+  let at;
+  if (toIndex < shownRest.length) {
+    at = rest.indexOf(shownRest[toIndex]);
+  } else if (shownRest.length) {
+    at = rest.indexOf(shownRest[shownRest.length - 1]) + 1;
+  } else {
+    at = rest.length;
+  }
+  rest.splice(at, 0, path);
+  return rest;
+}
+
+// removeColumn unpins path and hides it, so the interval does not bring it
+// back.
+export function removeColumn({ columns, hide }, path) {
+  const h = (hide || []).filter((p) => p !== path);
+  return { columns: (columns || []).filter((p) => p !== path), hide: [path].concat(h) };
+}
+
+// unhide drops path from hide, for pinning a hidden path.
+export function unhide(hide, path) {
+  return (hide || []).filter((p) => p !== path);
+}
+
+// liveFrom maps a retired From to what it now reads as (mirrors app.js).
+function liveFrom(from) {
+  return from === "this-run" ? "all" : from;
+}
+
+// normalizeFav is what opening a favorite applies to its query: a stored
+// favorite comes from Go, whose zero values (an empty sort field, the
+// default range) arrive as real values. onShow carries the view and range
+// on show.
+export function normalizeFav(favQuery, onShow) {
+  const q = JSON.parse(JSON.stringify(favQuery || {}));
+  if (!q.view) q.view = onShow.view;
+  if (!q.sort || !q.sort.field) delete q.sort;
+  const r = q.range || {};
+  if (liveFrom(r.from || "all") === "all" && (r.to || "now") === "now") {
+    q.range = JSON.parse(JSON.stringify(onShow.range));
+  }
+  q.fill = fillOn(q);
+  q.hide = Array.isArray(q.hide) ? q.hide : [];
+  return q;
+}
+
+// stable stringifies with sorted keys so equal objects compare equal.
+function stable(v) {
+  if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
+  if (v && typeof v === "object") {
+    return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
+  }
+  return JSON.stringify(v);
+}
+
+// canon reduces a query to the modified keys with applyQuery's defaults.
+function canon(q, d) {
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const op = (v) => (v && typeof v === "object" && v.op ? v : { op: "count" });
+  const sort = q.sort && typeof q.sort === "object" && q.sort.field ? { field: q.sort.field, desc: !!q.sort.desc } : { field: "" };
+  return {
+    filters: arr(q.filters),
+    search: typeof q.search === "string" ? q.search : "",
+    sort,
+    view: q.view || d.view,
+    groupBy: arr(q.groupBy),
+    aggregates: arr(q.aggregates),
+    bucket: typeof q.bucket === "string" && q.bucket ? q.bucket : "auto",
+    plot: op(q.plot),
+    order: op(q.order),
+    chart: q.chart || "line",
+    top: Number.isInteger(q.top) && q.top > 0 ? q.top : d.DEFAULT_TOP,
+    limit: Number.isInteger(q.limit) && q.limit > 0 ? q.limit : 0,
+    columns: arr(q.columns),
+    hide: arr(q.hide),
+    fill: fillOn(q),
+  };
+}
+
+// isModified reports whether state differs from the favorite's query once
+// both are normalized the same way. defaults is
+// { DEFAULT_FROM, DEFAULT_TOP, view, range }.
+export function isModified(state, favQuery, defaults) {
+  const fav = normalizeFav(favQuery, { view: defaults.view, range: defaults.range });
+  const a = canon(state, defaults);
+  const b = canon(fav, defaults);
+  return MODIFIED_KEYS.some((k) => stable(a[k]) !== stable(b[k]));
+}
+
+// stateKey names the localStorage entry remembering a mode's last query.
+export function stateKey(app, source) {
+  return "loghorn.state." + (app || "default") + "." + source;
+}

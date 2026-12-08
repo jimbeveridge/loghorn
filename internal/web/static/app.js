@@ -6,8 +6,9 @@ import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
 import { copyButton, copyTableBar } from "./copy.js";
+import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, stableAdaptive, stateKey, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
-import { back as navBack, initNav, navState, runsCrumb } from "./nav.js";
+import { back as navBack, currentCrumbs, goTo as navGoTo, initNav, navState, runsCrumb } from "./nav.js";
 import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadRuns, loadWorkspaces, noteSince, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,7 @@ export const state = {
   filters: [],
   search: "",
   columns: [],
+  hide: [], // paths the interval never adds (a removed column)
   sort: { field: "", desc: true },
   limit: 0,
   view: "samples",
@@ -61,7 +63,10 @@ const stackable = (plot) => !plot || plot.op === "count" || plot.op === "sum";
 let session = null;
 let favs = []; // last /api/favorites answer: the favorites of the mode and app, counted, in server order
 let apps = []; // [{key, count}] of every app in the interval
-let openFav = null; // {scope, app, id} of the favorite open now; app is "" for a global one
+// openFav is the favorite the state was opened from: {scope, app, id, view};
+// app is "" for a global one, and view is the view on show when it opened
+// (a favorite naming no view keeps it, so "modified" compares against it).
+let openFav = null;
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
 const ALL_APPS = "*";
@@ -404,10 +409,21 @@ function schemaURL(source) {
 // favParam is the &fav= URL parameter of the open favorite: global:<id>,
 // app:<id> for the selected app, or under All app:<app>:<id>.
 function favParam() {
+  const v = favValue();
+  return v ? "&fav=" + encodeURIComponent(v) : "";
+}
+
+// favValue is favParam's value, "" when no favorite is open.
+function favValue() {
   if (!openFav) return "";
-  let v = openFav.scope + ":" + openFav.id;
-  if (openFav.scope === "app" && state.app === ALL_APPS) v = "app:" + openFav.app + ":" + openFav.id;
-  return "&fav=" + encodeURIComponent(v);
+  if (openFav.scope === "app" && state.app === ALL_APPS) return "app:" + openFav.app + ":" + openFav.id;
+  return openFav.scope + ":" + openFav.id;
+}
+
+// withView stamps ref (a parsed fav=) with the view on show, the view a
+// favorite naming none opened in (see openFav); null stays null.
+function withView(ref) {
+  return ref ? Object.assign(ref, { view: state.view }) : null;
 }
 
 // parseFav reads a fav= URL value. An app's key may contain ":", an id
@@ -426,16 +442,74 @@ function parseFav(v) {
   return { scope, app: i === j ? state.app : v.slice(i + 1, j), id };
 }
 
-function saveURL() {
+// stateQ is the q URL parameter of the state, as saveURL writes it.
+function stateQ() {
   // Columns are written as they are: empty means "inferred over the
   // interval".
   const full = Object.assign({}, state);
   // A missing source means otel (Spans), so only log and runs are written.
   if (full.source === "otel") delete full.source;
   if (!full.app) delete full.app;
-  const q = "?q=" + encodeURIComponent(JSON.stringify(full)) + focusParams() + favParam() + traceURLParams() + aggURLParams();
+  return JSON.stringify(full);
+}
+
+function saveURL() {
+  const q = "?q=" + encodeURIComponent(stateQ()) + focusParams() + favParam() + traceURLParams() + aggURLParams();
   // history.state marks an entry the trace or aggregate view pushed; keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
+  rememberState();
+}
+
+// ---- remembered state ----
+
+// restoredFav is the favorite a restoreState named, until the next list
+// load checks that it is still listed (a deleted one closes; the query
+// stays).
+let restoredFav = null;
+
+// rememberState writes the state under stateKey(app, mode), so that the
+// next load, mode or app switch can restore it (restoreState). Runs mode
+// keeps none, and nothing is written before the app is chosen or while
+// openDefault is replacing the state.
+function rememberState() {
+  if (!state.app || state.source === "runs" || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
+  try {
+    localStorage.setItem(stateKey(state.app, state.source), JSON.stringify({ q: stateQ(), fav: favValue() }));
+  } catch {
+    // remembered state is a per-browser convenience only
+  }
+}
+
+// readState reads the remembered state of app and source: {q, fav}, or
+// null when there is none or it is unreadable (no banner: the default
+// opens instead).
+function readState(app, source) {
+  try {
+    const e = JSON.parse(localStorage.getItem(stateKey(app, source)) || "null");
+    const q = e && (typeof e.q === "string" ? JSON.parse(e.q) : e.q);
+    if (!q || typeof q !== "object" || Array.isArray(q)) return null;
+    return { q, fav: typeof e.fav === "string" ? e.fav : "" };
+  } catch {
+    return null;
+  }
+}
+
+// restoreState applies the state remembered for app (the selected one) and
+// source through switchMode, so a newer selection drops its loads. It
+// resolves false when nothing readable is remembered (nothing changed), else
+// true once the query ran or a newer selection took over.
+async function restoreState(app, source) {
+  if (!app || source === "runs") return false;
+  const e = readState(app, source);
+  if (!e) return false;
+  const loaded = switchMode(source, Object.assign({}, e.q, { source }));
+  openFav = withView(parseFav(e.fav));
+  restoredFav = openFav;
+  renderFavList();
+  if (!(await loaded)) return true; // a newer selection took over
+  rebuildExplore();
+  await runQuery();
+  return true;
 }
 
 // liveFrom maps a retired From to what it now reads as: this-run (gone with
@@ -461,6 +535,8 @@ function applyQuery(q) {
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
   state.filters = Array.isArray(q.filters) ? q.filters : [];
   state.columns = Array.isArray(q.columns) ? q.columns : [];
+  state.hide = Array.isArray(q.hide) ? q.hide : [];
+  if (typeof q.fill !== "boolean") delete state.fill; // unset: on exactly when nothing is pinned
   state.view = VIEWS.includes(q.view) ? q.view : "samples";
   if (state.view === "heatmap" && state.source !== "otel") state.view = "samples"; // logs have no durations
   state.groupBy = Array.isArray(q.groupBy) ? q.groupBy : [];
@@ -474,6 +550,10 @@ function applyQuery(q) {
   delete state.offset; // a batch offset is never part of a saved query
 }
 
+// urlHadQuery is whether the page loaded with a q: the URL's state wins over
+// the remembered one (see start).
+let urlHadQuery = false;
+
 // loadURL reads the query (q), the open favorite and the focus from the
 // page URL. A top-level app= (the URL ui and locate open, which has no q)
 // names the app when q names none.
@@ -481,10 +561,11 @@ function loadURL() {
   const p = new URLSearchParams(location.search);
   urlFocus = focusFromParams(p);
   const raw = p.get("q");
+  urlHadQuery = !!raw;
   if (raw) {
     try {
       applyQuery(JSON.parse(raw));
-      openFav = parseFav(p.get("fav"));
+      openFav = withView(parseFav(p.get("fav")));
     } catch {
       showError("ignoring an unreadable query in the URL");
     }
@@ -1088,6 +1169,14 @@ async function loadLists() {
   if (mine !== listsSeq || w === null || r === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
+  // A remembered favorite since deleted closes; its query stays.
+  if (restoredFav) {
+    if (restoredFav === openFav && !curFav()) {
+      openFav = null;
+      saveURL();
+    }
+    restoredFav = null;
+  }
   // With no focus the server applied its default, the most recently active
   // workspace; the page now names it. A result already drawn for the
   // default belongs to the adopted focus too.
@@ -1315,8 +1404,9 @@ function renderFavList() {
   const list = shown.filter(fits);
   const npin = list.filter((f) => f.pin).length;
   const out = list.map((f, i) => favRow(f, npin > 0 && i === npin));
-  const sel = openFav && favs.find((f) => sameFav(f, openFav));
+  const sel = curFav();
   if (sel && !sel.hidden && !list.includes(sel)) out.unshift(favRow(sel, false));
+  syncFavHead();
   $("fav-list").replaceChildren(...out);
   $("fav-none").hidden = out.length > 0 || !needle;
   const hb = $("fav-hidden");
@@ -1422,34 +1512,52 @@ async function deleteFav(f, confirmIt) {
   await favWrite(f.builtin ? "resetting the favorite" : "deleting the favorite", "DELETE", f);
 }
 
-// openFavorite applies f's query: its mode, range, filters and saved
-// columns (else the columns follow the interval). The view stays unless f
-// names one. Under All an app favorite switches to its app.
+// closeViews closes an open trace or aggregate view through nav and
+// resolves once it has gone (its popstate ran), so a new history entry
+// lands on the results' entry, not on the view's.
+function closeViews() {
+  if (!document.body.classList.contains("in-view")) return Promise.resolve();
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, 1000); // goTo refused (a go is on its way): don't hang
+    window.addEventListener("popstate", () => {
+      clearTimeout(t);
+      setTimeout(resolve, 0); // after the views' own popstate handlers
+    }, { once: true });
+    navGoTo(-1);
+  });
+}
+
+// openFavorite applies f's query: its mode, range, filters, columns, hide
+// and fill. The view stays unless f names one. Under All an app favorite
+// switches to its app. Opening is a history step (push), so Back returns
+// to the state before; Revert and the default on load open in place.
 //
-// A stored favorite comes from Go, whose zero values (an empty sort field,
-// the default range) arrive as real values, and applyQuery takes them
-// literally. Treat each default here as unset before applying.
-async function openFavorite(f) {
-  const q = JSON.parse(JSON.stringify(f.query || {}));
-  const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range) };
-  if (!q.view) q.view = state.view;
-  if (!q.sort || !q.sort.field) delete q.sort; // no sort field: the default order, newest first
-  // A favorite on the default range (every built-in) opens in the range on
-  // show, so the table matches the count the user just read; only a saved
-  // range of its own replaces it.
-  const r = q.range || {};
-  if (liveFrom(r.from || DEFAULT_FROM) === DEFAULT_FROM && (r.to || "now") === "now") q.range = JSON.parse(prev.range);
+// normalizeFav (columns.js) treats Go's zero values (an empty sort field,
+// the default range) as unset; isModified compares through the same
+// normalization, so a favorite just opened never reads as modified.
+async function openFavorite(f, { push = true } = {}) {
+  defaultSeq++; // a Reset still waiting for its list must not replace this favorite
+  // Runs mode's entries carry its runs crumb (nav.js), which a pushed entry
+  // would lose: a Runs favorite opens in place.
+  if (push && state.source !== "runs") {
+    await closeViews();
+    if (document.body.classList.contains("in-view")) return; // the view didn't close: don't push over it
+    history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
+  }
+  const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: state.view };
+  // An app favorite under All switches to its app: All's state is kept
+  // under All's key first, the favorite then becomes the app's.
+  if (f.scope === "app" && f.app && prev.app === ALL_APPS) rememberState();
+  const q = normalizeFav(f.query, { view: state.view, range: state.range });
   applyQuery(q);
-  state.columns = Array.isArray(q.columns) ? q.columns : [];
   state.app = prev.app;
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
     state.app = f.app;
     storeApp(f.app);
     syncReadOnly();
   }
-  openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id };
+  openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id, view: prev.view };
   closeColumnMenu();
-  hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
   syncBar();
@@ -1460,27 +1568,86 @@ async function openFavorite(f) {
   runQuery();
 }
 
-// setMode switches between Spans, Logs and Runs: the open favorite closes
-// and the query runs over every record of the new mode. Entering Runs from
-// another mode adds a history entry with a runs crumb (nav.js), so Back
-// returns to that mode and its query.
+let defaultSeq = 0;
+// pendingDefault is the defaultSeq of an openDefault still waiting for its
+// list: until its favorite applies, the state is a placeholder and
+// rememberState writes nothing.
+let pendingDefault = 0;
+
+// openDefault opens the default built-in of source (All spans, All logs)
+// once the favorites list is in, in place unless push. With no such
+// built-in listed it falls back to an empty query with fill on. It returns
+// false when a newer load or open superseded it.
+async function openDefault(source, { push = false } = {}) {
+  const mine = ++defaultSeq;
+  pendingDefault = mine;
+  try {
+    return await openDefaultIn(source, push, mine);
+  } finally {
+    // However this call ends (superseded, failed, done), the state is no
+    // longer its placeholder.
+    if (pendingDefault === mine) pendingDefault = 0;
+  }
+}
+
+// openDefaultIn is openDefault's body; mine is its defaultSeq.
+async function openDefaultIn(source, push, mine) {
+  if (source !== state.source) enterMode(source); // the list is per mode
+  if (!(await loadLists()) || mine !== defaultSeq) return false;
+  const f = favs.find((x) => x.builtin && x.id === DEFAULT_FAV[source]);
+  if (f) {
+    await openFavorite(f, { push });
+    return true;
+  }
+  if (push && state.source !== "runs") {
+    await closeViews();
+    if (document.body.classList.contains("in-view") || mine !== defaultSeq) return false;
+    history.pushState(null, "", location.search);
+  }
+  pendingDefault = 0;
+  state.source = source;
+  resetQueryParts(); // no columns and fill unset: fill on
+  openFav = null;
+  closeColumnMenu();
+  tempWidths = {};
+  clearExplore();
+  syncBar();
+  syncView();
+  renderFavList();
+  if (!(await loadSchema())) return false;
+  rebuildExplore();
+  runQuery();
+  return true;
+}
+
+// setMode switches between Spans, Logs and Runs. Spans and Logs keep their
+// state per app (rememberState): the new mode's remembered state returns,
+// or its default built-in opens. Entering Runs from another mode adds a
+// history entry with a runs crumb (nav.js), so Back returns to that mode
+// and its query; Runs itself starts from every run.
 async function setMode(src) {
   if (src === state.source || !SOURCES.includes(src)) return;
+  rememberState();
   if (src === "runs") {
     const crumb = { kind: "runs", from: state.source, q: new URLSearchParams(location.search).get("q") };
     history.pushState(navState(crumb, true), "", location.search);
   } else if (state.source === "runs") {
     history.replaceState(null, "", location.search); // the runs crumb goes with the mode
   }
+  if (src !== "runs") {
+    if (await restoreState(state.app, src)) return;
+    enterMode(src);
+    await openDefault(src);
+    return;
+  }
   if (!(await switchMode(src))) return; // a newer selection took over
   rebuildExplore();
   runQuery();
 }
 
-// switchMode is setMode's change of mode up to the schema load, with q (a
-// query to apply) or else an empty query. It returns false when a newer
-// selection superseded the load.
-function switchMode(src, q) {
+// enterMode is the page's change of mode before any load: src with q (a
+// query to apply) or else an empty query, and no favorite open.
+function enterMode(src, q) {
   const app = state.app;
   if (q) {
     applyQuery(q);
@@ -1494,11 +1661,18 @@ function switchMode(src, q) {
   $("no-records").hidden = true;
   if (state.view === "heatmap" && state.source !== "otel") state.view = "samples"; // only spans have durations
   closeColumnMenu();
-  hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
   syncBar();
   syncView();
+}
+
+// switchMode is enterMode plus the list and schema loads. It returns false
+// when a newer selection superseded the schema load; a default still
+// waiting for its list (openDefault) is superseded too.
+function switchMode(src, q) {
+  defaultSeq++;
+  enterMode(src, q);
   reloadLists();
   return loadSchema();
 }
@@ -1515,9 +1689,11 @@ function chooseMode(src) {
 }
 
 // followURL follows Back or Forward to an entry in another mode (Runs and
-// the mode it was entered from, or the run picked there): the URL's query,
-// favorite and focus replace the page's. Within a mode the trace and
-// aggregate views follow the URL themselves.
+// the mode it was entered from, or the run picked there), or to an entry
+// of this mode with another query or favorite (a favorite opened): the
+// URL's query, favorite and focus replace the page's. An entry with a
+// view's crumbs (a trace, an aggregate) is left to those views: they
+// follow the URL themselves, so Back from a trace closes the trace first.
 async function followURL() {
   const p = new URLSearchParams(location.search);
   let q = {};
@@ -1527,10 +1703,21 @@ async function followURL() {
     // an unreadable q reads as Spans
   }
   const src = SOURCES.includes(q.source) ? q.source : "otel";
-  if (src === state.source) return;
+  if (src === state.source) {
+    if (currentCrumbs().length) return;
+    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue()) return;
+  }
+  // An entry of another app (Back past an app favorite opened under All)
+  // returns to that app, so its query is not remembered under this one.
+  if (typeof q.app === "string" && q.app && q.app !== state.app) {
+    state.app = q.app;
+    storeApp(q.app);
+    syncReadOnly();
+    syncFocusApp();
+  }
   setFocusFromURL(state.app, focusFromParams(p));
   if (!(await switchMode(src, Object.assign({}, q, { source: src })))) return;
-  openFav = parseFav(p.get("fav"));
+  openFav = withView(parseFav(p.get("fav")));
   renderFavList();
   rebuildExplore();
   runQuery();
@@ -1592,16 +1779,26 @@ function syncFilterWorkspace() {
     .map((fc) => fc + (ws[fc] === null ? " is empty" : " = " + ws[fc])).join(", ");
 }
 
-// setApp switches the app and remembers it in this browser. The query stays;
-// an open app favorite closes, since it belongs to the previous app.
+// setApp switches the app and remembers it in this browser. In Spans and
+// Logs the state is kept per app (rememberState): the old app's is kept,
+// the new app's returns, or the mode's default built-in opens. In Runs the
+// query stays; an open app favorite closes, since it belongs to the
+// previous app.
 async function setApp(app) {
   if (app === state.app) return;
+  rememberState();
   state.app = app;
   storeApp(app);
   syncReadOnly();
+  if (state.source !== "runs") {
+    if (await restoreState(app, state.source)) return;
+    enterMode(state.source);
+    await openDefault(state.source);
+    return;
+  }
+  defaultSeq++;
   if (openFav && openFav.scope === "app") openFav = null;
   closeColumnMenu();
-  hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
   reloadLists();
@@ -1613,6 +1810,8 @@ async function setApp(app) {
 // resetQueryParts clears the parts of the query that belong to one kind.
 function resetQueryParts() {
   state.columns = [];
+  state.hide = [];
+  delete state.fill;
   state.filters = [];
   state.sort = { field: "", desc: true };
   state.groupBy = [];
@@ -1851,8 +2050,42 @@ function renderGraph(result) {
   $("summary").textContent = foot;
 }
 
+// lastAdaptive is the adaptive column paths of the previous Samples result,
+// in the order shown: a new result keeps them in that order and adds new
+// ones last, so columns do not jump when the range changes.
+let lastAdaptive = [];
+
+// orderAdaptive reorders result's adaptive columns (and their cells) in the
+// slots they already occupy; the pinned columns stay where they are.
+function orderAdaptive(result) {
+  if (!Array.isArray(result.columns)) return;
+  const slots = [];
+  result.columns.forEach((c, i) => {
+    if (c.adaptive) slots.push(i);
+  });
+  if (!slots.length) return;
+  const order = stableAdaptive(lastAdaptive, slots.map((i) => result.columns[i].path));
+  lastAdaptive = order;
+  const at = new Map(slots.map((i) => [result.columns[i].path, i]));
+  const from = order.map((p) => at.get(p));
+  const cols = result.columns.slice();
+  slots.forEach((slot, k) => {
+    cols[slot] = result.columns[from[k]];
+  });
+  const move = (arr) => {
+    const out = arr.slice();
+    slots.forEach((slot, k) => {
+      out[slot] = arr[from[k]];
+    });
+    return out;
+  };
+  result.columns = cols;
+  for (const row of result.rows || []) if (Array.isArray(row.cells)) row.cells = move(row.cells);
+}
+
 export function render(result) {
   takePick(result);
+  orderAdaptive(result);
   lastResult = result;
   lastResultKey = resultKey();
   const head = $("head");
@@ -1864,6 +2097,7 @@ export function render(result) {
   appendRows(result.rows, result.columns);
   renderSamplesFooter(result);
   renderColumnNames();
+  renderRestore();
   applyWidths();
 }
 
@@ -1962,11 +2196,13 @@ async function loadBatch(next) {
   for (const b of buttons) b.disabled = true;
   try {
     const columns = base.columns.map((c) => c.path);
-    const [body, extra] = withPick(Object.assign(listQuery(), { columns, offset }));
+    const [body, extra] = withPick(Object.assign(listQuery(), { columns, offset, fill: false }));
     const res = await api("POST", "/api/query", body);
     if (q0 !== querySeq || l0 !== listSeq || mine !== moreSeq || lastResult !== base) return;
     res.offset = offset;
     res.pick = extra;
+    const adaptive = new Set(base.columns.filter((c) => c.adaptive).map((c) => c.path));
+    for (const c of res.columns) if (adaptive.has(c.path)) c.adaptive = true;
     render(res);
     $("results").scrollTop = 0;
   } catch (err) {
@@ -2076,7 +2312,8 @@ function icon(name) {
 function headerCell(c, names) {
   const th = el("th");
   th.dataset.path = c.path;
-  th.title = c.path + " : " + c.type;
+  th.title = c.path + " : " + c.type + (c.adaptive ? " (adaptive: added automatically)" : "");
+  if (c.adaptive) th.classList.add("adaptive");
   const inner = el("div", "th-inner");
   const label = breakable(colName(c, names));
   label.classList.add("th-menu");
@@ -2269,13 +2506,27 @@ function startResize(e, th) {
   grip.addEventListener("pointercancel", up);
 }
 
-// renderRestore shows the restore button while the shown columns differ from
-// the schema's default columns.
+// renderRestore shows the restore button while anything is pinned or hidden
+// or Adaptive is off, and keeps the Adaptive checkbox in step with state.
 function renderRestore() {
-  const def = schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns : [];
-  const cols = currentColumns();
-  $("col-restore").hidden = !def.length || (cols.length === def.length && cols.every((p, i) => p === def[i]));
+  $("col-restore").hidden = !state.columns.length && !state.hide.length && fillOn(state);
   $("col-all").hidden = !unshownFields().length;
+  $("col-adaptive").checked = fillOn(state);
+}
+
+// toggleAdaptive turns the interval's added columns on or off. Off pins the
+// adaptive columns on show after the pins, so the table stays as it is.
+function toggleAdaptive() {
+  closeColumnMenu();
+  if ($("col-adaptive").checked) {
+    state.fill = true;
+  } else {
+    const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+    const adaptive = cols.filter((c) => c.adaptive).map((c) => c.path);
+    state.columns = state.columns.concat(adaptive.filter((p) => !state.columns.includes(p)));
+    state.fill = false;
+  }
+  runQuery();
 }
 
 // unshownFields are the schema's fields, not hidden, that are not shown as
@@ -2290,7 +2541,7 @@ function unshownFields() {
 
 // showAllColumns keeps the shown columns in order and adds every other field.
 function showAllColumns() {
-  setColumns([...currentColumns(), ...unshownFields()]);
+  setPins([...currentColumns(), ...unshownFields()], []);
 }
 
 // preOf is a <pre> whose http(s) URLs are links.
@@ -2454,6 +2705,8 @@ async function fillContext(container, sec, body, seq, before, after) {
 let querySeq = 0;
 
 export async function runQuery() {
+  dropClearedFav();
+  syncFavHead();
   saveURL();
   const mine = ++querySeq;
   if (state.view === "heatmap") return runHeatmapQuery(mine);
@@ -2530,20 +2783,56 @@ function currentColumns() {
   return schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns.slice() : [];
 }
 
+// sharePercent is how many of the matched records hold path, as a whole
+// percent ("<1%" for a share under 1%); "" when the result has no counts.
+function sharePercent(path, shown) {
+  const r = lastResult && lastResultKey === resultKey() ? lastResult : null;
+  if (!r || !r.fieldCounts || !r.matched) return "";
+  const n = r.fieldCounts[path];
+  if (n === undefined) return shown ? "" : "0%"; // a basic column is not an attribute: no count
+  if (n <= 0) return "0%";
+  const pct = (n / r.matched) * 100;
+  if (pct < 1) return "<1%";
+  return Math.min(n < r.matched ? 99 : 100, Math.round(pct)) + "%";
+}
+
+// fieldMarks says how the picker shows a field: pinned, adaptive (shown by
+// the interval), hidden (removed), or none.
+function fieldMark(path, cols) {
+  const c = cols.find((x) => x.path === path);
+  if (c) return c.adaptive ? ["auto", "adaptive: added automatically"] : ["pin", "pinned"];
+  if (state.hide.includes(path)) return ["hid", "hidden"];
+  return ["", ""];
+}
+
+// renderColumnNames draws the sidebar's field list: every field by path, A
+// to Z, marked pinned / adaptive / hidden, with its share of the matches. A
+// shown field opens its menu; any other is added as a pin.
 function renderColumnNames() {
   const box = $("colnames");
   box.replaceChildren();
-  const cols = lastResult ? lastResult.columns : [];
-  const names = shortNames(cols.map((c) => c.path));
-  cols.forEach((c, i) => {
-    if (i) box.append(el("span", "sep", " · "));
-    const b = el("button", "colname", colName(c, names));
+  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+  const paths = new Set(cols.map((c) => c.path));
+  for (const f of schemaFields()) paths.add(f.path);
+  for (const p of state.hide) paths.add(p);
+  for (const path of Array.from(paths).sort()) {
+    const c = cols.find((x) => x.path === path);
+    const [mark, tip] = fieldMark(path, cols);
+    const b = el("button", "colname" + (mark ? " col-" + mark : ""));
     b.type = "button";
-    b.title = c.path;
-    b.setAttribute("aria-haspopup", "true");
-    b.addEventListener("click", () => openColumnMenu(c.path, b));
+    b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to add as a column");
+    b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
+    b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
+    b.append(el("span", "col-path", path));
+    b.append(el("span", "col-pct", sharePercent(path, !!c)));
+    if (c) {
+      b.setAttribute("aria-haspopup", "true");
+      b.addEventListener("click", () => openColumnMenu(path, b));
+    } else {
+      b.addEventListener("click", () => addColumn(path));
+    }
     box.append(b);
-  });
+  }
 }
 
 // ---- field picker ----
@@ -3491,7 +3780,6 @@ function drawMetrics() {
 // Clicking a Samples header label or a sidebar column name opens a menu with
 // the column's formatting (saved to the schema), hide, sort and placement.
 
-let hiddenThisQuery = []; // paths hidden in this query, most recent first
 let menuPath = "";
 let menuAnchor = null;
 let labelCommit = null; // saves the menu's label input if it changed
@@ -3506,28 +3794,56 @@ function colInfo(path) {
   return { path, type: (c && c.type) || "string", label: (c && c.label) || "" };
 }
 
-function setColumns(cols) {
+// setPins sets the pinned columns (and optionally the hidden ones) and runs
+// the query. fill is written explicitly: pinning would otherwise turn the
+// unset fill off and drop the adaptive columns the user is looking at.
+function setPins(columns, hide) {
   closeColumnMenu();
-  state.columns = cols;
-  runQuery();
+  if (state.source === "runs") {
+    // Runs has no adaptive columns and no hide: the list is just the columns.
+    state.columns = columns;
+    return runQuery();
+  }
+  const fill = fillOn(state);
+  state.columns = columns;
+  if (hide) state.hide = hide;
+  state.fill = fill;
+  return runQuery();
 }
 
-// hideColumn removes path from this query's columns; the last one stays.
+// pinList is the list pinAt edits: the pins, or in Runs mode the shown columns.
+function pinList() {
+  return state.source === "runs" ? currentColumns() : state.columns;
+}
+
+// shownPinned is the pinned paths the result shows, in display order.
+function shownPinned() {
+  if (state.source === "runs") return currentColumns();
+  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+  return cols.filter((c) => !c.adaptive && state.columns.includes(c.path)).map((c) => c.path);
+}
+
+// hideColumn unpins path and hides it, so the interval does not bring it
+// back; the last shown column stays.
 function hideColumn(path) {
-  const cols = currentColumns().filter((p) => p !== path);
-  if (!cols.length) return;
-  hiddenThisQuery = [path, ...hiddenThisQuery.filter((p) => p !== path)];
-  setColumns(cols);
+  if (currentColumns().filter((p) => p !== path).length < 1) return;
+  if (state.source === "runs") return setPins(currentColumns().filter((p) => p !== path));
+  const r = removeColumn({ columns: state.columns, hide: state.hide }, path);
+  setPins(r.columns, r.hide);
 }
 
-// moveColumnAfter places path (shown or not) immediately right of afterPath.
+// addColumn pins path at the end of the pinned columns and unhides it.
+function addColumn(path) {
+  setPins(pinAt(pinList(), shownPinned(), path, Infinity), unhide(state.hide, path));
+}
+
+// moveColumnAfter places shown column path immediately right of afterPath.
 function moveColumnAfter(path, afterPath) {
   if (path === afterPath) return;
-  const cols = currentColumns().filter((p) => p !== path);
-  const i = cols.indexOf(afterPath);
+  const rest = currentColumns().filter((p) => p !== path);
+  const i = rest.indexOf(afterPath);
   if (i < 0) return;
-  cols.splice(i + 1, 0, path);
-  setColumns(cols);
+  setPins(pinAt(pinList(), shownPinned(), path, i + 1), unhide(state.hide, path));
 }
 
 // columnIcons is the column menu's icon row: hide; move to the start, left,
@@ -3535,7 +3851,9 @@ function moveColumnAfter(path, afterPath) {
 function columnIcons(path, shown) {
   const row = el("div", "menu-icons");
   const i = shown.indexOf(path);
-  const last = shown.length - 1;
+  // A pinned column moves only within the pins: they always come first.
+  const sp = shownPinned();
+  const last = sp.includes(path) ? sp.length - 1 : shown.length - 1;
   const f = fieldByPath(path); // null for a Table-view metric column
   const ro = !!noSaveWhy();
   const add = (content, tip, disabled, onClick) => {
@@ -3642,11 +3960,7 @@ async function copyColumnValues(path, button) {
 // moveColumnTo puts shown column path at index to, then reopens the menu on
 // its new heading so the arrows can be clicked again.
 async function moveColumnTo(path, to) {
-  const cols = currentColumns().filter((p) => p !== path);
-  cols.splice(to, 0, path);
-  closeColumnMenu();
-  state.columns = cols;
-  await runQuery();
+  await setPins(pinAt(pinList(), shownPinned(), path, to), unhide(state.hide, path));
   const label = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"] .th-menu');
   if (label) openColumnMenu(path, label);
 }
@@ -3662,7 +3976,7 @@ function alphabetizeColumns() {
     if (ka !== kb) return ka < kb ? -1 : 1;
     return a < b ? -1 : a > b ? 1 : 0;
   });
-  setColumns(cols);
+  setPins(cols);
 }
 
 function closeColumnMenu() {
@@ -3803,32 +4117,39 @@ function sortBy(path, desc) {
 }
 
 // openColumnSubmenu lists fields to add, and the other shown columns to move,
-// right of path: those hidden in this query first under Add.
+// right of path: Add lists the fields not shown, A to Z (hidden ones marked).
 function openColumnSubmenu(path, anchorEl) {
   const sub = $("col-sub");
   sub.replaceChildren();
   const shown = currentColumns();
-  const add = hiddenThisQuery.filter((p) => !shown.includes(p));
+  const add = [];
   for (const f of schemaFields()) {
     if (!shown.includes(f.path) && !add.includes(f.path)) add.push(f.path);
   }
-  const list = (title, paths, empty) => {
+  for (const p of state.hide) if (!shown.includes(p) && !add.includes(p)) add.push(p);
+  add.sort();
+  const list = (title, paths, empty, onPick, tip) => {
     const box = el("div", "menu-list");
     box.append(el("div", "menu-title", title));
     if (!paths.length) box.append(el("div", "muted menu-empty", empty));
     for (const p of paths) {
       const f = fieldByPath(p);
-      const b = menuButton("", () => moveColumnAfter(p, path));
+      const b = menuButton("", () => onPick(p));
       b.classList.add("fpath");
       b.append(document.createTextNode(p));
       if (f && f.label) b.append(el("span", "flabel", " " + f.label));
-      if (hiddenThisQuery.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
-      b.title = "put " + p + " right of " + path;
+      if (state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
+      const pct = sharePercent(p, shown.includes(p));
+      if (pct) b.append(el("span", "flabel", " · " + pct));
+      b.title = tip(p);
       box.append(b);
     }
     return box;
   };
-  sub.append(list("Add", add, "every field is shown"), list("Move", shown.filter((p) => p !== path), "no other columns"));
+  sub.append(
+    list("Add", add, "every field is shown", addColumn, (p) => "pin " + p + " as the last pinned column"),
+    list("Move", shown.filter((p) => p !== path), "no other columns", (p) => moveColumnAfter(path, p), (p) => "put " + path + " right of " + p),
+  );
   placeMenu(sub, anchorEl, true);
 }
 
@@ -3851,8 +4172,13 @@ function wireColumns() {
     if (e.key === "Escape" && menuPath) closeColumnMenu();
   });
   $("col-restore").addEventListener("click", () => {
-    setColumns([]);
+    closeColumnMenu();
+    state.columns = [];
+    state.hide = [];
+    state.fill = true;
+    runQuery();
   });
+  $("col-adaptive").addEventListener("change", toggleAdaptive);
   $("col-az").addEventListener("click", alphabetizeColumns);
   $("col-all").addEventListener("click", showAllColumns);
 }
@@ -4120,6 +4446,91 @@ function savedQuery() {
   return q;
 }
 
+// pinsOf sets q's columns, hide and fill to the state's pins (not the
+// columns on show), with fill written as a boolean so a saved favorite
+// never reads as an override saved before favorites carried columns.
+function pinsOf(q) {
+  q.columns = Array.isArray(state.columns) ? state.columns.slice() : [];
+  q.hide = Array.isArray(state.hide) ? state.hide.slice() : [];
+  q.fill = fillOn(state);
+  return q;
+}
+
+// ---- the open favorite: modified, Save, Revert, Reset ----
+
+// curFav is the listed favorite openFav names, or null.
+function curFav() {
+  return (openFav && favs.find((f) => sameFav(f, openFav))) || null;
+}
+
+// favModified reports whether the state differs from f's query (range,
+// focus and app don't count; see columns.js isModified).
+function favModified(f) {
+  return isModified(state, f.query, { DEFAULT_FROM, DEFAULT_TOP, view: (openFav && openFav.view) || state.view, range: state.range });
+}
+
+// dropClearedFav closes the open favorite's label when the filters and the
+// search were all removed from a favorite that has some: the state no
+// longer is that favorite. The columns stay.
+function dropClearedFav() {
+  if (!openFav || state.filters.length || state.search) return;
+  const f = curFav();
+  const q = (f && f.query) || {};
+  if (!((Array.isArray(q.filters) && q.filters.length) || (typeof q.search === "string" && q.search))) return;
+  openFav = null;
+  renderFavList();
+}
+
+// syncFavHead shows the open favorite in the results header, with Save and
+// Revert while the state differs from it, and Reset whenever the state
+// isn't the mode's default built-in as saved. Runs mode shows none.
+function syncFavHead() {
+  const runs = state.source === "runs";
+  const f = runs ? null : curFav();
+  const modified = !!f && favModified(f);
+  $("fav-head").hidden = !f;
+  if (f) $("fav-name").textContent = rootLabel();
+  const save = $("fav-head-save");
+  save.hidden = !modified;
+  save.disabled = !!f && !favWritable(f);
+  save.title = !f ? "" : favWritable(f) ? "save this query over \"" + f.name + "\"" : NEED_APP;
+  $("fav-revert").hidden = !modified;
+  if (f) $("fav-revert").title = "back to \"" + f.name + "\" as saved";
+  const isDefault = !!f && f.builtin && f.id === DEFAULT_FAV[state.source] && !modified;
+  $("fav-reset").hidden = runs || isDefault;
+}
+
+// saveOverFav is the header's Save: the state into the open favorite (a
+// built-in's global override), keeping the favorite's own saved range so a
+// favorite on the default range still opens in the range on show.
+async function saveOverFav() {
+  const f = curFav();
+  if (!f || !favWritable(f) || state.source === "runs") return;
+  const q = pinsOf(savedQuery());
+  q.range = f.query && f.query.range ? JSON.parse(JSON.stringify(f.query.range)) : { from: DEFAULT_FROM, to: "now" };
+  try {
+    await api("PUT", favPath(f), { name: f.name, description: f.description || "", scope: f.scope, query: q });
+  } catch (err) {
+    showError("saving the favorite: " + (err.detail || err.message));
+    return;
+  }
+  favSaved(f.name);
+  reloadLists();
+}
+
+function wireFavHead() {
+  // The header redraws on every query; keep a press from losing its click.
+  for (const id of ["fav-head-save", "fav-revert", "fav-reset"]) $(id).addEventListener("mousedown", (e) => e.preventDefault());
+  $("fav-head-save").addEventListener("click", () => saveOverFav());
+  $("fav-revert").addEventListener("click", () => {
+    const f = curFav();
+    if (f) openFavorite(f, { push: false }).catch((err) => showError(err.message));
+  });
+  $("fav-reset").addEventListener("click", () => {
+    openDefault(state.source === "runs" ? "otel" : state.source, { push: true }).catch((err) => showError(err.message));
+  });
+}
+
 // ---- the Save dialog ----
 
 let favDlg = null; // {cur: the open favorite (listed) or null, orig and range: {from, to}, busy}
@@ -4137,7 +4548,7 @@ const resolvedTime = (v) => (typeof v === "string" && v && !v.startsWith("0001-"
 // openSaveDialog opens the Save dialog for the query on show, filled from
 // the open favorite when there is one.
 function openSaveDialog() {
-  const cur = (openFav && favs.find((f) => sameFav(f, openFav))) || null;
+  const cur = curFav();
   const fixed = readOnly() || !!(cur && cur.builtin); // a built-in (or its override) is global
   // An empty From stays empty: the server reads it as no start (an
   // absolute range saved from all, or a run with no start).
@@ -4151,8 +4562,6 @@ function openSaveDialog() {
   $("fd-scope-app").disabled = fixed;
   $("fd-scope-global").disabled = fixed;
   $("fd-scope").title = fixed ? (readOnly() ? "under All a favorite is saved for all apps" : "a built-in belongs to all apps") : "";
-  const cols = cur && cur.query && Array.isArray(cur.query.columns) ? cur.query.columns : [];
-  $("fd-columns").checked = cols.length > 0;
   const rel = relativeRange(range);
   $("fd-rel").checked = rel;
   $("fd-abs").checked = !rel;
@@ -4213,7 +4622,7 @@ async function saveFromDialog(asNew) {
   }
   const q = savedQuery();
   q.range = { ...favDlg.range };
-  q.columns = $("fd-columns").checked ? currentColumns() : [];
+  pinsOf(q);
   const body = { name, description: $("fd-desc").value.trim(), scope: $("fd-scope-global").checked ? "global" : "app", query: q };
   favDlg.busy = true;
   let l;
@@ -4227,11 +4636,10 @@ async function saveFromDialog(asNew) {
     favDlg.busy = false;
   }
   $("fav-dialog").close();
-  openFav = { scope: l.scope, app: l.scope === "app" ? l.app || state.app : "", id: l.id };
+  openFav = { scope: l.scope, app: l.scope === "app" ? l.app || state.app : "", id: l.id, view: state.view };
   // The page now shows the favorite as saved.
   const ranged = JSON.stringify(q.range) !== JSON.stringify(state.range);
   state.range = q.range;
-  if (q.columns.length) state.columns = q.columns.slice();
   syncBar();
   saveURL();
   favSaved(l.name);
@@ -4302,8 +4710,8 @@ function wireSidebarToggle() {
 // view tab and the open favorite.
 function rootLabel() {
   const view = state.view.charAt(0).toUpperCase() + state.view.slice(1);
-  const f = openFav && favs.find((x) => sameFav(x, openFav));
-  return f ? view + " · " + f.name : view;
+  const f = curFav();
+  return f ? view + " · " + f.name + (favModified(f) ? " · modified" : "") : view;
 }
 
 // ---- serve restarts ----
@@ -4355,6 +4763,20 @@ function watchInstance() {
   syncEvents();
 }
 
+// start is the first load: with a q in the URL, the URL's state (refresh);
+// else the state remembered for the app and mode, or the mode's default
+// built-in. The mode itself is not remembered: a load with no q starts in
+// Spans.
+async function start() {
+  if (urlHadQuery) return refresh();
+  try {
+    await loadSession();
+    if (!(await restoreState(state.app, state.source))) await openDefault(state.source);
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
 async function init() {
   wireSidebarToggle();
   watchInstance();
@@ -4367,6 +4789,7 @@ async function init() {
   wireLimit();
   wireSchema();
   wireFavorites();
+  wireFavHead();
   wireSubmit();
   wireRail();
   watchTableShown();
@@ -4377,7 +4800,7 @@ async function init() {
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
   initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
   initFocus({ api, onChange: focusChanged, onBrowse: () => setMode("runs") });
-  await refresh();
+  await start();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views
   rebuildExplore();

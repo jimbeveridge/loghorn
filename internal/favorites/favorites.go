@@ -45,8 +45,9 @@ var (
 	ErrNeedApp = errors.New("Choose an app to save")
 )
 
-// Favorite is a named query. Query.Columns is non-empty only when the user
-// saved columns.
+// Favorite is a named query. Query.Columns holds its pinned columns; with
+// Query.Fill (nil: on only when Columns is empty) it says what the table
+// shows. Built-ins carry pinned columns in code.
 type Favorite struct {
 	ID          string      `toml:"id" json:"id"`
 	Name        string      `toml:"name" json:"name"`
@@ -319,6 +320,18 @@ func applyOverride(bi Builtin, o Favorite, has bool) Listed {
 		return l
 	}
 	l.Favorite = o
+	// An override saved before built-ins carried columns has none and no
+	// fill: it would open fully adaptive, so it takes the code's columns,
+	// hide and fill and keeps its own filters and name. One that sets fill
+	// keeps its own columns, adaptive included.
+	if len(o.Query.Columns) == 0 && o.Query.Fill == nil {
+		l.Query.Columns = append([]string(nil), bi.Query.Columns...)
+		l.Query.Hide = append([]string(nil), bi.Query.Hide...)
+		if bi.Query.Fill != nil {
+			f := *bi.Query.Fill
+			l.Query.Fill = &f
+		}
+	}
 	l.Overridden = true
 	return l
 }

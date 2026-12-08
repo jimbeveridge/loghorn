@@ -149,6 +149,14 @@
   remembered per app (`loghorn.focus.<app>`), and sent with each record
   request (`focus.js`). A new request that selects records must send
   `focusJSON()`.
+- The page state (query and open favorite) is remembered per app and mode
+  in `localStorage` under `loghorn.state.<app>.<source>` (`*` for All;
+  never for Runs), written by `saveURL`. A load with no `q`, a mode switch
+  and an app switch restore it, or open the mode's default built-in
+  (`all_spans`, `all_logs`; `DEFAULT_FAV` in `columns.js`). Unreadable
+  state is ignored without a banner. `columns.js` holds the page's pure
+  column and favorite logic; its tests in `internal/web/jstest/` run under
+  `node --test` from `go test ./internal/web/` (`TestColumnsJS`).
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
   `XDG_CONFIG_HOME` is unset).

@@ -22,8 +22,10 @@
     </nav>
   </div>
   <div id="results-head" class="results-head">
+    <span id="fav-head" class="fav-head" hidden><span id="fav-name" class="fav-name"></span><button id="fav-head-save" type="button" class="link" hidden>Save</button><button id="fav-revert" type="button" class="link" hidden>Revert</button></span>
     <span id="summary" class="summary" role="status"></span>
     <span class="results-actions">
+      <button id="fav-reset" type="button" class="link fav-reset" title="open the mode's default: every record (All spans or All logs)" hidden>Reset</button>
       <span id="table-copy" data-views="samples table graph heatmap"></span>
       <button id="schema-open" type="button">Schema…</button>
       <button id="fav-save" type="button" class="fav-heart" aria-label="save this query as a favorite" title="save this query as a favorite"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.6S1.8 9.9 1.8 5.6A3.1 3.1 0 0 1 8 4.4a3.1 3.1 0 0 1 6.2 1.2C14.2 9.9 8 13.6 8 13.6z"/></svg></button>
@@ -137,6 +139,10 @@
     <h2>Columns</h2>
     <div id="columns" class="sb-row">
       <span id="colnames" class="colnames"></span>
+    </div>
+    <div id="sb-adaptive" class="sb-field" data-views="samples heatmap">
+      <label class="sb-l" for="col-adaptive">Adaptive</label>
+      <div class="sb-body"><input id="col-adaptive" type="checkbox" title="add the columns that vary in these results after the pinned ones"></div>
     </div>
     <div class="sb-row">
       <button id="col-az" type="button" title="order the columns by their last name part, A to Z; timestamp stays first">A→Z</button>
@@ -267,7 +273,6 @@
     <label><input type="radio" name="fd-scope" id="fd-scope-app" value="app"> This app</label>
     <label><input type="radio" name="fd-scope" id="fd-scope-global" value="global"> All apps</label>
   </div>
-  <div class="fd-row"><span class="fd-l"></span><label><input type="checkbox" id="fd-columns"> Save columns</label></div>
   <div class="fd-row" role="radiogroup" aria-label="range"><span class="fd-l">Range</span>
     <label><input type="radio" name="fd-range-mode" id="fd-rel"> Relative</label>
     <label><input type="radio" name="fd-range-mode" id="fd-abs"> Absolute</label>

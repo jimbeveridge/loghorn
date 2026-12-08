@@ -90,7 +90,7 @@ func TestFavoritesListCounts(t *testing.T) {
 	want := map[string]int{
 		"kind_server": 2, "kind_client": 1, "kind_internal": 1, "kind_producer": 0, "kind_consumer": 0,
 		"server_http": 1, "client_db": 1, "client_http": 0, "rpc": 0, "messaging": 0, "gen_ai": 0,
-		"span_errors": 1, "span_stack_dumps": 0,
+		"span_errors": 1, "span_stack_dumps": 0, "all_spans": 4,
 	}
 	if len(ls) != len(want) {
 		t.Errorf("%d favorites listed, want %d: %+v", len(ls), len(want), ls)
