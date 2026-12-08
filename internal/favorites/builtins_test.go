@@ -1,9 +1,14 @@
 package favorites
 
 import (
+	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/jimbeveridge/loghorn/internal/adapter"
+	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
@@ -21,19 +26,16 @@ func TestBuiltinsValidate(t *testing.T) {
 		if bi.Name == "" || bi.Query.Source == "" {
 			t.Errorf("built-in %s: name %q source %q", bi.ID, bi.Name, bi.Query.Source)
 		}
-		if len(bi.Query.Columns) != 0 {
-			t.Errorf("built-in %s: columns %v", bi.ID, bi.Query.Columns)
-		}
 		if err := bi.Query.Validate(schema.Schema{Source: bi.Query.Source}); err != nil {
 			t.Errorf("built-in %s: %v", bi.ID, err)
 		}
 	}
-	if len(seen) != 15 {
-		t.Errorf("%d built-ins; want 15", len(seen))
+	if len(seen) != 17 {
+		t.Errorf("%d built-ins; want 17", len(seen))
 	}
 	// Callers get their own copy.
-	Builtins()[0].Query.Filters[0].Values[0] = "changed"
-	if Builtins()[0].Query.Filters[0].Values[0] == "changed" {
+	Builtins()[2].Query.Filters[0].Values[0] = "changed"
+	if Builtins()[2].Query.Filters[0].Values[0] == "changed" {
 		t.Error("Builtins shares its filters with callers")
 	}
 
@@ -63,6 +65,120 @@ func TestBuiltinsRangeAll(t *testing.T) {
 	for _, bi := range Builtins() {
 		if bi.Query.Range.From != "all" || bi.Query.Range.To != "now" {
 			t.Errorf("built-in %s: range %+v; want all to now", bi.ID, bi.Query.Range)
+		}
+	}
+}
+
+func TestBuiltinsDefaultsFirst(t *testing.T) {
+	bs := Builtins()
+	for i, want := range []struct {
+		id, source string
+		cols       []string
+	}{
+		{"all_spans", record.SourceOtel, []string{"timestamp", "name", "duration_ms", "service.name"}},
+		{"all_logs", record.SourceLog, []string{"timestamp", "severity", "message"}},
+	} {
+		b := bs[i]
+		if b.ID != want.id || b.Query.Source != want.source || len(b.Query.Filters) != 0 || !b.ShowEmpty {
+			t.Errorf("Builtins()[%d] = %s %s filters=%d showEmpty=%v", i, b.ID, b.Query.Source, len(b.Query.Filters), b.ShowEmpty)
+		}
+		if !reflect.DeepEqual(b.Query.Columns, want.cols) {
+			t.Errorf("%s columns = %v, want %v", b.ID, b.Query.Columns, want.cols)
+		}
+	}
+}
+
+func TestBuiltinColumns(t *testing.T) {
+	httpServer := []string{"timestamp", "http.request.method", "http.method", "http.route", "http.response.status_code", "http.status_code", "duration_ms"}
+	httpClient := []string{"timestamp", "http.request.method", "http.method", "server.address", "url.full", "http.url", "http.response.status_code", "http.status_code", "duration_ms"}
+	db := []string{"timestamp", "db.system.name", "db.system", "db.query.text", "db.statement", "duration_ms"}
+	spanErr := []string{"timestamp", "name", "service.name", "exception.type", "status_message"}
+	logCols := []string{"timestamp", "severity", "message"}
+	want := map[string][]string{
+		"server_http": httpServer, "client_http": httpClient, "client_db": db,
+		"span_errors": spanErr, "span_stack_dumps": spanErr,
+		"log_errors": logCols, "log_stack_dumps": logCols,
+		"all_spans": {"timestamp", "name", "duration_ms", "service.name"}, "all_logs": logCols,
+	}
+	for _, b := range Builtins() {
+		w := want[b.ID] // nil for the fully adaptive ones
+		if len(b.Query.Columns) != len(w) || (len(w) > 0 && !reflect.DeepEqual(b.Query.Columns, w)) {
+			t.Errorf("%s columns = %v, want %v", b.ID, b.Query.Columns, w)
+		}
+		if b.Query.Fill == nil || !*b.Query.Fill {
+			t.Errorf("%s fill = %v, want true", b.ID, b.Query.Fill)
+		}
+	}
+}
+
+// fixturePaths holds the field paths of a span with every attribute family a
+// built-in pins, old and new names both, and of an error log.
+func fixturePaths(t *testing.T) (spans, logs map[string]bool) {
+	t.Helper()
+	// A record holds one name of a renamed pair (db.system and
+	// db.system.name even collide as paths), so the paths of a span with the
+	// old names and of one with the new names are joined.
+	spanLine := func(attrs string) string {
+		return `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"GET /x","kind":"server",` +
+			`"start":"2026-11-17T17:01:08.000Z","end":"2026-11-17T17:01:08.200Z","duration_ms":200,"status":"error","status_message":"boom",` +
+			`"service.name":"svc","attributes":{` + attrs + `,"http.route":"/x","server.address":"h","exception.type":"E"},"events":[]}`
+	}
+	spans = map[string]bool{}
+	for _, attrs := range []string{
+		`"http.request.method":"GET","http.response.status_code":500,"url.full":"http://h/x","db.system.name":"pg","db.query.text":"select 1"`,
+		`"http.method":"GET","http.status_code":500,"http.url":"http://h/x","db.system":"pg","db.statement":"select 1"`,
+	} {
+		r, ok := record.NormalizeSpan([]byte(spanLine(attrs)))
+		if !ok {
+			t.Fatal("span fixture is not a span")
+		}
+		for k := range r.Fields {
+			spans[k] = true
+		}
+	}
+	in := config.Default().Input
+	lr, ok := record.Normalize(adapter.New(in).ParseLine([]byte(`{"timestamp":"2026-11-17T17:01:08Z","severity":"ERROR","message":"boom"}`)), in)
+	if !ok {
+		t.Fatal("log fixture does not normalize")
+	}
+	logs = map[string]bool{}
+	for k := range lr.Fields {
+		logs[k] = true
+	}
+	return spans, logs
+}
+
+func TestBuiltinPinsAreRealPaths(t *testing.T) {
+	spans, logs := fixturePaths(t)
+	for _, b := range Builtins() {
+		paths := spans
+		if b.Query.Source == record.SourceLog {
+			paths = logs
+		}
+		for _, c := range b.Query.Columns {
+			if !paths[c] {
+				t.Errorf("%s pins %q, which is not a %s field path", b.ID, c, b.Query.Source)
+			}
+		}
+	}
+}
+
+func TestBuiltinShownPinsWithinLimit(t *testing.T) {
+	// Of each renamed pair a record holds one name, so count one of them.
+	alternates := []string{"http.method", "http.status_code", "http.url", "db.system", "db.statement"}
+	for _, b := range Builtins() {
+		n := 0
+		for _, c := range b.Query.Columns {
+			alt := false
+			for _, a := range alternates {
+				alt = alt || c == a
+			}
+			if !alt {
+				n++
+			}
+		}
+		if n > schema.MaxColumns {
+			t.Errorf("%s shows %d pinned columns, limit %d: %s", b.ID, n, schema.MaxColumns, strings.Join(b.Query.Columns, ", "))
 		}
 	}
 }

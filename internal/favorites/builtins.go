@@ -56,6 +56,15 @@ func httpFilters() []query.Filter {
 	}
 }
 
+// pins sets a built-in's pinned columns and turns fill on, so the columns
+// after the pinned ones follow the data. With no paths it is fully adaptive.
+func (b Builtin) pins(paths ...string) Builtin {
+	b.Query.Columns = append([]string(nil), paths...)
+	fill := true
+	b.Query.Fill = &fill
+	return b
+}
+
 func builtin(id, name, desc, source string, showEmpty bool, filters ...query.Filter) Builtin {
 	return Builtin{
 		Favorite: Favorite{
@@ -76,29 +85,48 @@ func builtin(id, name, desc, source string, showEmpty bool, filters ...query.Fil
 // fresh copy, so callers may change what they get.
 func Builtins() []Builtin {
 	otel, log := record.SourceOtel, record.SourceLog
-	var out []Builtin
+	// Where OTel renamed an attribute both names are pinned: a pinned path
+	// no matched record holds is dropped, so the one the data uses shows.
+	httpServer := []string{"timestamp", "http.request.method", "http.method", "http.route", "http.response.status_code", "http.status_code", "duration_ms"}
+	httpClient := []string{"timestamp", "http.request.method", "http.method", "server.address", "url.full", "http.url", "http.response.status_code", "http.status_code", "duration_ms"}
+	dbCols := []string{"timestamp", "db.system.name", "db.system", "db.query.text", "db.statement", "duration_ms"}
+	spanErr := []string{"timestamp", "name", "service.name", "exception.type", "status_message"}
+	logCols := []string{"timestamp", "severity", "message"}
+	out := []Builtin{
+		builtin("all_spans", "All spans", "Every span.", otel, true).
+			pins("timestamp", "name", "duration_ms", "service.name"),
+		builtin("all_logs", "All logs", "Every log record.", log, true).
+			pins(logCols...),
+	}
 	for _, k := range []string{"server", "client", "internal", "producer", "consumer"} {
 		up := strings.ToUpper(k)
-		out = append(out, builtin("kind_"+k, up, "Spans of kind "+up+".", otel, true, eq("span.kind", k)))
+		out = append(out, builtin("kind_"+k, up, "Spans of kind "+up+".", otel, true, eq("span.kind", k)).pins())
 	}
 	out = append(out,
 		builtin("server_http", "Server · HTTP", "Server spans of HTTP requests.", otel, true,
-			append([]query.Filter{eq("span.kind", "server")}, httpFilters()...)...),
+			append([]query.Filter{eq("span.kind", "server")}, httpFilters()...)...).
+			pins(httpServer...),
 		builtin("client_db", "Client · DB", "Client spans of database calls.", otel, true,
-			eq("span.kind", "client"), present("db.system.name", "db.system")),
+			eq("span.kind", "client"), present("db.system.name", "db.system")).
+			pins(dbCols...),
 		builtin("client_http", "Client · HTTP", "Client spans of outgoing HTTP requests.", otel, false,
-			append([]query.Filter{eq("span.kind", "client")}, httpFilters()...)...),
+			append([]query.Filter{eq("span.kind", "client")}, httpFilters()...)...).
+			pins(httpClient...),
 		builtin("rpc", "RPC", "Spans of RPC calls.", otel, false,
-			present("rpc.system.name", "rpc.system")),
+			present("rpc.system.name", "rpc.system")).
+			pins(),
 		builtin("messaging", "Messaging", "Spans of messaging systems.", otel, false,
-			present("messaging.system.name", "messaging.system")),
+			present("messaging.system.name", "messaging.system")).
+			pins(),
 		// The waterfall colours a span Gen AI when it has any gen_ai.* key.
 		// A filter can't say "any key with this prefix", so these three
 		// keys stand in for the prefix.
 		builtin("gen_ai", "Gen AI", "Spans of generative AI calls.", otel, false,
-			present("gen_ai.operation.name", "gen_ai.system", "gen_ai.provider.name")),
+			present("gen_ai.operation.name", "gen_ai.system", "gen_ai.provider.name")).
+			pins(),
 		builtin("span_errors", "Errors", "Spans with error severity (error status included).", otel, true,
-			severe()),
+			severe()).
+			pins(spanErr...),
 		// Exporters put exception.stacktrace on an exception event (the
 		// OTel convention) or straight on the span's attributes.
 		builtin("span_stack_dumps", "Stack dumps", "Spans carrying a stack trace, as an attribute or on an exception event.", otel, true,
@@ -106,15 +134,18 @@ func Builtins() []Builtin {
 				f := present("exception.stacktrace")
 				f.Or = append(f.Or, query.Filter{Field: "events", Op: "contains", Values: []string{"exception.stacktrace"}})
 				return f
-			}()),
+			}()).
+			pins(spanErr...),
 		builtin("log_errors", "Errors", "Logs at ERROR severity or above.", log, true,
-			severe()),
+			severe()).
+			pins(logCols...),
 		builtin("log_stack_dumps", "Stack dumps", "Logs carrying a stack trace.", log, true,
 			func() query.Filter {
 				f := present("exception.stacktrace", "stack", "stacktrace", "stack_trace", "err.stack", "error.stack")
 				f.Or = append(f.Or, query.Filter{Field: "message", Op: "regex", Values: []string{StackHeader}})
 				return f
-			}()),
+			}()).
+			pins(logCols...),
 	)
 	return out
 }
