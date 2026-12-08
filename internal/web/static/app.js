@@ -1470,8 +1470,12 @@ function closeViews() {
 // the default range) as unset; isModified compares through the same
 // normalization, so a favorite just opened never reads as modified.
 async function openFavorite(f, { push = true } = {}) {
-  if (push) {
+  defaultSeq++; // a Reset still waiting for its list must not replace this favorite
+  // Runs mode's entries carry its runs crumb (nav.js), which a pushed entry
+  // would lose: a Runs favorite opens in place.
+  if (push && state.source !== "runs") {
     await closeViews();
+    if (document.body.classList.contains("in-view")) return; // the view didn't close: don't push over it
     history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
   }
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: state.view };
@@ -1513,8 +1517,9 @@ async function openDefault(source, { push = false } = {}) {
     await openFavorite(f, { push });
     return true;
   }
-  if (push) {
+  if (push && state.source !== "runs") {
     await closeViews();
+    if (document.body.classList.contains("in-view")) return false;
     history.pushState(null, "", location.search);
   }
   state.source = source;
