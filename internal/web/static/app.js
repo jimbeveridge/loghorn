@@ -472,7 +472,7 @@ let restoredFav = null;
 // keeps none, and nothing is written before the app is chosen or while
 // openDefault is replacing the state.
 function rememberState() {
-  if (!state.app || state.source === "runs" || pendingDefault === defaultSeq) return;
+  if (!state.app || state.source === "runs" || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
   try {
     localStorage.setItem(stateKey(state.app, state.source), JSON.stringify({ q: stateQ(), fav: favValue() }));
   } catch {
