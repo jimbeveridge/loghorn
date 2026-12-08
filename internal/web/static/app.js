@@ -2621,12 +2621,13 @@ export async function fillRecordDetail(container, seq, { recordOpen = true, cont
 let contextSeq = 0;
 
 // contextSection is the "context" block of a record's detail: the log records
-// around it. It starts loading at once and fills in when the answer comes.
+// around it, 3 each way to start. It starts loading at once and fills in when
+// the answer comes.
 function contextSection(container, seq) {
   const body = el("div", "ctx");
   body.append(el("span", "", "loading…"));
   const sec = detailSection("context", body, true);
-  fillContext(container, sec, body, seq, 10, 10);
+  fillContext(container, sec, body, seq, 3, 3);
   return sec;
 }
 
