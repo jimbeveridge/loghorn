@@ -190,8 +190,14 @@ func TestQueryFocusRunKey(t *testing.T) {
 				t.Errorf("%s: run=%s: %d rows, want %d: %q", dir, key, len(rows)-1, len(want), stdout.String())
 				continue
 			}
+			// The message column only: a run id is random and can hold "b1".
+			var msgs []string
+			for _, row := range rows[1:] {
+				m, _, _ := strings.Cut(row, "\t")
+				msgs = append(msgs, m)
+			}
 			for _, m := range []string{"a1", "a2", "b1"} {
-				if strings.Contains(stdout.String(), m) != slices.Contains(want, m) {
+				if slices.Contains(msgs, m) != slices.Contains(want, m) {
 					t.Errorf("%s: run=%s: output %q (want %v)", dir, key, stdout.String(), want)
 				}
 			}
