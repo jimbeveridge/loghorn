@@ -29,6 +29,9 @@ var (
 	exportRangeBytes int64 = 64 << 20
 )
 
+// exportZstdLevel is the zstd level of every archive file.
+const exportZstdLevel = 9
+
 // exportRowOverhead is added to each row's _raw and attributes for its other
 // columns when sizing row groups and ranges.
 //
@@ -58,7 +61,10 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 	}
 	groupRows := clampRows(min(exportRowGroupBytes, memoryLimit/(4*max(threads, 1))) / width)
 	rangeRows := clampRows(min(exportRangeBytes, memoryLimit/16) / width)
-	copyOpts := " (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE " + strconv.FormatInt(groupRows, 10)
+	// zstd level 9 (DuckDB's default is 3): on a day of spans the file was
+	// 24% smaller (raw and attributes each about 30%), the write took about
+	// 2.6x as long (1.3 s to 3.5 s for 280 MB) and scans were no slower.
+	copyOpts := " (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL " + strconv.Itoa(exportZstdLevel) + ", ROW_GROUP_SIZE " + strconv.FormatInt(groupRows, 10)
 	sorted := func(where string) string {
 		return dedup("SELECT * FROM ("+src+") WHERE "+where) + " ORDER BY _time ASC NULLS FIRST, _id"
 	}
