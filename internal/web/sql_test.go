@@ -207,3 +207,19 @@ func TestCapCellsRuneBoundary(t *testing.T) {
 		t.Fatalf("%q", rows[0])
 	}
 }
+
+func TestSQLTimeout(t *testing.T) {
+	c, _ := sqlServer(t, 1)
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT count(*) FROM range(10000000000) a","timeout_ms":50}`)
+	if resp.StatusCode != 400 || !strings.Contains(body, "ran longer than 50ms") || !strings.Contains(body, "-timeout (at most 1m0s)") {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	for _, req := range []string{`{"sql":"SELECT 1","timeout_ms":-1}`, `{"sql":"SELECT 1","timeout_ms":60001}`} {
+		if resp, body := postSQL(t, c, "http://loghorn/api/sql", req); resp.StatusCode != 400 || !strings.Contains(body, "timeout must be") {
+			t.Fatalf("%s: %d %q", req, resp.StatusCode, body)
+		}
+	}
+	if resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT 1 AS n","timeout_ms":60000}`); resp.StatusCode != 200 || body != "n\n1\n" {
+		t.Fatalf("60 s: %d %q", resp.StatusCode, body)
+	}
+}

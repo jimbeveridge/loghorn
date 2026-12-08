@@ -40,7 +40,7 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, runs, favorites, incident.
+topic: sql, runs, favorites, incident, or all of them.
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
@@ -120,9 +120,13 @@ func cmdHelp(args []string, env cliEnv) int {
 		fmt.Fprint(env.stdout, t.text)
 		return 0
 	}
+	if args[0] == "all" {
+		helpAll(env)
+		return 0
+	}
 	run, ok := commands()[args[0]]
 	if !ok || args[0] == "help" {
-		fmt.Fprintf(env.stderr, "loghorn: unknown command or topic %q; the commands are %s, the topics %s\n", args[0], commandNames(), topicNames())
+		fmt.Fprintf(env.stderr, "loghorn: unknown command or topic %q; the commands are %s, the topics %s, all\n", args[0], commandNames(), topicNames())
 		return 2
 	}
 	run([]string{"-h"}, env)

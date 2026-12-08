@@ -112,12 +112,12 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 	for page, wants := range map[string][]string{
 		"query": {
 			`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
-			"a note\non stderr says when rows or values were cut", "-max-cell", "-max-bytes",
+			"a note on stderr says when rows or values were cut", "-max-cell", "-max-bytes", "-timeout",
 			"loghorn help <topic>", "sql ", "runs ", "favorites ", "incident ",
 		},
 		"sql": {
 			`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes
-			"printed in UTC", `"span.kind"`, `"service.name"`, "DESCRIBE spans",
+			"-timeout allows up to 60 s", "printed in UTC", `"span.kind"`, `"service.name"`, "DESCRIBE spans",
 			"SELECT app_key, count(*) AS n FROM logs", "loghorn.attr(attributes,",
 			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
 		},
@@ -273,6 +273,19 @@ func TestQuerySQLCaps(t *testing.T) {
 	} {
 		if r := runCLI(t, o, nil, path); r.code != 2 {
 			t.Errorf("%+v: exit %d; stderr %q", o, r.code, r.stderr)
+		}
+	}
+}
+
+func TestQuerySQLTimeout(t *testing.T) {
+	path := sqlSocket(t)
+	r := runCLI(t, opts{sql: `SELECT count(*) FROM range(10000000000) a`, timeout: 50 * time.Millisecond, timeoutSet: true}, nil, path)
+	if r.code != 1 || !strings.Contains(r.stderr, "ran longer than 50ms") {
+		t.Fatalf("exit %d; stderr %q", r.code, r.stderr)
+	}
+	for _, d := range []time.Duration{0, 61 * time.Second} {
+		if r := runCLI(t, opts{sql: `SELECT 1`, timeout: d, timeoutSet: true}, nil, path); r.code != 2 || !strings.Contains(r.stderr, "-timeout must be") {
+			t.Errorf("%v: exit %d; stderr %q", d, r.code, r.stderr)
 		}
 	}
 }

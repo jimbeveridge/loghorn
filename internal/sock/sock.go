@@ -97,7 +97,11 @@ var ResponseTimeout = 60 * time.Second
 
 // Client is an HTTP client whose every request goes to the unix socket at
 // path, whatever the URL's host. It uses no proxy.
-func Client(path string) *http.Client {
+func Client(path string) *http.Client { return ClientWait(path, ResponseTimeout) }
+
+// ClientWait is Client waiting up to wait for a response's headers: for a
+// request whose answer may take longer to build than ResponseTimeout.
+func ClientWait(path string, wait time.Duration) *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -105,7 +109,7 @@ func Client(path string) *http.Client {
 			return d.DialContext(ctx, "unix", path)
 		},
 		DisableKeepAlives:     true,
-		ResponseHeaderTimeout: ResponseTimeout,
+		ResponseHeaderTimeout: wait,
 	}}
 }
 

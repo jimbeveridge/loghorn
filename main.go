@@ -40,6 +40,8 @@ type opts struct {
 	// when given (unset: serve's defaults, or none with -o).
 	maxCell, maxBytes       int
 	maxCellSet, maxBytesSet bool
+	timeout                 time.Duration // -timeout (-sql only); set when given
+	timeoutSet              bool
 	toSQL                   bool
 	sql                     string // -sql: SQL text, @file or @-
 	focus                   string // -focus: a focus like host=laptop,branch=main,run=this

@@ -17,6 +17,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/export"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/web"
 )
 
@@ -34,8 +35,8 @@ a git checkout, a URL with no focus reads the checkout's workspace.
 
 With -sql, run one read-only DuckDB query over the running serve's records
 (tables logs and spans) and print its rows. At most 1000 rows (-limit), each
-value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes); a note
-on stderr says when rows or values were cut.
+value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
+10 s (-timeout); a note on stderr says when rows or values were cut.
   loghorn query -sql 'SELECT * FROM loghorn.tables'
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
@@ -51,6 +52,7 @@ func cmdQuery(args []string, env cliEnv) int {
 	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. host=laptop,branch=main,run=this; tests=only reads only test processes (wins over the URL's own focus)")
 	fs.StringVar(&o.sql, "sql", "", "run this read-only DuckDB query (or @file, @-) over serve's records instead of a URL")
 	fs.IntVar(&o.maxCell, "max-cell", web.DefaultSQLMaxCell, "-sql: cut each value to this many bytes (0: whole; default none with -o)")
+	fs.DurationVar(&o.timeout, "timeout", store.SQLTimeout, fmt.Sprintf("-sql: stop the query after this long (at most %v; a long query holds up archiving and the page)", store.MaxSQLTimeout))
 	fs.IntVar(&o.maxBytes, "max-bytes", web.DefaultSQLMaxBytes, "-sql: leave out rows past about this many bytes of output (0: all; default none with -o)")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
@@ -64,11 +66,13 @@ func cmdQuery(args []string, env cliEnv) int {
 			o.maxCellSet = true
 		case "max-bytes":
 			o.maxBytesSet = true
+		case "timeout":
+			o.timeoutSet = true
 		}
 	})
 	switch {
-	case o.sql == "" && (o.maxCellSet || o.maxBytesSet):
-		return usageError(env, "-max-cell and -max-bytes apply to -sql only; run 'loghorn help query'")
+	case o.sql == "" && (o.maxCellSet || o.maxBytesSet || o.timeoutSet):
+		return usageError(env, "-max-cell, -max-bytes and -timeout apply to -sql only; run 'loghorn help query'")
 	case o.sql != "" && len(pos) > 0:
 		return usageError(env, "-sql takes no URL; run 'loghorn help query'")
 	case o.sql != "":
@@ -322,6 +326,8 @@ func runSQL(o opts, env queryEnv) int {
 		return usage("-max-cell must be at least 0 (0: whole values)")
 	case o.maxBytesSet && o.maxBytes < 0:
 		return usage("-max-bytes must be at least 0 (0: every row)")
+	case o.timeoutSet && (o.timeout < time.Millisecond || o.timeout > store.MaxSQLTimeout):
+		return usage("-timeout must be between 1ms and %v", store.MaxSQLTimeout)
 	}
 	text, err := readURLArg(o.sql, env.stdin)
 	if err != nil {
@@ -345,7 +351,13 @@ func runSQL(o opts, env queryEnv) int {
 		Limit    int    `json:"limit,omitempty"`
 		MaxCell  *int   `json:"max_cell,omitempty"`
 		MaxBytes *int   `json:"max_bytes,omitempty"`
+		Timeout  int64  `json:"timeout_ms,omitempty"`
 	}{SQL: text, Format: string(f)}
+	wait := sock.ResponseTimeout
+	if o.timeoutSet {
+		req.Timeout = o.timeout.Milliseconds()
+		wait = max(wait, o.timeout+15*time.Second) // serve answers only once the query ends
+	}
 	if o.limitSet {
 		req.Limit = o.limit
 	}
@@ -377,7 +389,7 @@ func runSQL(o opts, env queryEnv) int {
 		}
 		return 1
 	}
-	return post(o, env, sock.Client(env.socket), "http://loghorn/api/sql", "serve on "+env.socket, body)
+	return post(o, env, sock.ClientWait(env.socket, wait), "http://loghorn/api/sql", "serve on "+env.socket, body)
 }
 
 // decodeQ decodes the URL's q parameter as the page does: JSON, unknown

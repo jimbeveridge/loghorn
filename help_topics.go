@@ -35,7 +35,17 @@ func topicList() string {
 	for _, t := range helpTopics {
 		fmt.Fprintf(&b, "  %-10s %s\n", t.name, t.summary)
 	}
+	fmt.Fprintf(&b, "  %-10s %s\n", "all", "query's help and every topic, one after another (about 200 lines)")
 	return b.String()
+}
+
+// helpAll is 'loghorn help all': query's help, flags included, then every
+// topic, each under a rule.
+func helpAll(env cliEnv) {
+	cmdQuery([]string{"-h"}, env)
+	for _, t := range helpTopics {
+		fmt.Fprintf(env.stdout, "\n%s\n\n%s", strings.Repeat("─", 72), t.text)
+	}
 }
 
 func topicNames() string {
@@ -95,6 +105,11 @@ Output caps: at most 1000 rows are printed unless -limit says more (at most
 (-max-bytes), so a stray raw or attributes column can't flood the terminal.
 0 turns a cap off, and with -o both are off unless given; a note on stderr
 says when rows or values were cut.
+
+A query is stopped after 10 s; -timeout allows up to 60 s. While it runs it
+holds up the day's archiving, and the page and other queries wait behind
+that, so narrow a slow query (a "time" range, fewer columns) before
+lengthening it.
 `
 
 const runsHelp = `loghorn help runs: read one run's or one worktree's records

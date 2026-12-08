@@ -254,7 +254,7 @@ func (s *Store) catchUp() {
 }
 
 // infoWait bounds how long Info waits for the read lock: sock.Probe gives
-// /api/session 2 s, and a -sql query can hold the lock for SQLTimeout
+// /api/session 2 s, and a -sql query can hold the lock for MaxSQLTimeout
 // while an archive waits to take it (and new readers queue behind that).
 const infoWait = time.Second
 

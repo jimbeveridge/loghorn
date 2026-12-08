@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jimbeveridge/loghorn/internal/export"
@@ -40,6 +41,9 @@ type sqlRequest struct {
 	// (DefaultSQLMaxCell, DefaultSQLMaxBytes), 0 is no cap.
 	MaxCell  *int `json:"max_cell"`
 	MaxBytes *int `json:"max_bytes"`
+	// TimeoutMS bounds the query: 0 is store.SQLTimeout, at most
+	// store.MaxSQLTimeout.
+	TimeoutMS int64 `json:"timeout_ms"`
 }
 
 // sql answers POST /api/sql: one read-only query over the table model (see
@@ -91,11 +95,21 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "max_cell and max_bytes must be at least 0 (0: no cap)")
 		return
 	}
+	timeout := time.Duration(req.TimeoutMS) * time.Millisecond
+	switch {
+	case req.TimeoutMS < 0 || timeout > store.MaxSQLTimeout:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("timeout must be between 0 and %v (0: %v)", store.MaxSQLTimeout, store.SQLTimeout))
+		return
+	case timeout == 0:
+		timeout = store.SQLTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
 	favs, favNote := s.sqlFavorites()
-	res, err := s.o.Store.SQL(r.Context(), req.SQL, req.Limit, favs)
+	res, err := s.o.Store.SQL(ctx, req.SQL, req.Limit, favs)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = fmt.Errorf("the query ran longer than %v and was stopped", store.SQLTimeout)
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+			err = fmt.Errorf("the query ran longer than %v and was stopped; narrow it, or pass -timeout (at most %v)", timeout, store.MaxSQLTimeout)
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

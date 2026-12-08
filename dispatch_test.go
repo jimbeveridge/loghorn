@@ -120,6 +120,19 @@ func TestHelpOnStdout(t *testing.T) {
 	if code != 2 || out != "" || stderr != want {
 		t.Fatalf("bad flag: code %d stdout %q stderr %q", code, out, stderr)
 	}
+	out, stderr, code = dispatchIn(t, devNull(t), "help", "all")
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, "Usage: loghorn query") || !strings.Contains(out, "Flags:") {
+		t.Fatalf("help all: code %d stderr %q", code, stderr)
+	}
+	for _, tp := range helpTopics {
+		if !strings.Contains(out, tp.text) {
+			t.Errorf("help all lacks topic %q", tp.name)
+		}
+	}
+	_, stderr, code = dispatchIn(t, devNull(t), "query", "-timeout", "5s", "/?q={}")
+	if code != 2 || !strings.Contains(stderr, "apply to -sql only") {
+		t.Fatalf("-timeout without -sql: code %d stderr %q", code, stderr)
+	}
 	// topHelp (and README) name every topic.
 	for _, tp := range helpTopics {
 		if !strings.Contains(topHelp, tp.name) {

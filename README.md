@@ -123,7 +123,7 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, runs, favorites, incident.
+topic: sql, runs, favorites, incident, or all of them.
 ```
 <!-- /loghorn help -->
 
@@ -584,7 +584,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
   then `loghorn query -focus run=<key> '/?q={"app":"shop","source":"otel","range":{"from":"all"}}'` for that run's spans.
   `loghorn help sql` describes the tables, `loghorn help runs` runs and focus, and
   `loghorn help incident` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than
-  100,000, and a query that runs longer than 10 s is stopped. Each value is cut to
+  100,000, and a query that runs longer than 10 s (`-timeout`, at most 60 s) is stopped. Each value is cut to
   500 bytes (`-max-cell`) and rows past about 64 KiB are left out (`-max-bytes`); 0
   turns a cap off, and with `-o` both are off unless given. DESCRIBE, SHOW and
   SUMMARIZE are accepted. Text after a trailing `;` is refused.
@@ -598,14 +598,15 @@ loghorn query '/?q=…'                            # no host: the running serve,
 ### Commands and flags
 
 `loghorn help <command>` lists a command's flags, and `loghorn help <topic>` (sql,
-runs, favorites, incident) covers a topic. Help prints on stdout. Flags take one dash or two.
+runs, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and
+every topic. Help prints on stdout. Flags take one dash or two.
 
 | Command | Flags |
 |---|---|
 | `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
 | `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
 | `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run` |
-| `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows, 10 s), `-max-cell`, `-max-bytes` |
+| `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
 | `ui` | `-print` |
 | `here` | `-json` |
 | `status` | `-env` |

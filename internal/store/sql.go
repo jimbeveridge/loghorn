@@ -24,10 +24,14 @@ type SQLResult struct {
 	Truncated bool
 }
 
-// SQLTimeout bounds one SQL query. The query holds the store's read lock,
-// so this is also how long it can keep an archive, and every reader queued
-// behind that archive, waiting.
+// SQLTimeout bounds one SQL query whose context has no deadline. The query
+// holds the store's read lock, so this is also how long it can keep an
+// archive, and every reader queued behind that archive, waiting.
 const SQLTimeout = 10 * time.Second
+
+// MaxSQLTimeout is the longest a caller may let one SQL query run (the
+// deadline /api/sql sets from its request), for that same reason.
+const MaxSQLTimeout = 60 * time.Second
 
 // errTrailingText is the answer to a query the row cap cannot wrap: most
 // often text after it, but any statement that can't run as a subquery.
@@ -87,8 +91,11 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) 
 		}
 		model.Favorites = append(model.Favorites, row)
 	}
-	ctx, cancel := context.WithTimeout(ctx, SQLTimeout)
-	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, SQLTimeout)
+		defer cancel()
+	}
 	for id, body := range keepReadOnly(ctx, s.e.DB(), bodies, func(m string) { s.warnOnce("view "+m, m) }) {
 		model.Favorites[owner[id]].View = body
 	}
