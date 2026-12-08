@@ -84,6 +84,31 @@ func checkPlan(planJSON, col string) (Scans, []string) {
 		return Scans{}, []string{"plan is not JSON: " + err.Error()}
 	}
 	re := regexp.MustCompile(`(^|\()\s*` + regexp.QuoteMeta(col) + `\s*(>=|>|<=|<|=)\s`)
+	// DuckDB lifts a subquery it plans more than once (the hot ids, when
+	// all_records is read in several places) into a CTE, read by CTE_SCANs.
+	// A CTE is skipped like an inline hot-ids probe only when every one of
+	// its CTE_SCANs is in a hot-ids probe's place.
+	type uses struct{ hot, all int }
+	cteUses := map[string]*uses{}
+	var collect func(n node, hot bool)
+	collect = func(n node, hot bool) {
+		if n.Name == "CTE_SCAN" {
+			idx := fmt.Sprint(n.ExtraInfo["CTE Index"])
+			if cteUses[idx] == nil {
+				cteUses[idx] = &uses{}
+			}
+			cteUses[idx].all++
+			if hot {
+				cteUses[idx].hot++
+			}
+		}
+		for i, c := range n.Children {
+			collect(c, hot || (isHotIDs(n) && i == 1))
+		}
+	}
+	for _, n := range nodes {
+		collect(n, false)
+	}
 	var got Scans
 	var problems []string
 	var walk func(n node)
@@ -112,9 +137,13 @@ func checkPlan(planJSON, col string) (Scans, []string) {
 				problems = append(problems, fmt.Sprintf("%s of %q has no filter on %s (filters: %q)", kind, text(n.ExtraInfo["Table"]), col, lines))
 			}
 		}
-		hotIDs := n.Name == "HASH_JOIN" && text(n.ExtraInfo["Join Type"]) == "MARK" && strings.TrimSpace(text(n.ExtraInfo["Conditions"])) == "_id = #0"
+		hotCTE := false
+		if n.Name == "CTE" {
+			u := cteUses[fmt.Sprint(n.ExtraInfo["Table Index"])]
+			hotCTE = u != nil && u.hot == u.all
+		}
 		for i, c := range n.Children {
-			if hotIDs && i == 1 {
+			if (isHotIDs(n) && i == 1) || (hotCTE && i == 0) {
 				continue
 			}
 			walk(c)
@@ -124,6 +153,12 @@ func checkPlan(planJSON, col string) (Scans, []string) {
 		walk(n)
 	}
 	return got, problems
+}
+
+// isHotIDs is the probe all_records makes into the hot ids (an overlapping
+// archive's "_id NOT IN"): its second child reads only _id from the tables.
+func isHotIDs(n node) bool {
+	return n.Name == "HASH_JOIN" && text(n.ExtraInfo["Join Type"]) == "MARK" && strings.TrimSpace(text(n.ExtraInfo["Conditions"])) == "_id = #0"
 }
 
 func text(v any) string {

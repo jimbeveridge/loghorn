@@ -64,3 +64,34 @@ func TestCheckPlanOtherTables(t *testing.T) {
 		t.Errorf("got %+v %v", got, problems)
 	}
 }
+
+// hotCTE is a plan whose hot ids DuckDB lifted into CTE 7, read by a probe
+// and by use (a CTE_SCAN in place of the probe's or a plain read).
+func hotCTE(use string) string {
+	return `[{"name":"CTE","extra_info":{"CTE Name":"__common_subplan_1","Table Index":"7"},"children":[
+	  {"name":"UNION","children":[
+	    {"name":"SEQ_SCAN","extra_info":{"Table":"memory.main.records","Projections":"_id"}},
+	    {"name":"SEQ_SCAN","extra_info":{"Table":"loghorn_db.main.records","Projections":"_id"}}]},
+	  {"name":"UNION","children":[
+	    {"name":"HASH_JOIN","extra_info":{"Join Type":"MARK","Conditions":"_id = #0"},"children":[
+	      {"name":"READ_PARQUET","extra_info":{"Filters":"` + tf + `"}},
+	      {"name":"CTE_SCAN","extra_info":{"CTE Index":"7"}}]},
+	    ` + use + `]}]}]`
+}
+
+// TestCheckPlanHotIDsCTE: a CTE read only in hot-ids probes is skipped like
+// an inline probe; one read anywhere else is checked.
+func TestCheckPlanHotIDsCTE(t *testing.T) {
+	probe := `{"name":"HASH_JOIN","extra_info":{"Join Type":"MARK","Conditions":"_id = #0"},"children":[
+	  {"name":"READ_PARQUET","extra_info":{"Filters":"` + tf + `"}},
+	  {"name":"PROJECTION","children":[{"name":"CTE_SCAN","extra_info":{"CTE Index":"7"}}]}]}`
+	got, problems := checkPlan(hotCTE(probe), "_time")
+	if len(problems) != 0 || got != (Scans{Parquet: 2}) {
+		t.Errorf("probes only: %+v %v", got, problems)
+	}
+	plain := `{"name":"PROJECTION","children":[{"name":"CTE_SCAN","extra_info":{"CTE Index":"7"}}]}`
+	got, problems = checkPlan(hotCTE(plain), "_time")
+	if len(problems) != 2 || got != (Scans{Tables: 2, Parquet: 1}) {
+		t.Errorf("read elsewhere: %+v %v, want both table scans flagged", got, problems)
+	}
+}

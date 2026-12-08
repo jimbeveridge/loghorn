@@ -553,10 +553,31 @@ func (s *Store) TraceRecords(traceID string) ([]record.Record, error) {
 // with the same service ("" or "*": every service) and from/to (zero: open,
 // both inclusive): the spans of every trace holding a candidate root (a span
 // with that name, in service and range), and the spans those candidates name
-// as parents. Only the candidates are scoped; their traces come whole. f,
-// when service is a single app, narrows the candidates to its focus too.
+// as parents. Only the candidates are scoped; their traces come whole, read
+// from the range widened by the longest stored span on each side (see
+// aggregateWhere). f, when service is a single app, narrows the candidates
+// to its focus too.
 func (s *Store) AggregateRecords(name, service string, from, to time.Time, f *query.Focus) ([]record.Record, error) {
 	defer s.read()()
+	ctx := context.Background()
+	where, args, err := s.aggregateWhere(ctx, name, service, from, to, f)
+	if err != nil {
+		return nil, err
+	}
+	return s.e.Records(ctx, where, args...)
+}
+
+// aggregateWhere is AggregateRecords' condition over all_records and its
+// arguments; the caller holds s.read().
+//
+// With a range, the outer scan is bounded too, so it skips archives outside
+// it: a trace's spans start within its root's span, so every span of a trace
+// with a candidate in [from, to] starts in [from − D, to + D], D the longest
+// stored span. A span outside that (an async span starting after its root
+// ended) is left out. Untimed spans follow the page's range rules: out with
+// a from, in with only a to. When D can't be told, the outer scan stays
+// unbounded.
+func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, to time.Time, f *query.Focus) (string, []any, error) {
 	cand := "_source = 'otel' AND message = ?"
 	args := []any{name}
 	if service != "" && service != "*" {
@@ -564,9 +585,9 @@ func (s *Store) AggregateRecords(name, service string, from, to time.Time, f *qu
 		args = append(args, service)
 	}
 	if ff, ok := focusOf(f, service); ok {
-		rf, err := resolveFocus(context.Background(), s.e, ff, s.now())
+		rf, err := resolveFocus(ctx, s.e, ff, s.now())
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		cond := rf.Cond(func(v any) string {
 			args = append(args, v)
@@ -582,7 +603,40 @@ func (s *Store) AggregateRecords(name, service string, from, to time.Time, f *qu
 		cand += " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))"
 		args = append(args, to.UnixNano())
 	}
-	return s.e.Records(context.Background(),
-		"_source = 'otel' AND (trace_id IN (SELECT trace_id FROM all_records WHERE "+cand+" AND span_id IS NOT NULL AND trace_id IS NOT NULL)"+
-			" OR span_id IN (SELECT parent_span_id FROM all_records WHERE "+cand+" AND parent_span_id IS NOT NULL))", append(args, args...)...)
+	where := "_source = 'otel'"
+	var outer []any
+	if !from.IsZero() || !to.IsZero() {
+		if d, ok := s.e.MaxSpanDuration(ctx); ok {
+			lo, loOK := padNanos(from, -d)
+			hi, hiOK := padNanos(to, d)
+			switch {
+			case from.IsZero():
+				if hiOK {
+					where += " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))"
+					outer = append(outer, hi)
+				}
+			case loOK:
+				where += " AND _time >= make_timestamp_ns(CAST(? AS BIGINT))"
+				outer = append(outer, lo)
+				if !to.IsZero() && hiOK {
+					where += " AND _time <= make_timestamp_ns(CAST(? AS BIGINT))"
+					outer = append(outer, hi)
+				}
+			}
+		}
+	}
+	where += " AND (trace_id IN (SELECT trace_id FROM all_records WHERE " + cand + " AND span_id IS NOT NULL AND trace_id IS NOT NULL)" +
+		" OR span_id IN (SELECT parent_span_id FROM all_records WHERE " + cand + " AND parent_span_id IS NOT NULL))"
+	return where, append(append(outer, args...), args...), nil
+}
+
+// padNanos is t moved by d, in Unix nanoseconds; ok is false when that
+// leaves the range an int64 holds (no bound on that side).
+func padNanos(t time.Time, d time.Duration) (ns int64, ok bool) {
+	const limit = 1 << 62 // well inside int64 nanoseconds (about 146 years from 1970)
+	base := t.UnixNano()
+	if base > limit || base < -limit || d > limit || d < -limit {
+		return 0, false
+	}
+	return base + int64(d), true
 }

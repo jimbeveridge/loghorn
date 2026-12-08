@@ -51,6 +51,9 @@ func pushdownSpan(seq int, ts time.Time, n int) record.Record {
 		"duration_ms": json.Number("5"), "service.name": "shop-api", "service.instance.id": "I-mid",
 		"vcs.ref.head.name": "main", "host.name": "laptop",
 	}
+	if n == 5 { // a parent, so a plan of parent_span_id IS NOT NULL is not empty
+		f["parent_span_id"] = fmt.Sprintf("%016x", 4)
+	}
 	raw, _ := json.Marshal(f)
 	return record.Record{Seq: seq, Time: ts, Source: record.SourceOtel, AppKey: "shop", Fields: f, Raw: raw}
 }
