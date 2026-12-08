@@ -6,6 +6,7 @@ import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
 import { copyButton, copyTableBar } from "./copy.js";
+import { fillOn, pinAt, removeColumn, stableAdaptive, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { back as navBack, initNav, navState, runsCrumb } from "./nav.js";
 import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadRuns, loadWorkspaces, noteSince, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
@@ -22,6 +23,7 @@ export const state = {
   filters: [],
   search: "",
   columns: [],
+  hide: [], // paths the interval never adds (a removed column)
   sort: { field: "", desc: true },
   limit: 0,
   view: "samples",
@@ -461,6 +463,8 @@ function applyQuery(q) {
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
   state.filters = Array.isArray(q.filters) ? q.filters : [];
   state.columns = Array.isArray(q.columns) ? q.columns : [];
+  state.hide = Array.isArray(q.hide) ? q.hide : [];
+  if (typeof q.fill !== "boolean") delete state.fill; // unset: on exactly when nothing is pinned
   state.view = VIEWS.includes(q.view) ? q.view : "samples";
   if (state.view === "heatmap" && state.source !== "otel") state.view = "samples"; // logs have no durations
   state.groupBy = Array.isArray(q.groupBy) ? q.groupBy : [];
@@ -1449,7 +1453,6 @@ async function openFavorite(f) {
   }
   openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id };
   closeColumnMenu();
-  hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
   syncBar();
@@ -1494,7 +1497,6 @@ function switchMode(src, q) {
   $("no-records").hidden = true;
   if (state.view === "heatmap" && state.source !== "otel") state.view = "samples"; // only spans have durations
   closeColumnMenu();
-  hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
   syncBar();
@@ -1601,7 +1603,6 @@ async function setApp(app) {
   syncReadOnly();
   if (openFav && openFav.scope === "app") openFav = null;
   closeColumnMenu();
-  hiddenThisQuery = [];
   tempWidths = {};
   clearExplore();
   reloadLists();
@@ -1613,6 +1614,8 @@ async function setApp(app) {
 // resetQueryParts clears the parts of the query that belong to one kind.
 function resetQueryParts() {
   state.columns = [];
+  state.hide = [];
+  delete state.fill;
   state.filters = [];
   state.sort = { field: "", desc: true };
   state.groupBy = [];
@@ -1851,8 +1854,42 @@ function renderGraph(result) {
   $("summary").textContent = foot;
 }
 
+// lastAdaptive is the adaptive column paths of the previous Samples result,
+// in the order shown: a new result keeps them in that order and adds new
+// ones last, so columns do not jump when the range changes.
+let lastAdaptive = [];
+
+// orderAdaptive reorders result's adaptive columns (and their cells) in the
+// slots they already occupy; the pinned columns stay where they are.
+function orderAdaptive(result) {
+  if (!Array.isArray(result.columns)) return;
+  const slots = [];
+  result.columns.forEach((c, i) => {
+    if (c.adaptive) slots.push(i);
+  });
+  if (!slots.length) return;
+  const order = stableAdaptive(lastAdaptive, slots.map((i) => result.columns[i].path));
+  lastAdaptive = order;
+  const at = new Map(slots.map((i) => [result.columns[i].path, i]));
+  const from = order.map((p) => at.get(p));
+  const cols = result.columns.slice();
+  slots.forEach((slot, k) => {
+    cols[slot] = result.columns[from[k]];
+  });
+  const move = (arr) => {
+    const out = arr.slice();
+    slots.forEach((slot, k) => {
+      out[slot] = arr[from[k]];
+    });
+    return out;
+  };
+  result.columns = cols;
+  for (const row of result.rows || []) if (Array.isArray(row.cells)) row.cells = move(row.cells);
+}
+
 export function render(result) {
   takePick(result);
+  orderAdaptive(result);
   lastResult = result;
   lastResultKey = resultKey();
   const head = $("head");
@@ -1962,7 +1999,7 @@ async function loadBatch(next) {
   for (const b of buttons) b.disabled = true;
   try {
     const columns = base.columns.map((c) => c.path);
-    const [body, extra] = withPick(Object.assign(listQuery(), { columns, offset }));
+    const [body, extra] = withPick(Object.assign(listQuery(), { columns, offset, fill: false }));
     const res = await api("POST", "/api/query", body);
     if (q0 !== querySeq || l0 !== listSeq || mine !== moreSeq || lastResult !== base) return;
     res.offset = offset;
@@ -2076,7 +2113,8 @@ function icon(name) {
 function headerCell(c, names) {
   const th = el("th");
   th.dataset.path = c.path;
-  th.title = c.path + " : " + c.type;
+  th.title = c.path + " : " + c.type + (c.adaptive ? " (adaptive: added automatically)" : "");
+  if (c.adaptive) th.classList.add("adaptive");
   const inner = el("div", "th-inner");
   const label = breakable(colName(c, names));
   label.classList.add("th-menu");
@@ -2269,13 +2307,27 @@ function startResize(e, th) {
   grip.addEventListener("pointercancel", up);
 }
 
-// renderRestore shows the restore button while the shown columns differ from
-// the schema's default columns.
+// renderRestore shows the restore button while anything is pinned or hidden
+// or Adaptive is off, and keeps the Adaptive checkbox in step with state.
 function renderRestore() {
-  const def = schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns : [];
-  const cols = currentColumns();
-  $("col-restore").hidden = !def.length || (cols.length === def.length && cols.every((p, i) => p === def[i]));
+  $("col-restore").hidden = !state.columns.length && !state.hide.length && fillOn(state);
   $("col-all").hidden = !unshownFields().length;
+  $("col-adaptive").checked = fillOn(state);
+}
+
+// toggleAdaptive turns the interval's added columns on or off. Off pins the
+// adaptive columns on show after the pins, so the table stays as it is.
+function toggleAdaptive() {
+  closeColumnMenu();
+  if ($("col-adaptive").checked) {
+    state.fill = true;
+  } else {
+    const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+    const adaptive = cols.filter((c) => c.adaptive).map((c) => c.path);
+    state.columns = state.columns.concat(adaptive.filter((p) => !state.columns.includes(p)));
+    state.fill = false;
+  }
+  runQuery();
 }
 
 // unshownFields are the schema's fields, not hidden, that are not shown as
@@ -2290,7 +2342,7 @@ function unshownFields() {
 
 // showAllColumns keeps the shown columns in order and adds every other field.
 function showAllColumns() {
-  setColumns([...currentColumns(), ...unshownFields()]);
+  setPins([...currentColumns(), ...unshownFields()], []);
 }
 
 // preOf is a <pre> whose http(s) URLs are links.
@@ -3491,7 +3543,6 @@ function drawMetrics() {
 // Clicking a Samples header label or a sidebar column name opens a menu with
 // the column's formatting (saved to the schema), hide, sort and placement.
 
-let hiddenThisQuery = []; // paths hidden in this query, most recent first
 let menuPath = "";
 let menuAnchor = null;
 let labelCommit = null; // saves the menu's label input if it changed
@@ -3506,28 +3557,44 @@ function colInfo(path) {
   return { path, type: (c && c.type) || "string", label: (c && c.label) || "" };
 }
 
-function setColumns(cols) {
+// setPins sets the pinned columns (and optionally the hidden ones) and runs
+// the query. fill is written explicitly: pinning would otherwise turn the
+// unset fill off and drop the adaptive columns the user is looking at.
+function setPins(columns, hide) {
   closeColumnMenu();
-  state.columns = cols;
-  runQuery();
+  const fill = fillOn(state);
+  state.columns = columns;
+  if (hide) state.hide = hide;
+  state.fill = fill;
+  return runQuery();
 }
 
-// hideColumn removes path from this query's columns; the last one stays.
+// shownPinned is the pinned paths the result shows, in display order.
+function shownPinned() {
+  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+  return cols.filter((c) => !c.adaptive && state.columns.includes(c.path)).map((c) => c.path);
+}
+
+// hideColumn unpins path and hides it, so the interval does not bring it
+// back; the last shown column stays.
 function hideColumn(path) {
-  const cols = currentColumns().filter((p) => p !== path);
-  if (!cols.length) return;
-  hiddenThisQuery = [path, ...hiddenThisQuery.filter((p) => p !== path)];
-  setColumns(cols);
+  if (currentColumns().filter((p) => p !== path).length < 1) return;
+  const r = removeColumn({ columns: state.columns, hide: state.hide }, path);
+  setPins(r.columns, r.hide);
 }
 
-// moveColumnAfter places path (shown or not) immediately right of afterPath.
+// addColumn pins path at the end of the pinned columns and unhides it.
+function addColumn(path) {
+  setPins(pinAt(state.columns, shownPinned(), path, Infinity), unhide(state.hide, path));
+}
+
+// moveColumnAfter places shown column path immediately right of afterPath.
 function moveColumnAfter(path, afterPath) {
   if (path === afterPath) return;
-  const cols = currentColumns().filter((p) => p !== path);
-  const i = cols.indexOf(afterPath);
+  const rest = currentColumns().filter((p) => p !== path);
+  const i = rest.indexOf(afterPath);
   if (i < 0) return;
-  cols.splice(i + 1, 0, path);
-  setColumns(cols);
+  setPins(pinAt(state.columns, shownPinned(), path, i + 1), unhide(state.hide, path));
 }
 
 // columnIcons is the column menu's icon row: hide; move to the start, left,
@@ -3642,11 +3709,7 @@ async function copyColumnValues(path, button) {
 // moveColumnTo puts shown column path at index to, then reopens the menu on
 // its new heading so the arrows can be clicked again.
 async function moveColumnTo(path, to) {
-  const cols = currentColumns().filter((p) => p !== path);
-  cols.splice(to, 0, path);
-  closeColumnMenu();
-  state.columns = cols;
-  await runQuery();
+  await setPins(pinAt(state.columns, shownPinned(), path, to), unhide(state.hide, path));
   const label = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"] .th-menu');
   if (label) openColumnMenu(path, label);
 }
@@ -3662,7 +3725,7 @@ function alphabetizeColumns() {
     if (ka !== kb) return ka < kb ? -1 : 1;
     return a < b ? -1 : a > b ? 1 : 0;
   });
-  setColumns(cols);
+  setPins(cols);
 }
 
 function closeColumnMenu() {
@@ -3808,27 +3871,32 @@ function openColumnSubmenu(path, anchorEl) {
   const sub = $("col-sub");
   sub.replaceChildren();
   const shown = currentColumns();
-  const add = hiddenThisQuery.filter((p) => !shown.includes(p));
+  const add = [];
   for (const f of schemaFields()) {
     if (!shown.includes(f.path) && !add.includes(f.path)) add.push(f.path);
   }
-  const list = (title, paths, empty) => {
+  for (const p of state.hide) if (!shown.includes(p) && !add.includes(p)) add.push(p);
+  add.sort();
+  const list = (title, paths, empty, onPick, tip) => {
     const box = el("div", "menu-list");
     box.append(el("div", "menu-title", title));
     if (!paths.length) box.append(el("div", "muted menu-empty", empty));
     for (const p of paths) {
       const f = fieldByPath(p);
-      const b = menuButton("", () => moveColumnAfter(p, path));
+      const b = menuButton("", () => onPick(p));
       b.classList.add("fpath");
       b.append(document.createTextNode(p));
       if (f && f.label) b.append(el("span", "flabel", " " + f.label));
-      if (hiddenThisQuery.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
-      b.title = "put " + p + " right of " + path;
+      if (state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
+      b.title = tip(p);
       box.append(b);
     }
     return box;
   };
-  sub.append(list("Add", add, "every field is shown"), list("Move", shown.filter((p) => p !== path), "no other columns"));
+  sub.append(
+    list("Add", add, "every field is shown", addColumn, (p) => "pin " + p + " as the last pinned column"),
+    list("Move", shown.filter((p) => p !== path), "no other columns", (p) => moveColumnAfter(path, p), (p) => "put " + path + " right of " + p),
+  );
   placeMenu(sub, anchorEl, true);
 }
 
@@ -3851,8 +3919,13 @@ function wireColumns() {
     if (e.key === "Escape" && menuPath) closeColumnMenu();
   });
   $("col-restore").addEventListener("click", () => {
-    setColumns([]);
+    closeColumnMenu();
+    state.columns = [];
+    state.hide = [];
+    state.fill = true;
+    runQuery();
   });
+  $("col-adaptive").addEventListener("change", toggleAdaptive);
   $("col-az").addEventListener("click", alphabetizeColumns);
   $("col-all").addEventListener("click", showAllColumns);
 }

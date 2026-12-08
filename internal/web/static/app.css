@@ -666,3 +666,6 @@ tr:hover > td.has-copy > .cell-copy, .cell-copy:focus-visible, .cell-copy.copied
 .mode-runs #ctx-workspace, .mode-runs #ctx-run, .mode-runs #focus-banner { display: none !important; }
 #filter-ws { margin-bottom: 6px; }
 .mode-runs #body tr.row { cursor: pointer; }
+
+/* an adaptive column was added by the interval, not pinned: it reads as automatic */
+th.adaptive .th-menu { font-style: italic; font-weight: 400; }
