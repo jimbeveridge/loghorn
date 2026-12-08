@@ -1901,6 +1901,7 @@ export function render(result) {
   appendRows(result.rows, result.columns);
   renderSamplesFooter(result);
   renderColumnNames();
+  renderRestore();
   applyWidths();
 }
 
@@ -2004,6 +2005,8 @@ async function loadBatch(next) {
     if (q0 !== querySeq || l0 !== listSeq || mine !== moreSeq || lastResult !== base) return;
     res.offset = offset;
     res.pick = extra;
+    const adaptive = new Set(base.columns.filter((c) => c.adaptive).map((c) => c.path));
+    for (const c of res.columns) if (adaptive.has(c.path)) c.adaptive = true;
     render(res);
     $("results").scrollTop = 0;
   } catch (err) {
@@ -2620,7 +2623,7 @@ function renderColumnNames() {
     const b = el("button", "colname" + (mark ? " col-" + mark : ""));
     b.type = "button";
     b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to add as a column");
-    b.setAttribute("aria-label", path + (tip ? ", " + tip : ""));
+    b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
     b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
     b.append(el("span", "col-path", path));
     b.append(el("span", "col-pct", sharePercent(path, !!c)));
@@ -3598,6 +3601,11 @@ function colInfo(path) {
 // unset fill off and drop the adaptive columns the user is looking at.
 function setPins(columns, hide) {
   closeColumnMenu();
+  if (state.source === "runs") {
+    // Runs has no adaptive columns and no hide: the list is just the columns.
+    state.columns = columns;
+    return runQuery();
+  }
   const fill = fillOn(state);
   state.columns = columns;
   if (hide) state.hide = hide;
@@ -3605,8 +3613,14 @@ function setPins(columns, hide) {
   return runQuery();
 }
 
+// pinList is the list pinAt edits: the pins, or in Runs mode the shown columns.
+function pinList() {
+  return state.source === "runs" ? currentColumns() : state.columns;
+}
+
 // shownPinned is the pinned paths the result shows, in display order.
 function shownPinned() {
+  if (state.source === "runs") return currentColumns();
   const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
   return cols.filter((c) => !c.adaptive && state.columns.includes(c.path)).map((c) => c.path);
 }
@@ -3615,13 +3629,14 @@ function shownPinned() {
 // back; the last shown column stays.
 function hideColumn(path) {
   if (currentColumns().filter((p) => p !== path).length < 1) return;
+  if (state.source === "runs") return setPins(currentColumns().filter((p) => p !== path));
   const r = removeColumn({ columns: state.columns, hide: state.hide }, path);
   setPins(r.columns, r.hide);
 }
 
 // addColumn pins path at the end of the pinned columns and unhides it.
 function addColumn(path) {
-  setPins(pinAt(state.columns, shownPinned(), path, Infinity), unhide(state.hide, path));
+  setPins(pinAt(pinList(), shownPinned(), path, Infinity), unhide(state.hide, path));
 }
 
 // moveColumnAfter places shown column path immediately right of afterPath.
@@ -3630,7 +3645,7 @@ function moveColumnAfter(path, afterPath) {
   const rest = currentColumns().filter((p) => p !== path);
   const i = rest.indexOf(afterPath);
   if (i < 0) return;
-  setPins(pinAt(state.columns, shownPinned(), path, i + 1), unhide(state.hide, path));
+  setPins(pinAt(pinList(), shownPinned(), path, i + 1), unhide(state.hide, path));
 }
 
 // columnIcons is the column menu's icon row: hide; move to the start, left,
@@ -3638,7 +3653,9 @@ function moveColumnAfter(path, afterPath) {
 function columnIcons(path, shown) {
   const row = el("div", "menu-icons");
   const i = shown.indexOf(path);
-  const last = shown.length - 1;
+  // A pinned column moves only within the pins: they always come first.
+  const sp = shownPinned();
+  const last = sp.includes(path) ? sp.length - 1 : shown.length - 1;
   const f = fieldByPath(path); // null for a Table-view metric column
   const ro = !!noSaveWhy();
   const add = (content, tip, disabled, onClick) => {
@@ -3745,7 +3762,7 @@ async function copyColumnValues(path, button) {
 // moveColumnTo puts shown column path at index to, then reopens the menu on
 // its new heading so the arrows can be clicked again.
 async function moveColumnTo(path, to) {
-  await setPins(pinAt(state.columns, shownPinned(), path, to), unhide(state.hide, path));
+  await setPins(pinAt(pinList(), shownPinned(), path, to), unhide(state.hide, path));
   const label = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"] .th-menu');
   if (label) openColumnMenu(path, label);
 }
@@ -3902,7 +3919,7 @@ function sortBy(path, desc) {
 }
 
 // openColumnSubmenu lists fields to add, and the other shown columns to move,
-// right of path: those hidden in this query first under Add.
+// right of path: Add lists the fields not shown, A to Z (hidden ones marked).
 function openColumnSubmenu(path, anchorEl) {
   const sub = $("col-sub");
   sub.replaceChildren();
