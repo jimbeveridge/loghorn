@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,6 +43,22 @@ func whereOf(t *testing.T, s *Store, favs []SQLFavorite, id string) string {
 	return res.Rows[0][0].(string)
 }
 
+// rowsText is fmt.Sprint(rows) with JSON cells as text: before Go 1.27
+// json.RawMessage prints as bytes.
+func rowsText(rows [][]any) string {
+	out := make([][]any, len(rows))
+	for i, r := range rows {
+		out[i] = make([]any, len(r))
+		for j, v := range r {
+			if m, ok := v.(json.RawMessage); ok {
+				v = string(m)
+			}
+			out[i][j] = v
+		}
+	}
+	return fmt.Sprint(out)
+}
+
 func TestFavoritesTable(t *testing.T) {
 	s := sqlStore(t, 2)
 	favs := []SQLFavorite{
@@ -56,7 +73,7 @@ func TestFavoritesTable(t *testing.T) {
 	if got := strings.Join(res.Columns, ","); got != want {
 		t.Fatalf("columns %s\nwant    %s", got, want)
 	}
-	got := fmt.Sprint(res.Rows)
+	got := rowsText(res.Rows)
 	wantRows := `[[errs Errors <nil> global <nil> logs "severity" = 'ERROR' 1h now ["message","code"] /?fav=global:errs] [slow Slow <nil> app shop-api spans TRUE all now <nil> <nil>]]`
 	if got != wantRows {
 		t.Fatalf("rows %s\nwant %s", got, wantRows)

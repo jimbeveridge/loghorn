@@ -26,7 +26,9 @@ func addSync(t *testing.T, e *Engine, rs ...record.Record) {
 	for _, r := range rs {
 		e.Add(r)
 	}
-	if !e.Sync(5 * time.Second) {
+	// Sync returns once the writer catches up; the long bound is for
+	// TestArchiveWideDayUnderLowMemory's 300 MB under -race on CI.
+	if !e.Sync(2 * time.Minute) {
 		t.Fatal("sync timed out")
 	}
 }
