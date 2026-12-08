@@ -80,7 +80,8 @@ func pushdownDay(day int) []record.Record {
 	}
 }
 
-// PushdownRecords are the fixture's records, Seq set (day<<32 + n).
+// PushdownRecords are the fixture's records, Seq set (day<<32 + n). The late
+// record is last: OpenPushdown writes it after the archive.
 func PushdownRecords() []record.Record {
 	var out []record.Record
 	for day := PushdownToday - 3; day <= PushdownToday; day++ {
@@ -98,6 +99,7 @@ func PushdownRecords() []record.Record {
 func OpenPushdown(t testing.TB, dir string) *duckstore.Engine {
 	t.Helper()
 	open := func() *duckstore.Engine {
+		t.Helper()
 		e, err := duckstore.OpenFiles(config.Input{}, nil, pushdownOptions(dir))
 		if err != nil {
 			t.Fatal(err)

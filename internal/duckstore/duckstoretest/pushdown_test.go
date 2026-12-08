@@ -3,6 +3,7 @@ package duckstoretest
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
@@ -48,8 +49,11 @@ func TestCheckDetectsCast(t *testing.T) {
 	if _, err := e.DB().Exec(`CREATE VIEW memory.main.cast_check AS SELECT _id, CAST(timezone('UTC', _time) AS TIMESTAMPTZ) AS "time" FROM memory.main.all_records`); err != nil {
 		t.Fatal(err)
 	}
-	_, err := plantest.Check(e.DB(), `SELECT _id FROM cast_check WHERE "time" >= ?`, []any{PushdownFrom}, "_time", plantest.Scans{})
+	got, err := plantest.Check(e.DB(), `SELECT _id FROM cast_check WHERE "time" >= ?`, []any{PushdownFrom}, "_time", PushdownScans)
 	if err == nil {
 		t.Fatal("a cast filter passed the plan check")
+	}
+	if got.Tables < PushdownScans.Tables || got.Parquet < PushdownScans.Parquet || !strings.Contains(err.Error(), "has no filter on _time") {
+		t.Errorf("failed for the wrong reason: scans %+v, error %v", got, err)
 	}
 }
