@@ -14,6 +14,7 @@ import (
 var RunsFields = runsFields(
 	"key", schema.TString,
 	"app_key", schema.TString,
+	"env_key", schema.TString,
 	"service", schema.TString,
 	"env", schema.TString,
 	"host", schema.TString,
@@ -66,23 +67,23 @@ func runsFields(pt ...any) []schema.Field {
 // collapses one test invocation, or one loghorn run, to a row. Times are
 // TIMESTAMPTZ and the run key is runKeySQL, as in loghorn.instances. The
 // view is unordered; read it ORDER BY last_time DESC NULLS LAST, key.
-const runsSelect = `SELECT key, app_key, service, env, host, repo, branch, "commit", pid,
+const runsSelect = `SELECT key, app_key, env_key, service, env, host, repo, branch, "commit", pid,
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
   CAST(epoch_us(last_time) - epoch_us(first_time) AS DOUBLE) / 1000 AS duration_ms, records, instances, is_test,
   test_run, coalesce('test:' || test_run, key) AS test_run_key
 FROM (
-  SELECT run_key AS key, app_key, service, env, host, repo, branch, any_value(run_commit) AS "commit",
+  SELECT run_key AS key, app_key, env_key, service, env, host, repo, branch, any_value(run_commit) AS "commit",
     CASE WHEN count(DISTINCT pid) = 1 THEN min(pid) END AS pid,
     min(first_time) AS first_time, max(last_time) AS last_time,
     CAST(sum(n) AS BIGINT) AS records, count(*) AS instances, coalesce(bool_or(test), false) AS is_test,
     min_by(test_run, first_id) FILTER (WHERE test_run IS NOT NULL) AS test_run
   FROM (
-    SELECT ` + runKeySQL + ` AS run_key, app_key, host, repo, branch, env, service, pid, first_time, last_time, n, test, test_run, first_id,
+    SELECT ` + runKeySQL + ` AS run_key, app_key, env_key, host, repo, branch, env, service, pid, first_time, last_time, n, test, test_run, first_id,
       min_by("commit", first_id) FILTER (WHERE "commit" IS NOT NULL) OVER (PARTITION BY app_key, ` + runKeySQL + `) AS run_commit
     FROM ` + sessionSchema + `all_instances
     WHERE kind IN ('instance', 'pid', 'launch')
   )
-  GROUP BY run_key, app_key, service, env, host, repo, branch
+  GROUP BY run_key, app_key, env_key, service, env, host, repo, branch
 )`
 
 // runsRelation is loghorn.runs (runsSelect) with all_records' columns, as
@@ -90,12 +91,12 @@ FROM (
 // order (last_time NULLS FIRST, key, app_key, then the lane's facets NULLS
 // FIRST), stable within one statement; _time is last_time and _first
 // first_time (TIMESTAMP_NS, UTC); _raw and attributes are the row as its
-// JSON object (record.RunsJSONSQL). _test is is_test, for the cond of a
+// JSON object (record.RunsJSONSQL). _test is is_test and _env env_key (the model's environment), for the cond of a
 // focus's Tests scope (query.Focus.RunsCond).
-const runsRelation = `SELECT row_number() OVER (ORDER BY last_time ASC NULLS FIRST, key ASC, app_key ASC, service ASC NULLS FIRST, env ASC NULLS FIRST, host ASC NULLS FIRST, repo ASC NULLS FIRST, branch ASC NULLS FIRST) AS _id,
+const runsRelation = `SELECT row_number() OVER (ORDER BY last_time ASC NULLS FIRST, key ASC, app_key ASC, env_key ASC, service ASC NULLS FIRST, env ASC NULLS FIRST, host ASC NULLS FIRST, repo ASC NULLS FIRST, branch ASC NULLS FIRST) AS _id,
   CAST(timezone('UTC', last_time) AS TIMESTAMP_NS) AS _time, false AS _time_inherited, app_key AS _app_key, '` + record.SourceRuns + `' AS _source,
   encode(_j) AS _raw, CAST(_j AS JSON) AS attributes, CAST(timezone('UTC', first_time) AS TIMESTAMP_NS) AS _first,
-  is_test AS _test
+  is_test AS _test, env_key AS _env
 FROM (SELECT *, ` + record.RunsJSONSQL + ` AS _j FROM (` + runsSelect + `))`
 
 // runsRecord is the record a runs row (its JSON object, raw) stands for:

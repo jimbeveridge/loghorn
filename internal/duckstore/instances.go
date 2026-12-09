@@ -25,22 +25,16 @@ const PidGap = 30 * time.Minute
 // test run's id (testRunOf; NULL for a group). "commit" is a SQL keyword,
 // so it is always quoted.
 //
+// env_key (record.EnvDevApp, EnvDevTest; envOf) is part of the key: a process
+// whose records split between environments has one row per environment, each
+// with its own bounds and count.
+//
 // A new column goes in five places that must agree: this DDL,
 // instanceColumns (the tests' ixRows scans it), allInstancesView's merge,
 // saveInstances' upsert and placeholders, and rebuildSQL's final SELECT.
 // Then bump instancesConfig, so existing files rebuild their index.
 func instancesDDL(ref string) string {
-	return "CREATE TABLE IF NOT EXISTS " + ref + ` (kind VARCHAR, key VARCHAR, app_key VARCHAR, host VARCHAR, repo VARCHAR, branch VARCHAR, env VARCHAR, service VARCHAR, "commit" VARCHAR, pid BIGINT, run_value VARCHAR, day INTEGER, first_time TIMESTAMP_NS, last_time TIMESTAMP_NS, first_id BIGINT, last_id BIGINT, n BIGINT, test BOOLEAN DEFAULT false, test_run VARCHAR, PRIMARY KEY (kind, key))`
-}
-
-// addInstanceColumns gives an _instances made by an older loghorn the
-// columns added since, in table order (false or NULL until EnsureInstances
-// rebuilds the rows).
-func addInstanceColumns(ref string) []string {
-	return []string{
-		"ALTER TABLE " + ref + " ADD COLUMN IF NOT EXISTS test BOOLEAN DEFAULT false",
-		"ALTER TABLE " + ref + " ADD COLUMN IF NOT EXISTS test_run VARCHAR",
-	}
+	return "CREATE TABLE IF NOT EXISTS " + ref + ` (kind VARCHAR, key VARCHAR, app_key VARCHAR, env_key VARCHAR NOT NULL, host VARCHAR, repo VARCHAR, branch VARCHAR, env VARCHAR, service VARCHAR, "commit" VARCHAR, pid BIGINT, run_value VARCHAR, day INTEGER, first_time TIMESTAMP_NS, last_time TIMESTAMP_NS, first_id BIGINT, last_id BIGINT, n BIGINT, test BOOLEAN DEFAULT false, test_run VARCHAR, PRIMARY KEY (kind, key, env_key))`
 }
 
 // testRunAttrs are the attributes that name a test run, in precedence
@@ -61,9 +55,9 @@ func testRunOf(fields map[string]any) string {
 }
 
 // instanceColumns are _instances' columns in table order.
-const instanceColumns = `kind, key, app_key, host, repo, branch, env, service, "commit", pid, run_value, day, first_time, last_time, first_id, last_id, n, test, test_run`
+const instanceColumns = `kind, key, app_key, env_key, host, repo, branch, env, service, "commit", pid, run_value, day, first_time, last_time, first_id, last_id, n, test, test_run`
 
-// allInstancesView merges the parts' rows of one (kind, key): bounds are
+// allInstancesView merges the parts' rows of one (kind, key, env_key): bounds are
 // min and max, n a sum, test an OR, and every other column (test_run
 // last) the first non-NULL value in first_id order.
 func allInstancesView(refs []string) string {
@@ -74,14 +68,14 @@ func allInstancesView(refs []string) string {
 	first := func(c string) string {
 		return "min_by(" + c + ", first_id) FILTER (WHERE " + c + " IS NOT NULL) AS " + c
 	}
-	cols := []string{"kind", "key"}
+	cols := []string{"kind", "key", "env_key"}
 	for _, c := range []string{"app_key", "host", "repo", "branch", "env", "service", `"commit"`, "pid", "run_value", "day"} {
 		cols = append(cols, first(c))
 	}
 	cols = append(cols, "min(first_time) AS first_time", "max(last_time) AS last_time",
 		"min(first_id) AS first_id", "max(last_id) AS last_id", "sum(n)::BIGINT AS n", "bool_or(test) AS test", first("test_run"))
 	return "CREATE OR REPLACE VIEW " + sessionSchema + "all_instances AS SELECT " + strings.Join(cols, ", ") +
-		" FROM (" + strings.Join(sel, " UNION ALL ") + ") GROUP BY kind, key"
+		" FROM (" + strings.Join(sel, " UNION ALL ") + ") GROUP BY kind, key, env_key"
 }
 
 // GroupKey is the key of the group of records with no identity that have
@@ -108,7 +102,7 @@ func GroupKey(app string, host, repo, branch, env, service, commit *string, day 
 // instRow is one _instances row, or a batch's part of one. An empty string
 // is NULL, as is a zero time.
 type instRow struct {
-	kind, key, app                           string
+	kind, key, app, envKey                   string
 	host, repo, branch, env, service, commit string
 	pid                                      *int64
 	runValue, testRun                        string
@@ -119,7 +113,8 @@ type instRow struct {
 }
 
 // merge adds o, a later record's row of the same key, to x: bounds widen, n
-// adds, test ORs, and each facet keeps its first non-NULL value.
+// adds, test ORs, and each facet keeps its first non-NULL value. envKey is
+// part of the key, so o has x's.
 func (x *instRow) merge(o *instRow) {
 	x.n += o.n
 	x.test = x.test || o.test
@@ -181,16 +176,16 @@ func newIndexer(load func(pidKey) (pidSession, bool)) *indexer {
 	return &indexer{sessions: map[pidKey]pidSession{}, load: load}
 }
 
-// assign aggregates recs, in order, to one row per (kind, key), without
+// assign aggregates recs, in order, to one row per (kind, key, env_key), without
 // changing the session cache. commit applies the batch's pid sessions to
 // the cache; call it only once the rows are committed.
 func (x *indexer) assign(recs []record.Record) (rows []instRow, commit func()) {
-	byKey := map[[2]string]*instRow{}
-	var order [][2]string
+	byKey := map[[3]string]*instRow{}
+	var order [][3]string
 	open := map[pidKey]pidSession{} // this batch's sessions
 	for _, r := range recs {
 		row := x.row(r, open)
-		k := [2]string{row.kind, row.key}
+		k := [3]string{row.kind, row.key, row.envKey}
 		if have := byKey[k]; have != nil {
 			have.merge(&row)
 			continue
@@ -214,6 +209,7 @@ func (x *indexer) row(r record.Record, open map[pidKey]pidSession) instRow {
 	pr := record.PromotedOf(r)
 	row := instRow{
 		app:     r.AppKey,
+		envKey:  envOf(r.Fields),
 		host:    record.Identity(r.Fields, record.AttrHost),
 		repo:    record.Identity(r.Fields, record.AttrRepo),
 		branch:  record.Identity(r.Fields, record.AttrBranch),
@@ -354,13 +350,13 @@ func (e *Engine) saveInstances(p *part, rows []instRow) error {
 	for len(rows) > 0 {
 		n := min(len(rows), 500)
 		var sb strings.Builder
-		args := make([]any, 0, n*19)
+		args := make([]any, 0, n*20)
 		sb.WriteString("INSERT INTO " + p.instancesRef() + " (" + instanceColumns + ") VALUES ")
 		for i, r := range rows[:n] {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+			sb.WriteString("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 			var pid, day, ft, lt any
 			if r.pid != nil {
 				pid = *r.pid
@@ -371,11 +367,11 @@ func (e *Engine) saveInstances(p *part, rows []instRow) error {
 			if !r.firstTime.IsZero() {
 				ft, lt = r.firstTime, r.lastTime
 			}
-			args = append(args, r.kind, r.key, nullStr(r.app), nullStr(r.host), nullStr(r.repo),
+			args = append(args, r.kind, r.key, nullStr(r.app), r.envKey, nullStr(r.host), nullStr(r.repo),
 				nullStr(r.branch), nullStr(r.env), nullStr(r.service), nullStr(r.commit), pid,
 				nullStr(r.runValue), day, ft, lt, r.firstID, r.lastID, r.n, r.test, nullStr(r.testRun))
 		}
-		sb.WriteString(` ON CONFLICT (kind, key) DO UPDATE SET
+		sb.WriteString(` ON CONFLICT (kind, key, env_key) DO UPDATE SET
 			first_time = least(first_time, excluded.first_time), last_time = greatest(last_time, excluded.last_time),
 			first_id = least(first_id, excluded.first_id), last_id = greatest(last_id, excluded.last_id),
 			n = n + excluded.n, test = test OR excluded.test`)

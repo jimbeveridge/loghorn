@@ -116,8 +116,9 @@ func (e *Engine) attachFiles() error {
 // keeps its stamp: one at another version is Migrate's to change. A new
 // file's _instances is stamped as built with the current run attributes;
 // an existing file that had no _instances loses its _instances stamp, so
-// EnsureInstances rebuilds it. An _instances from before the test column
-// gains it here; its older stamp makes EnsureInstances fill it.
+// EnsureInstances rebuilds it. An _instances from before env_key
+// (no env_key column, a PRIMARY KEY of (kind, key)): it is dropped and counts as
+// missing, so EnsureInstances rebuilds it.
 func (e *Engine) createTables(p *part) error {
 	created, err := e.missingTable(p.alias, recordsTable)
 	if err != nil {
@@ -127,10 +128,26 @@ func (e *Engine) createTables(p *part) error {
 	if err != nil {
 		return err
 	}
+	dropOld := false
+	if !noIndex {
+		old, err := e.oldInstances(p.alias)
+		if err != nil {
+			return err
+		}
+		if old {
+			noIndex, dropOld = true, true
+		}
+	}
 	if err := e.exec("BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	for _, ddl := range append([]string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())}, addInstanceColumns(p.instancesRef())...) {
+	if dropOld {
+		err = e.exec("DROP TABLE " + p.instancesRef())
+	}
+	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())} {
+		if err != nil {
+			break
+		}
 		if err = e.exec(ddl); err != nil {
 			break
 		}
@@ -150,6 +167,13 @@ func (e *Engine) createTables(p *part) error {
 	}
 	e.exec("ROLLBACK")
 	return err
+}
+
+// oldInstances reports whether catalog's _instances predates env_key.
+func (e *Engine) oldInstances(catalog string) (bool, error) {
+	var n int
+	err := e.wc.QueryRowContext(bg, `SELECT count(*) FROM duckdb_columns() WHERE database_name = ? AND table_name = '_instances' AND column_name = 'env_key'`, catalog).Scan(&n)
+	return n == 0, err
 }
 
 // closeFiles checkpoints the database file at Close, so the next open

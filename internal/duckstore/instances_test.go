@@ -3,6 +3,7 @@ package duckstore
 import (
 	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -30,7 +31,7 @@ func ixRec(app string, ts time.Time, kv ...any) record.Record {
 }
 
 type ixRow struct {
-	kind, key                                          string
+	kind, key, envKey                                  string
 	app, host, repo, branch, env, service, commit, run sql.NullString
 	pid                                                sql.NullInt64
 	day                                                sql.NullInt32
@@ -53,7 +54,7 @@ func ixRows(t *testing.T, e *Engine, table, where string, args ...any) []ixRow {
 	var out []ixRow
 	for rows.Next() {
 		var r ixRow
-		if err := rows.Scan(&r.kind, &r.key, &r.app, &r.host, &r.repo, &r.branch, &r.env, &r.service, &r.commit,
+		if err := rows.Scan(&r.kind, &r.key, &r.app, &r.envKey, &r.host, &r.repo, &r.branch, &r.env, &r.service, &r.commit,
 			&r.pid, &r.run, &r.day, &r.first, &r.last, &r.firstID, &r.lastID, &r.n, &r.test, &r.testRun); err != nil {
 			t.Fatal(err)
 		}
@@ -404,6 +405,9 @@ func TestRebuildMatchesLive(t *testing.T) {
 	// The same launch after its lines joined the child's app and service: a
 	// second launch row.
 	at(d1, t1(46), "other", record.RunIDField, "R1", "otel.resource.service.name", "shop-api")
+	// A process whose records split between environments.
+	at(d1, t1(47), "shop", "otel.resource.service.instance.id", "S", "test.case.name", "TestS")
+	at(d1, t1(48), "shop", "otel.resource.service.instance.id", "S")
 	at(d1, time.Time{}, "shop", "host.name", "laptop")
 	at(d2, t2(0), "shop", "host.name", "laptop")
 	at(d2, t2(1), "shop", "otel.resource.service.instance.id", "A")
@@ -418,7 +422,7 @@ func TestRebuildMatchesLive(t *testing.T) {
 	}
 	const table = "loghorn_db.main._instances"
 	live := ixRows(t, e, table, "true")
-	if len(live) != 13 {
+	if len(live) != 15 {
 		t.Errorf("%d live rows: %+v", len(live), live)
 	}
 	if _, err := e.DB().Exec("DELETE FROM loghorn_db.main._meta WHERE key = 'instances_config'"); err != nil {
@@ -433,7 +437,7 @@ func TestRebuildMatchesLive(t *testing.T) {
 	if err := e.EnsureInstances(&progress); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(progress.String(), "indexing runs in 18 records") {
+	if !strings.Contains(progress.String(), "indexing runs in 20 records") {
 		t.Errorf("progress %q", progress.String())
 	}
 	rebuilt := ixRows(t, e, table, "true")
@@ -593,5 +597,92 @@ func TestInstancesTestRun(t *testing.T) {
 	}
 	if got := ixRows(t, e, table, "true"); !reflect.DeepEqual(got, live) {
 		t.Errorf("rebuilt rows differ:\nlive    %+v\nrebuilt %+v", live, got)
+	}
+}
+
+// splitRecs is a process "I1" of app shop whose first record is marked as a
+// test and whose second is not; pid session records the same without an id.
+func splitRecs(ids bool) (test, app record.Record) {
+	kv := []any{"otel.resource.service.name", "shop-api", "otel.resource.host.name", "laptop"}
+	if ids {
+		kv = append(kv, "otel.resource.service.instance.id", "I1")
+	} else {
+		kv = append(kv, "otel.resource.process.pid", 77)
+	}
+	test = ixRec("shop", ixT0, append([]any{"test.case.name", "TestX"}, kv...)...)
+	app = ixRec("shop", ixT0.Add(time.Minute), kv...)
+	return
+}
+
+func TestInstancesEnvKeySplit(t *testing.T) {
+	for _, ids := range []bool{true, false} {
+		g := newRig(t)
+		test, app := splitRecs(ids)
+		g.add(test)
+		g.add(app)
+		rows := ixRows(t, g.e, "all_instances", "true")
+		if len(rows) != 2 {
+			t.Fatalf("ids=%v: %d rows, want 2: %+v", ids, len(rows), rows)
+		}
+		a, b := rows[0], rows[1]
+		if a.key != b.key {
+			t.Errorf("ids=%v: keys %q, %q differ", ids, a.key, b.key)
+		}
+		if a.envKey != record.EnvDevTest || a.n != 1 || !a.first.Time.Equal(ixT0) || !a.last.Time.Equal(ixT0) || !a.test {
+			t.Errorf("ids=%v: test row %+v", ids, a)
+		}
+		if b.envKey != record.EnvDevApp || b.n != 1 || !b.first.Time.Equal(ixT0.Add(time.Minute)) || !b.last.Time.Equal(b.first.Time) || b.test {
+			t.Errorf("ids=%v: app row %+v", ids, b)
+		}
+	}
+}
+
+// TestOldInstancesTableReplaced: an _instances made before env_key (PRIMARY
+// KEY (kind, key)) is replaced at open, its stamp goes, EnsureInstances
+// rebuilds it from the records, and a following Add upserts.
+func TestOldInstancesTableReplaced(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Engine {
+		e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := open()
+	test, app := splitRecs(true)
+	addSync(t, e, withSeq(test, 1), withSeq(app, 2))
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := rawEngine(t)
+	for _, q := range []string{
+		"ATTACH " + lit(filepath.Join(dir, FileName)) + " AS d",
+		"DROP TABLE d.main._instances",
+		`CREATE TABLE d.main._instances (kind VARCHAR, key VARCHAR, app_key VARCHAR, host VARCHAR, repo VARCHAR, branch VARCHAR, env VARCHAR, service VARCHAR, "commit" VARCHAR, pid BIGINT, run_value VARCHAR, day INTEGER, first_time TIMESTAMP_NS, last_time TIMESTAMP_NS, first_id BIGINT, last_id BIGINT, n BIGINT, test BOOLEAN DEFAULT false, test_run VARCHAR, PRIMARY KEY (kind, key))`,
+		"INSERT INTO d.main._instances (kind, key, n, first_id, last_id) VALUES ('instance', 'I1', 2, 1, 2)",
+		"CHECKPOINT d",
+		"DETACH d",
+	} {
+		if err := raw.exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e = open()
+	defer e.Close()
+	if have, err := e.instancesStamp(e.dest.alias); err != nil || have != "" {
+		t.Fatalf("stamp %q, %v: want none", have, err)
+	}
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	rows := ixRows(t, e, "all_instances", "true")
+	if len(rows) != 2 || rows[0].envKey != record.EnvDevTest || rows[1].envKey != record.EnvDevApp || rows[0].n != 1 || rows[1].n != 1 {
+		t.Fatalf("rebuilt rows %+v", rows)
+	}
+	more, _ := splitRecs(true)
+	addSync(t, e, withSeq(more, 3))
+	if rows = ixRows(t, e, "all_instances", "true"); len(rows) != 2 || rows[0].n != 2 {
+		t.Errorf("after Add: %+v", rows)
 	}
 }

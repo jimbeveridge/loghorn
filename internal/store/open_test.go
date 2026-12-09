@@ -561,23 +561,23 @@ func TestEnsureInstancesOnConfigChange(t *testing.T) {
 	}
 }
 
-// TestOldInstancesGainTestColumn: a file whose _instances predates the test
-// and test_run columns (stamped "instances 2") gains them at open, filled
-// from its records, and is stamped "instances 4". One that has test but not
-// test_run ("instances 3") gains test_run the same way.
+// TestOldInstancesGainTestColumn: a file whose _instances predates env_key
+// (older stamps, with or without the test and test_run columns) has it
+// replaced at open, rebuilt from its records, and is stamped "instances 5".
 func TestOldInstancesGainTestColumn(t *testing.T) {
 	dir := t.TempDir()
 	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour),
 		`{"timestamp":"2026-11-23T10:00:00Z","message":"m","service.namespace":"shop","service.instance.id":"A","test.case.name":"TestCart","test.run.id":"T1"}`,
 		`{"timestamp":"2026-11-23T10:00:01Z","message":"m","service.namespace":"shop","service.instance.id":"B"}`)
 	openWith(t, dir, nil)
-	for _, old := range []struct {
-		stamp string
-		drop  []string
-	}{{"instances 2", []string{"test_run", "test"}}, {"instances 3", []string{"test_run"}}} {
-		for _, c := range old.drop {
-			fileQuery(t, dir, "ALTER TABLE _instances DROP COLUMN "+c)
-		}
+	const base = `CREATE TABLE _instances (kind VARCHAR, key VARCHAR, app_key VARCHAR, host VARCHAR, repo VARCHAR, branch VARCHAR, env VARCHAR, service VARCHAR, "commit" VARCHAR, pid BIGINT, run_value VARCHAR, day INTEGER, first_time TIMESTAMP_NS, last_time TIMESTAMP_NS, first_id BIGINT, last_id BIGINT, n BIGINT`
+	for _, old := range []struct{ stamp, ddl string }{
+		{"instances 2", base + `, PRIMARY KEY (kind, key))`},
+		{"instances 3", base + `, test BOOLEAN DEFAULT false, PRIMARY KEY (kind, key))`},
+		{"instances 4", base + `, test BOOLEAN DEFAULT false, test_run VARCHAR, PRIMARY KEY (kind, key))`},
+	} {
+		fileQuery(t, dir, "DROP TABLE _instances")
+		fileQuery(t, dir, old.ddl)
 		fileQuery(t, dir, "UPDATE _meta SET value = '"+old.stamp+"' WHERE key = 'instances_config'")
 		if p := openWith(t, dir, nil); !strings.Contains(p, "indexed runs") {
 			t.Errorf("%s: progress %q, want a rebuild", old.stamp, p)
@@ -585,7 +585,7 @@ func TestOldInstancesGainTestColumn(t *testing.T) {
 		if got := fileQuery(t, dir, "SELECT key, test, coalesce(test_run, '-') FROM _instances ORDER BY key"); !reflect.DeepEqual(got, []string{"A|true|T1", "B|false|-"}) {
 			t.Errorf("%s: test columns %v", old.stamp, got)
 		}
-		if got := fileQuery(t, dir, "SELECT value FROM _meta WHERE key = 'instances_config'"); !reflect.DeepEqual(got, []string{"instances 4"}) {
+		if got := fileQuery(t, dir, "SELECT value FROM _meta WHERE key = 'instances_config'"); !reflect.DeepEqual(got, []string{"instances 5"}) {
 			t.Errorf("%s: stamp %v", old.stamp, got)
 		}
 		if p := openWith(t, dir, nil); p != "" {

@@ -123,7 +123,7 @@ const runKeySQL = `CASE WHEN run_value IS NOT NULL THEN 'run:' || run_value WHEN
 // (runKeySQL), test whether any of its records is a test record and
 // test_run its test run's id.
 const instancesView = `CREATE VIEW memory.loghorn.instances AS
-SELECT kind, key, ` + runKeySQL + ` AS run_key, app_key, host, repo, branch, env, service, "commit", pid, day,
+SELECT kind, key, ` + runKeySQL + ` AS run_key, app_key, env_key, host, repo, branch, env, service, "commit", pid, day,
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
   first_id, last_id, n, test, test_run
 FROM ` + sessionSchema + `all_instances`

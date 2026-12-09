@@ -24,7 +24,7 @@ func TestRunsViewColumns(t *testing.T) {
 			}
 			got = append(got, n+" "+strings.Replace(ty, "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ", 1))
 		}
-		want := "key VARCHAR|app_key VARCHAR|service VARCHAR|env VARCHAR|host VARCHAR|repo VARCHAR|branch VARCHAR|commit VARCHAR|" +
+		want := "key VARCHAR|app_key VARCHAR|env_key VARCHAR|service VARCHAR|env VARCHAR|host VARCHAR|repo VARCHAR|branch VARCHAR|commit VARCHAR|" +
 			"pid BIGINT|first_time TIMESTAMPTZ|last_time TIMESTAMPTZ|duration_ms DOUBLE|records BIGINT|instances BIGINT|is_test BOOLEAN|test_run VARCHAR|test_run_key VARCHAR"
 		if strings.Join(got, "|") != want {
 			t.Fatalf("loghorn.runs columns\n got %s\nwant %s", strings.Join(got, "|"), want)
@@ -44,4 +44,34 @@ func TestRunsViewColumns(t *testing.T) {
 			t.Errorf("loghorn.tables lists loghorn.runs %v times", n)
 		}
 	}, appTable(), spanTable())
+}
+
+// TestRunsEnvKey: a process whose records split between environments gives
+// one loghorn.runs row per environment, and loghorn.instances shows env_key.
+func TestRunsEnvKey(t *testing.T) {
+	g := newRig(t)
+	test, app := splitRecs(true)
+	g.add(test)
+	g.add(app)
+	withModel(t, g, func() {
+		rows, err := g.e.DB().Query(`SELECT key, env_key FROM loghorn.runs ORDER BY env_key`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var k, env string
+			if err := rows.Scan(&k, &env); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, k+" "+env)
+		}
+		if strings.Join(got, "|") != "I1 dev/app|I1 dev/test" {
+			t.Errorf("runs rows %v", got)
+		}
+		if v := g.one(`SELECT string_agg(env_key, ',' ORDER BY env_key) FROM loghorn.instances`); v != "dev/app,dev/test" {
+			t.Errorf("instances env_key %v", v)
+		}
+	})
 }

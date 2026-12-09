@@ -17,7 +17,7 @@ import (
 // file's _instances was built with.
 const instancesConfigKey = "instances_config"
 
-// instancesConfig names what the index's rows mean: "instances 4", then a
+// instancesConfig names what the index's rows mean: "instances 5", then a
 // line "<app>=<attr>" per app with a run attribute, sorted. The 4 is bumped
 // whenever the index's meaning changes, so every file is rebuilt once.
 func instancesConfig(runAttrs map[string]string) string {
@@ -28,7 +28,7 @@ func instancesConfig(runAttrs map[string]string) string {
 		}
 	}
 	sort.Strings(lines)
-	s := "instances 4"
+	s := "instances 5"
 	for _, l := range lines {
 		s += "\n" + l
 	}
@@ -184,18 +184,18 @@ func (e *Engine) rebuildSQL(src string) string {
 	}
 	groupKey := groupKeySQL("app", "host", "repo", "branch", "env", "service", `"commit"`, "day")
 	pidWin := "PARTITION BY app, host, service, pid"
-	facets := "_id, _time, app, host, repo, branch, env, service, \"commit\", test"
+	facets := "_id, _time, env_key, app, host, repo, branch, env, service, \"commit\", test"
 	first := func(c string) string {
 		return "min_by(" + c + ", _id) FILTER (WHERE " + c + " IS NOT NULL)"
 	}
 	return `WITH r AS (
-	SELECT _id, _time, coalesce(_app_key, '') AS app, "service.instance.id" AS inst, "process.pid" AS pid,
+	SELECT _id, _time, _env AS env_key, coalesce(_app_key, '') AS app, "service.instance.id" AS inst, "process.pid" AS pid,
 		"service.name" AS service, "deployment.environment.name" AS env,
 		json_extract(attributes, [` + strings.Join(paths, ", ") + `]) AS j,
 		` + testKeysSQL + ` AS test
 	FROM (` + src + `)
 ), f AS (
-	SELECT _id, _time, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,
+	SELECT _id, _time, env_key, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,
 		` + commit + ` AS "commit", ` + runID + ` AS run_id, ` + runValue + ` AS run_value, ` + testRun + ` AS test_run
 	FROM r
 ), k AS (
@@ -227,8 +227,8 @@ func (e *Engine) rebuildSQL(src string) string {
 		` + facets + `, pid, run_value, CAST(NULL AS INTEGER) AS day, test_run
 	FROM sessions
 )
-SELECT kind, key, ` + first("nullif(app, '')") + `, ` + first("host") + `, ` + first("repo") + `, ` + first("branch") + `,
+SELECT kind, key, ` + first("nullif(app, '')") + `, env_key, ` + first("host") + `, ` + first("repo") + `, ` + first("branch") + `,
 	` + first("env") + `, ` + first("service") + `, ` + first(`"commit"`) + `, ` + first("pid") + `, ` + first("run_value") + `,
 	` + first("day") + `, min(_time), max(_time), min(_id), max(_id), count(*), bool_or(test), ` + first("test_run") + `
-FROM keyed GROUP BY kind, key`
+FROM keyed GROUP BY kind, key, env_key`
 }
