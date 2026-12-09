@@ -2846,9 +2846,11 @@ function fieldMark(path, cols) {
   return ["", ""];
 }
 
-// renderColumnNames draws the sidebar's field list: every field by path, A
-// to Z, marked pinned / adaptive / hidden, with its share of the matches. A
-// shown field opens its menu; any other is added as a pin.
+// renderColumnNames draws the Columns tab's field list: every field by
+// path, A to Z, marked pinned / adaptive / hidden, with its share of the
+// matches; the fields no match holds (0%) come last, under their own
+// heading. The filter box narrows it to the paths holding its text. A shown
+// field opens its menu; any other is added as a pin.
 function renderColumnNames() {
   const box = $("colnames");
   box.replaceChildren();
@@ -2856,24 +2858,37 @@ function renderColumnNames() {
   const paths = new Set(cols.map((c) => c.path));
   for (const f of schemaFields()) paths.add(f.path);
   for (const p of state.hide) paths.add(p);
-  for (const path of Array.from(paths).sort()) {
-    const c = cols.find((x) => x.path === path);
-    const [mark, tip] = fieldMark(path, cols);
-    const b = el("button", "colname" + (mark ? " col-" + mark : ""));
-    b.type = "button";
-    b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to add as a column");
-    b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
-    b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
-    b.append(el("span", "col-path", path));
-    b.append(el("span", "col-pct", sharePercent(path, !!c)));
-    if (c) {
-      b.setAttribute("aria-haspopup", "true");
-      b.addEventListener("click", () => openColumnMenu(path, b));
-    } else {
-      b.addEventListener("click", () => addColumn(path));
-    }
-    box.append(b);
+  const want = $("col-filter").value.trim().toLowerCase();
+  const sorted = Array.from(paths).filter((p) => !want || p.toLowerCase().includes(want)).sort();
+  const absent = (p) => sharePercent(p, cols.some((c) => c.path === p)) === "0%";
+  const held = sorted.filter((p) => !absent(p));
+  const none = sorted.filter(absent);
+  if (!sorted.length) box.append(el("p", "muted col-none", "No field matches."));
+  for (const path of held) box.append(columnName(path, cols));
+  if (none.length) {
+    box.append(el("div", "col-group", "Not in these results"));
+    for (const path of none) box.append(columnName(path, cols));
   }
+}
+
+// columnName is one entry of the Columns tab's field list.
+function columnName(path, cols) {
+  const c = cols.find((x) => x.path === path);
+  const [mark, tip] = fieldMark(path, cols);
+  const b = el("button", "colname" + (mark ? " col-" + mark : ""));
+  b.type = "button";
+  b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to add as a column");
+  b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
+  b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
+  b.append(el("span", "col-path", path));
+  b.append(el("span", "col-pct", sharePercent(path, !!c)));
+  if (c) {
+    b.setAttribute("aria-haspopup", "true");
+    b.addEventListener("click", () => openColumnMenu(path, b));
+  } else {
+    b.addEventListener("click", () => addColumn(path));
+  }
+  return b;
 }
 
 // ---- field picker ----
@@ -3306,8 +3321,8 @@ function wireRail() {
 // wireSubmit makes Apply the sidebar's default button: Enter in any of its
 // text fields runs it. It runs after the field's own Enter handling and the
 // change event Enter fires (Rows, a relative From, a field name), so it must
-// not cancel the key. The favorites filter only narrows that list, so its
-// Enter is its own.
+// not cancel the key. The favorites and fields filters only narrow their
+// lists, so their Enter is their own.
 function wireSubmit() {
   $("sb-reset").addEventListener("click", () => resetQuery().catch((err) => showError(err.message)));
   $("run-query").addEventListener("click", submitQuery);
@@ -3315,7 +3330,7 @@ function wireSubmit() {
   $("sidebar").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target;
-    if (!(t instanceof HTMLInputElement) || t.id === "fav-filter") return;
+    if (!(t instanceof HTMLInputElement) || t.id === "fav-filter" || t.id === "col-filter") return;
     if (["button", "checkbox", "radio", "submit", "reset", "file", "range", "color"].includes(t.type)) return;
     flashSubmit();
     setTimeout(submitQuery, 0);
@@ -4232,6 +4247,13 @@ function wireColumns() {
     runQuery();
   });
   $("col-adaptive").addEventListener("change", toggleAdaptive);
+  $("col-filter").addEventListener("input", renderColumnNames);
+  $("col-filter").addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    $("col-filter").value = "";
+    renderColumnNames();
+  });
   $("col-az").addEventListener("click", alphabetizeColumns);
   $("col-all").addEventListener("click", showAllColumns);
 }

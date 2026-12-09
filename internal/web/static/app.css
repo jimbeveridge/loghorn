@@ -239,7 +239,11 @@ body.in-view .fav-head, body.in-view .fav-reset { display: none; }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-family: var(--mono); font-size: 12.5px; max-width: 100%; overflow-wrap: anywhere; }
 .chip-x { border: none; background: transparent; color: var(--muted); padding: 0 6px; line-height: 1.2; border-radius: 10px; }
 .chip-x:hover { color: var(--fg); background: var(--row-hover); }
-.colnames { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; display: flex; flex-direction: column; max-height: 11em; overflow-y: auto; }
+.colnames { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; display: flex; flex-direction: column; overflow-y: auto; }
+.colnames .col-group { font: 600 11.5px system-ui, sans-serif; color: var(--muted); margin: 8px 0 2px; padding: 2px 4px; border-top: 1px solid var(--line); }
+.colnames .col-group ~ .colname .col-path { color: var(--muted); }
+.colnames .col-none { margin: 0; font: 12.5px system-ui, sans-serif; }
+#col-filter { width: 100%; }
 .colnames .colname { display: flex; align-items: baseline; gap: 4px; width: 100%; text-align: left; line-height: 1.35; }
 .colname .col-mark { flex: 0 0 1em; color: var(--accent); text-align: center; }
 .colname .col-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -499,6 +503,9 @@ td .muted { color: var(--muted); }
 .fav-desc { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fav-row.selected .fav-desc { color: inherit; opacity: 0.85; }
 @media (min-width: 801px) {
+  /* The Columns tab's field list fills the rail's height and scrolls. */
+  #sb-cols, #sb-columns { flex: 1 1 auto; min-height: 0; }
+  #sb-cols .colnames { flex: 1 1 auto; min-height: 0; }
   #sb-favs { flex: 1 1 auto; }
   #sb-favs .fav-list { flex: 0 1 auto; min-height: 0; }
 }

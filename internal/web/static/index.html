@@ -62,18 +62,17 @@
   <div id="sb-cols" class="sb-pane" role="tabpanel" aria-label="columns" hidden>
     <p class="muted sb-cols-note" data-views="table graph">Columns apply to the Samples and Heatmap views.</p>
     <section id="sb-columns" class="sb" data-views="samples heatmap">
-      <div id="columns" class="sb-row">
-        <span id="colnames" class="colnames"></span>
-      </div>
-      <div id="sb-adaptive" class="sb-field" data-views="samples heatmap">
-        <label class="sb-l" for="col-adaptive">Adaptive</label>
-        <div class="sb-body"><input id="col-adaptive" type="checkbox" title="add the columns that vary in these results after the pinned ones"></div>
-      </div>
       <div class="sb-row">
         <button id="col-az" type="button" title="order the columns by their last name part, A to Z; timestamp stays first">A→Z</button>
         <button id="col-all" type="button" title="add every field as a column">show all</button>
         <button id="col-restore" type="button" title="show the default columns" hidden>restore defaults</button>
       </div>
+      <div id="sb-adaptive" class="sb-field" data-views="samples heatmap">
+        <label class="sb-l" for="col-adaptive">Adaptive</label>
+        <div class="sb-body"><input id="col-adaptive" type="checkbox" title="add the columns that vary in these results after the pinned ones"></div>
+      </div>
+      <input id="col-filter" type="search" placeholder="filter fields" aria-label="filter fields" autocomplete="off" spellcheck="false">
+      <div id="colnames" class="colnames"></div>
     </section>
   </div>
   <div id="sb-query" class="sb-pane" role="tabpanel">
