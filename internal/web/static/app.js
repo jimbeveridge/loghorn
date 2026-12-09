@@ -6,11 +6,11 @@ import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, unhide } from "./columns.js";
+import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, timeSet, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
 import { dropLegacyFocus, envFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -632,7 +632,7 @@ const TO_PRESETS = ["now"];
 // ({name, first}), or null under All worktrees or when it has no time.
 function checkoutStart() {
   const w = currentWorktree();
-  const first = w && resolvedTime(w.first);
+  const first = w && timeSet(w.first);
   if (!first) return null;
   const v = w.values || {};
   return { first, name: v.branch || v.repo || "this worktree" };
@@ -1058,7 +1058,7 @@ function wireHeatList() {
     if (e.key !== "Escape" || !heatSel || state.view !== "heatmap") return;
     // An open menu, pane or dialog takes the Esc for itself. Capture runs
     // first, so a new menu or pane must be added to this check.
-    if (menuPath || !$("trace").hidden || !$("agg").hidden || document.querySelector("dialog[open]")) return;
+    if (e.defaultPrevented || menuPath || !$("copy-link-menu").hidden || !$("trace").hidden || !$("agg").hidden || document.querySelector("dialog[open]")) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
     clearHeatSelection();
   }, true);
@@ -4515,15 +4515,6 @@ function relativeRange(r) {
   return (from === "all" || isAgo(from)) && (r.to || "now") === "now";
 }
 
-// resolvedTime is a result's resolved bound, "" when unbounded.
-const resolvedTime = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
-
-// hhmm is t's local time of day.
-function hhmm(t) {
-  const d = new Date(t);
-  return isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
 let copyTimer = 0;
 
 // copyLink copies href and shows "Copied" on the button for a moment.
@@ -4567,7 +4558,7 @@ function openCopyMenu() {
     const ready = !!lastResult && lastResultKey === resultKey() &&
       JSON.stringify(request(state)) === shownRequest && !$("run-query").classList.contains("pending");
     const ex = exactRange(state.range, lastResult, new Date().toISOString());
-    const span = ex.from ? hhmm(ex.from) + "–" + hhmm(ex.to) : "all → " + hhmm(ex.to);
+    const span = ex.from ? shortLocal(ex.from) + "–" + shortLocal(ex.to) : "all → " + shortLocal(ex.to);
     add("Copy link (exact times " + span + ")", ready ? linkWithRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result of the applied query");
   } else {
     add("Copy link", location.href);
@@ -4587,8 +4578,10 @@ function wireCopyLink() {
     if (!$("copy-link-menu").contains(e.target)) closeCopyMenu();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("copy-link-menu").hidden) closeCopyMenu();
-  });
+    if (e.key !== "Escape" || $("copy-link-menu").hidden) return;
+    e.preventDefault(); // the menu takes this Esc: the open trace or aggregate view stays
+    closeCopyMenu();
+  }, true);
 }
 
 // openSaveDialog opens the Save dialog for the query on show, filled from

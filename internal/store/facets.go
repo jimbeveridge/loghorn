@@ -356,13 +356,14 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 		res := LocateResult{Step: st.name, App: best.app}
 		b := *best
 		var env *string
-		if e := locEnv(all, func(l locRow) bool {
+		e := locEnv(all, func(l locRow) bool {
 			return l.app == b.app && eqp(l.repo, b.repo) && eqp(l.branch, b.branch)
-		}); e != "" {
+		})
+		if e != "" {
 			env = &e
 		}
 		res.Focus = query.WorktreeFocus(best.app, env, best.repo, best.branch)
-		res.Candidates = candidates(all, best.app, best, now)
+		res.Candidates = candidates(all, best.app, e, best, now)
 		return res, nil
 	}
 	app := noneApp(all, r)
@@ -378,7 +379,7 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 		env = &e
 	}
 	res.Focus = query.WorktreeFocus(app, env, nonEmpty(r.Repo), nonEmpty(r.Branch))
-	res.Candidates = candidates(all, "", nil, now)
+	res.Candidates = candidates(all, "", "", nil, now)
 	return res, nil
 }
 
@@ -469,9 +470,11 @@ func better(a, b locRow, host string) bool {
 	return laterFirst(a.last, b.last, []*string{&a.app, a.host, a.repo, a.branch, a.commit}, []*string{&b.app, b.host, b.repo, b.branch, b.commit})
 }
 
-// candidates is the worktrees of app (every app's for "") other than
-// skip's, on any host, latest first, at most maxCandidates.
-func candidates(all []locRow, app string, skip *locRow, now time.Time) []Candidate {
+// candidates is the worktrees of app (every app's for "") in env (every
+// env's for "") other than skip's, on any host, latest first, at most
+// maxCandidates. A row naming neither repo nor branch is no worktree, as on
+// the page (isWorktree), and is left out.
+func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Candidate {
 	type wsKey struct{ app, repo, branch string }
 	k := func(l locRow) wsKey {
 		str := func(p *string) string {
@@ -486,7 +489,7 @@ func candidates(all []locRow, app string, skip *locRow, now time.Time) []Candida
 	var order []wsKey
 	for i := range all {
 		l := all[i]
-		if app != "" && l.app != app {
+		if app != "" && l.app != app || env != "" && l.env != env || l.repo == nil && l.branch == nil {
 			continue
 		}
 		key := k(l)

@@ -163,7 +163,7 @@ func TestHereOutsideRepo(t *testing.T) {
 	f := newFakeServe(t)
 	code, out, _ := hereRunCmd(t, f.path, nonGitDir(t), false)
 	if code != 0 || !strings.Contains(out, "git      not in a git repo\n") ||
-		!strings.Contains(out, "focus    default: most recently active workspace\n") || len(f.locates()) != 0 {
+		!strings.Contains(out, "focus    default: most recently active environment and worktree\n") || len(f.locates()) != 0 {
 		t.Errorf("exit %d, locates %v, out:\n%s", code, f.locates(), out)
 	}
 	_, out, _ = hereRunCmd(t, f.path, nonGitDir(t), true)

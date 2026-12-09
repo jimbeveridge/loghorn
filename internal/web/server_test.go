@@ -1228,7 +1228,7 @@ func TestAggregateFocusParam(t *testing.T) {
 		f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all"+q, &got)
 		return got.Traces
 	}
-	if n := traces(""); n != 2 { // the default focus: main, all runs
+	if n := traces(""); n != 2 { // the default focus: main
 		t.Errorf("no focus: %d traces; want 2", n)
 	}
 	if n := traces("&focus=" + url.QueryEscape(`{}`)); n != 3 {

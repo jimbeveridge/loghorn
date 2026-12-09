@@ -13,9 +13,9 @@ import (
 )
 
 // focusFor is the focus a request applies: under All apps none, whatever
-// it sent; with no focus for a single app, that app's default (the most
-// recently active workspace, all runs; nil when the app has no records);
-// otherwise f. An app of "" is the default app.
+// it sent; with no focus for a single app, that app's default (its most
+// recently active environment and worktree; nil when the app has no
+// records); otherwise f. An app of "" is the default app.
 func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*query.Focus, error) {
 	app = orDefault(app)
 	if app == allApps {

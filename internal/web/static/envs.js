@@ -8,7 +8,8 @@ export const DEV_TEST = "dev/test";
 // ENV_FILTER_MIN is the list length from which the box shows its filter.
 export const ENV_FILTER_MIN = 6;
 
-const lastMs = (v) => {
+// lastMs is a facet value's or pair's last activity in ms, 0 when unknown.
+export const lastMs = (v) => {
   const t = Date.parse(v && v.last);
   return isNaN(t) ? 0 : t;
 };

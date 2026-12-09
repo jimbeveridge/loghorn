@@ -397,7 +397,7 @@ func TestFavoritesFocusParam(t *testing.T) {
 }
 
 // TestFavoritesCountedInFocus: with no focus= the counts use the app's
-// default focus (the latest workspace, all runs); with one, that focus.
+// default focus (the latest worktree); with one, that focus.
 func TestFavoritesCountedInFocus(t *testing.T) {
 	f := newRunsFixture(t)
 	count := func(q string) int {
@@ -410,11 +410,11 @@ func TestFavoritesCountedInFocus(t *testing.T) {
 		}
 		return *l.Count
 	}
-	if n := count(""); n != 3 { // main, all runs: I0 and I1
+	if n := count(""); n != 3 { // main: I0 and I1
 		t.Errorf("default focus: %d; want 3", n)
 	}
 	if n := count("&focus=" + url.QueryEscape(`{"branch":"main"}`)); n != 3 {
-		t.Errorf("main, all runs: %d; want 3", n)
+		t.Errorf("main: %d; want 3", n)
 	}
 	if n := count("&focus=" + url.QueryEscape(`{"branch":"fix-bids"}`)); n != 1 {
 		t.Errorf("fix-bids: %d; want 1", n)

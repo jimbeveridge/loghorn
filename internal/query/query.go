@@ -105,9 +105,9 @@ type Query struct {
 	// Cell narrows any view to one heatmap cell, after the range, filters
 	// and search. It is not saved with a favorite.
 	Cell *HeatCell `json:"cell,omitempty" toml:"-"`
-	// Focus narrows the records to an app's instances and runs (see
-	// Resolve). It travels with a request and is not saved with a favorite;
-	// its App comes from the query's.
+	// Focus narrows the records to an app's environment and worktree, as
+	// plain column conditions (see Focus.Bound). It travels with a request
+	// and is not saved with a favorite; its App comes from the query's.
 	Focus *Focus `json:"focus,omitempty" toml:"-"`
 	// Format asks /api/query for an export format (csv, tsv, md, json,
 	// jsonl, yaml, toon, sql) instead of the page's JSON; "" means the

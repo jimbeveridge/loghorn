@@ -391,6 +391,31 @@ func TestLocateEnv(t *testing.T) {
 	}
 }
 
+// TestLocateCandidatesEnv: the other worktrees Locate offers are the app's
+// in the located env, and never a row naming neither repo nor branch.
+func TestLocateCandidatesEnv(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, append(envWorkspaces(now), wsRec("shop", "laptop", "", "", "N1", now.Add(-time.Second))))
+	names := func(res LocateResult) []string {
+		var out []string
+		for _, c := range res.Candidates {
+			out = append(out, strOf(c.Branch)+"@"+strOf(c.Repo))
+		}
+		return out
+	}
+	// main is located in dev/app, where shop has no other worktree:
+	// fix-bids is dev/test only, and N1 names none.
+	if got := names(locate(t, s, LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"})); len(got) != 0 {
+		t.Errorf("main (dev/app): others %v; want none", got)
+	}
+	// fix-bids is located in dev/test, where main has M2.
+	if got := names(locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"})); !reflect.DeepEqual(got, []string{"main@" + shopRepo}) {
+		t.Errorf("fix-bids (dev/test): others %v; want main", got)
+	}
+}
+
 // TestFacetValuesEnv: the app's environments list newest first, and an env
 // narrows the workspaces to those seen in it.
 func TestFacetValuesEnv(t *testing.T) {

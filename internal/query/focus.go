@@ -100,15 +100,15 @@ func knownFacet(s string) (Facet, bool) {
 
 // Focus is what a request looks at: the records of App whose facets equal
 // every constraint. A nil value is a NULL constraint ("(no branch)"); a
-// facet absent from Constraints is unconstrained. The env constraint is never NULL (Validate): no env constraint is All
-// environments. App comes from the request, not the focus's JSON: a client sending a
-// located focus must send its app with it, or the focus applies to the
-// request's app.
+// facet absent from Constraints is unconstrained. The env constraint is
+// never NULL (Validate): no env constraint is All environments. App comes
+// from the request, not the focus's JSON: a client sending a located focus
+// must send its app with it, or the focus applies to the request's app.
 //
 // A new field must be threaded through MarshalJSON, UnmarshalJSON,
 // Validate, FocusFromValues, Values, ParseFocusFlag, Key and String, the
-// web's focusURL keys, and every setFocus call in focus.js (pickRun,
-// pickWorkspace, pickEnvBox, adoptDefault), or it is silently dropped.
+// web's focusURL keys, and every setFocus call in focus.js (pickEnvBox,
+// pickWorktree, adoptDefault), or it is silently dropped.
 type Focus struct {
 	App         string
 	Constraints map[Facet]*string

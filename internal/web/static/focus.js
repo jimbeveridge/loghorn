@@ -13,7 +13,7 @@
 // (nextFocus). Every value reaches the DOM through textContent or
 // attributes.
 
-import { ALL_ENVS, DEV_APP, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, nextFocus, pickEnv, repoName, worktreeLabels } from "./envs.js";
+import { ALL_ENVS, DEV_APP, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, lastMs, nextFocus, pickEnv, repoName, worktreeLabels } from "./envs.js";
 
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
@@ -40,6 +40,8 @@ let envPick = 0; // the newest environment pick; an older one's worktrees are dr
 let shown = []; // the worktrees the box lists, latest activity first
 let d = null; // deps from initFocus
 
+// remembers reports whether app keeps a focus of its own: a single app,
+// not All apps or none.
 const remembers = (app) => !!app && app !== ALL_APPS;
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -162,11 +164,6 @@ function envOf() {
   const c = sent(present ? focus.constraints : { env: pendingEnv });
   return c.env ?? "";
 }
-
-const lastMs = (p) => {
-  const t = Date.parse(p.last);
-  return isNaN(t) ? 0 : t;
-};
 
 // fetchWorktrees fetches app's worktrees in env (repo × branch pairs that
 // name a worktree: isWorktree), latest activity first. "" (All

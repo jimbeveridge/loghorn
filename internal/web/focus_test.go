@@ -46,8 +46,7 @@ func matched(t *testing.T, f *fixture, app, focus string) int {
 
 func TestDefaultFocus(t *testing.T) {
 	f := newRunsFixture(t)
-	// No focus: main@laptop (the latest record's workspace), all runs: I0
-	// and I1.
+	// No focus: main (the latest record's worktree): I0 and I1.
 	if n := matched(t, f, "shop-api", ""); n != 3 {
 		t.Errorf("no focus: %d; want 3", n)
 	}

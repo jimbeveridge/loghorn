@@ -55,7 +55,8 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		name   string
 		source string
 		q      query.Query
-		edges  bool // the SQL export's Edges, not Query
+		edges  bool         // the SQL export's Edges, not Query
+		counts *query.Focus // non-nil: the favorites list's Counts, with this focus
 	}
 	cases := []struct {
 		name   string
@@ -79,11 +80,15 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 	}
 	var all []pushCase
 	for _, c := range cases {
-		all = append(all, pushCase{c.name, c.source, c.q, false})
+		all = append(all, pushCase{c.name, c.source, c.q, false, nil})
 	}
 	all = append(all,
-		pushCase{"edges graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h", Focus: focus}, true},
-		pushCase{"edges heatmap", record.SourceOtel, query.Query{Range: rng, View: "heatmap", Focus: focus}, true})
+		pushCase{"edges graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h", Focus: focus}, true, nil},
+		pushCase{"edges heatmap", record.SourceOtel, query.Query{Range: rng, View: "heatmap", Focus: focus}, true, nil},
+		// The favorites list counts every favorite in one statement over
+		// the page's range, with or without the page's focus.
+		pushCase{"counts", record.SourceLog, query.Query{}, false, &query.Focus{}},
+		pushCase{"counts focus", record.SourceLog, query.Query{}, false, focus})
 	now := to.Add(time.Hour)
 	for _, c := range all {
 		t.Run(c.name, func(t *testing.T) {
@@ -95,12 +100,23 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 			mu.Lock()
 			stmts = nil
 			mu.Unlock()
-			run := s.Query
-			if c.edges {
-				run = s.Edges
-			}
-			if _, err := run(context.Background(), sch, c.q, now); err != nil {
-				t.Fatal(err)
+			if c.counts != nil {
+				var f *query.Focus
+				if c.counts.App != "" {
+					f = c.counts
+				}
+				specs := []query.CountSpec{{App: "shop"}, {App: "shop", Search: "m"}}
+				if _, err := s.Counts(context.Background(), sch, c.source, specs, from, to, f); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				run := s.Query
+				if c.edges {
+					run = s.Edges
+				}
+				if _, err := run(context.Background(), sch, c.q, now); err != nil {
+					t.Fatal(err)
+				}
 			}
 			mu.Lock()
 			got := append([]recorded(nil), stmts...)

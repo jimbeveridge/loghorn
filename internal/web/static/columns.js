@@ -131,7 +131,7 @@ export function stateKey(app, source) {
 
 // timeSet is a result's resolved bound: "" for none or a 0001- (unresolved)
 // time.
-const timeSet = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
+export const timeSet = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
 
 // exactRange turns a (relative) range into the times the result resolved:
 // From is "" for all, else the result's resolved from; To is the result's

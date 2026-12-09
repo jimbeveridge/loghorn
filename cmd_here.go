@@ -18,8 +18,9 @@ const hereUsage = `Usage: loghorn here [-json]
 
 Show the focus that 'loghorn ui' and 'loghorn query' use in this directory:
 the git checkout, its app, environment and worktree, how it matched, the
-other worktrees of the app in that environment, and the page's URL. -json prints the same as one
-JSON object. Exits 1 when serve isn't running; it never starts serve.
+other worktrees of the app in that environment, and the page's URL. -json
+prints the same as one JSON object. Exits 1 when serve isn't running; it
+never starts serve.
 `
 
 func cmdHere(args []string, env cliEnv) int {
@@ -146,7 +147,7 @@ func hereText(env cliEnv, g gitInfo, inGit bool, l located, cands []hereCandidat
 		line("", "commit %s (HEAD)", short(g.Commit))
 	}
 	if !inGit {
-		line("focus", "default: most recently active workspace")
+		line("focus", "default: most recently active environment and worktree")
 		line("url", "%s", u)
 		return
 	}

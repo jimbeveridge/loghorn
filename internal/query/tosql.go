@@ -149,7 +149,7 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 	if len(cols) == 0 {
 		cols = []string{"*"}
 	}
-	order, err := sqlOrder(q.Sort, s)
+	order, err := sqlOrder(q.Sort)
 	if err != nil {
 		return "", err
 	}
@@ -922,7 +922,7 @@ func cellConds(c *HeatCell, s schema.Schema) ([]string, error) {
 // sqlOrder is the ORDER BY list of RunSQL's sort: the effective time, or a
 // field with missing values last in both directions (DuckDB's default
 // NULLS LAST), ties broken on seq in the same direction.
-func sqlOrder(so Sort, s schema.Schema) (string, error) {
+func sqlOrder(so Sort) (string, error) {
 	field, desc := so.Field, so.Desc
 	if field == "" {
 		field, desc = "timestamp", true
