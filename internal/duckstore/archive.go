@@ -1,7 +1,6 @@
 package duckstore
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -417,8 +416,9 @@ func (e *Engine) validateRows(src, file string, attrs bool) error {
 // checkStored fails unless every row of query src holds what the writer
 // stores: _ts equal to tsExpr (NULL where _time is), _env set, and the vcs
 // columns equal to the attributes' value (attrIdentitySQL). The vcs check
-// reads attributes, the widest column, so it runs in bounded _id ranges: one
-// pass over a day of wide rows ran out of memory.
+// reads attributes as JSON, so it runs in ranges of jsonBatch rows
+// (idBounds), and so does naming the wrong column: one pass over a day of
+// wide rows ran out of memory.
 func (e *Engine) checkStored(src string) error {
 	count := func(what, where string) (int64, error) {
 		var n int64
@@ -433,25 +433,28 @@ func (e *Engine) checkStored(src string) error {
 	if n, err := count("_env", "_env IS NULL"); err != nil || n > 0 {
 		return orRows(err, "%d rows with _env NULL", n)
 	}
-	var lo, hi sql.NullInt64
-	if err := e.wc.QueryRowContext(bg, "SELECT min(_id), max(_id) FROM ("+src+")").Scan(&lo, &hi); err != nil || !lo.Valid {
-		return err
+	n, err := e.jsonBatch(src)
+	if err != nil {
+		return fmt.Errorf("validating, sizing: %w", err)
+	}
+	bounds, err := e.idBounds(src, n)
+	if err != nil {
+		return fmt.Errorf("validating, reading _id bounds: %w", err)
 	}
 	bad := func(a string) string { return ident(a) + " IS DISTINCT FROM " + attrIdentitySQL(a) }
-	both := bad(record.AttrRepo) + " OR " + bad(record.AttrBranch)
-	step := (hi.Int64-lo.Int64)/checkRanges + 1
-	for from := lo.Int64; from <= hi.Int64; from += step {
-		where := fmt.Sprintf("_id >= %d AND _id < %d AND (%s)", from, from+step, both)
-		n, err := count("vcs columns", where)
+	both := "(" + bad(record.AttrRepo) + " OR " + bad(record.AttrBranch) + ")"
+	for _, in := range idRanges(bounds) {
+		in += " AND "
+		n, err := count("vcs columns", in+both)
 		if err != nil {
 			return err
 		}
 		if n == 0 {
 			continue
 		}
-		// Name the first column that is wrong.
+		// Name the first column that is wrong, in this range only.
 		for _, a := range []string{record.AttrRepo, record.AttrBranch} {
-			if n, err := count(a, bad(a)); err != nil || n > 0 {
+			if n, err := count(a, in+bad(a)); err != nil || n > 0 {
 				return orRows(err, "%d rows with "+a+" not its attribute", n)
 			}
 		}
@@ -459,9 +462,6 @@ func (e *Engine) checkStored(src string) error {
 	}
 	return nil
 }
-
-// checkRanges is how many _id ranges checkStored reads attributes in.
-const checkRanges = 32
 
 // orRows is err, or the formatted count when err is nil.
 func orRows(err error, format string, n int64) error {

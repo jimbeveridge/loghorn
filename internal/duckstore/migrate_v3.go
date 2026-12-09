@@ -14,10 +14,8 @@ func addTsRows(old string) string {
 	return "SELECT " + v2ColumnList + ", " + tsExpr + " AS _ts FROM (" + old + ")"
 }
 
-// addTsAlter takes a version 2 records table to version 3 in place.
-func addTsAlter(table string) []string {
-	return []string{
-		"ALTER TABLE " + table + " ADD COLUMN _ts TIMESTAMPTZ",
-		"UPDATE " + table + " SET _ts = " + tsExpr,
-	}
-}
+// addTsCols and addTsSet take a version 2 records table to version 3 in
+// place (alterFile).
+var addTsCols = []string{"_ts TIMESTAMPTZ"}
+
+const addTsSet = "_ts = " + tsExpr

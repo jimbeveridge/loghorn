@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
@@ -36,10 +37,11 @@ type MigrateOptions struct {
 // takes records and stores them with row(), the current layout, so it
 // already holds the columns of every later column step.
 //
-// The column form, rows and alter: the new layout computed from the old
+// The column form, rows, add and set: the new layout computed from the old
 // columns, no record rebuilt. rows is the new layout as a SELECT over
-// oldRows (an archive is copied through it); alter is the statements that
-// take the DuckDB file's records table there in place.
+// oldRows (an archive is copied through it); add (the new columns, "name
+// TYPE") and set (an UPDATE's SET list over the old columns) take the
+// DuckDB file's records table there in place (alterFile).
 //
 // When every step a file needs is a column step, the file is copied (an
 // archive) or altered (the DuckDB file). Otherwise its rows go through the
@@ -50,12 +52,13 @@ type step struct {
 	from  int
 	apply func(e *Engine, oldRows string, put func([]record.Record) error) error // record form
 	rows  func(oldRows string) string                                            // column form
-	alter func(table string) []string                                            // column form
+	add   []string                                                               // column form
+	set   string                                                                 // column form
 }
 
 // steps are the migrations Migrate runs, one per version below
 // SchemaVersion.
-var steps = []step{{from: 1, apply: renormalizeV1}, {from: 2, rows: addTsRows, alter: addTsAlter}, {from: 3, rows: addEnvRows, alter: addEnvAlter}}
+var steps = []step{{from: 1, apply: renormalizeV1}, {from: 2, rows: addTsRows, add: addTsCols, set: addTsSet}, {from: 3, rows: addEnvRows, add: addEnvCols, set: addEnvSet}}
 
 // migrator migrates the stored files to version target.
 type migrator struct {
@@ -310,9 +313,9 @@ const migAlias = "loghorn_migrate"
 // migrateFile rewrites the DuckDB file's tables in one transaction: a new
 // records table filled through the steps and validated against the old one
 // replaces it, the field tallies are rebuilt from the new rows and the
-// (already migrated) archives, and the stamp is set. Column steps only alter
-// the records table in place (alterFile). A failure rolls it all
-// back.
+// (already migrated) archives, and the stamp is set. A failure rolls it all
+// back. Column steps only alter the records table in place, in bounded
+// transactions of their own (alterFile).
 func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err error) {
 	if err := e.exec("ATTACH " + lit(f.path) + " AS " + ident(migAlias)); err != nil {
 		return errors.New(firstLine(err))
@@ -330,15 +333,16 @@ func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err 
 		return err
 	}
 	p.begin(i+1, f.path, n)
-	if err := e.exec("BEGIN TRANSACTION"); err != nil {
+	only, err := m.columnOnly(f.version)
+	if err != nil {
 		return err
 	}
-	if err := m.fillFile(e, f, p, i); err != nil {
-		e.exec("ROLLBACK") // fails harmlessly when DuckDB already aborted it
-		return err
+	if only {
+		err = m.alterFile(e, f, p, i)
+	} else {
+		err = e.inTx(func() error { return m.fillFile(e, f, p, i) })
 	}
-	if err := e.exec("COMMIT"); err != nil {
-		e.exec("ROLLBACK")
+	if err != nil {
 		return err
 	}
 	// Committed is migrated (the write-ahead log holds it), so a failed
@@ -347,16 +351,26 @@ func (m migrator) migrateFile(e *Engine, f storedFile, p *progress, i int) (err 
 	return nil
 }
 
-// fillFile is migrateFile's transaction.
-func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
-	pt := &part{alias: migAlias, writable: true, file: true}
-	only, err := m.columnOnly(f.version)
-	if err != nil {
+// inTx runs f in a transaction on the writer's connection, committed when f
+// succeeds and rolled back when it fails.
+func (e *Engine) inTx(f func() error) error {
+	if err := e.exec("BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	if only {
-		return m.alterFile(e, pt, f, i)
+	if err := f(); err != nil {
+		e.exec("ROLLBACK") // fails harmlessly when DuckDB already aborted it
+		return err
 	}
+	if err := e.exec("COMMIT"); err != nil {
+		e.exec("ROLLBACK")
+		return err
+	}
+	return nil
+}
+
+// fillFile is migrateFile's transaction for a chain with a record step.
+func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
+	pt := &part{alias: migAlias, writable: true, file: true}
 	const newName = "records_new"
 	newRef := ident(migAlias) + ".main." + newName
 	if err := e.exec(tableDDL(newRef)); err != nil {
@@ -422,28 +436,126 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	return e.stampFile(migAlias, m.target)
 }
 
-// alterFile is fillFile for column steps only: each step's statements alter
-// the records table in place. No row is rebuilt, so the tallies and
-// _instances stay as they are.
-func (m migrator) alterFile(e *Engine, pt *part, f storedFile, i int) error {
+// alterFile is migrateFile for column steps only: it alters the records
+// table in place. No row is rebuilt, so the tallies and _instances stay as
+// they are. The columns are added in one transaction, then filled by one
+// UPDATE per range of jsonBatch rows (idBounds), each committed on its
+// own: one UPDATE over the whole table holds every changed row until it
+// commits, and ran out of memory on a file of a few days. The stamp is set
+// only once checkStored passes, so a run that fails anywhere leaves the old
+// stamp, and the next one adds no column twice (IF NOT EXISTS) and fills
+// every row again.
+func (m migrator) alterFile(e *Engine, f storedFile, p *progress, i int) error {
+	ref := (&part{alias: migAlias, writable: true, file: true}).ref()
+	var adds, sets []string
 	for v := f.version; v < m.target; v++ {
 		s, err := m.stepFrom(v)
 		if err != nil {
 			return err
 		}
-		for _, q := range s.alter(pt.ref()) {
+		for _, c := range s.add {
+			adds = append(adds, "ALTER TABLE "+ref+" ADD COLUMN IF NOT EXISTS "+c)
+		}
+		sets = append(sets, s.set)
+	}
+	if err := e.inTx(func() error {
+		for _, q := range adds {
 			if err := e.exec(q); err != nil {
 				return err
 			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	n, err := e.jsonBatch("SELECT attributes FROM " + ref)
+	if err != nil {
+		return err
+	}
+	bounds, err := e.idBounds("SELECT _id FROM "+ref, n)
+	if err != nil {
+		return err
+	}
+	update := "UPDATE " + ref + " SET " + strings.Join(sets, ", ") + " WHERE "
+	for _, in := range idRanges(bounds) {
+		if err := e.inTx(func() error {
+			res, err := e.wc.ExecContext(bg, update+in)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err == nil {
+				p.add(int(n))
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	if err := m.failHere(i); err != nil {
 		return err
 	}
-	if err := e.checkStored("SELECT * FROM " + pt.ref()); err != nil {
+	if err := e.checkStored("SELECT * FROM " + ref); err != nil {
 		return err
 	}
 	return e.stampFile(migAlias, m.target)
+}
+
+// jsonBatch is how many rows of query src a statement that parses
+// attributes as JSON (attrIdentitySQL, envSQL) takes at a time: a
+// 1/jsonBatchShare of memoryLimit by the rows' average attributes, at most
+// migrateBatch. Such a statement held about 15 times the attributes it
+// read: under 256 MB, 5,000 rows of 1.7 KB passed and 10,000 ran out.
+func (e *Engine) jsonBatch(src string) (int, error) {
+	var width float64
+	if err := e.wc.QueryRowContext(bg, "SELECT coalesce(avg(strlen(CAST(attributes AS VARCHAR))), 0) FROM ("+src+")").Scan(&width); err != nil {
+		return 0, err
+	}
+	n := clampRows(memoryLimit / jsonBatchShare / (int64(width) + exportRowOverhead))
+	return int(min(n, int64(migrateBatch))), nil
+}
+
+// jsonBatchShare: jsonBatch's rows hold 1/jsonBatchShare of memoryLimit in
+// attributes.
+const jsonBatchShare = 64
+
+// idBounds are the upper bounds of the _id ranges that split the rows of
+// query src into batches of n rows, read from _id alone. A batch
+// read as "_id > last ORDER BY _id LIMIT n" instead runs out of memory on a
+// large table: every thread keeps its own top n rows, _raw and all, and a
+// 1 GB limit holds no more than a few of them. Even ranges between min(_id)
+// and max(_id) don't bound a batch either: _id is day<<32 + seq, so a source
+// that spans days puts each whole day in one range.
+func (e *Engine) idBounds(src string, n int) ([]int64, error) {
+	bq := "SELECT _id FROM (SELECT _id, row_number() OVER (ORDER BY _id) AS n FROM (" + src + ") WHERE _id IS NOT NULL) WHERE n % " + itoa(n) + " = 0 ORDER BY _id"
+	rows, err := e.wc.QueryContext(bg, bq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var bounds []int64
+	for rows.Next() {
+		var b int64
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		bounds = append(bounds, b)
+	}
+	return bounds, rows.Err()
+}
+
+// idRanges are the conditions that split src's rows at idBounds' bounds:
+// (lo, hi], the last range open above, then the rows with no _id, so the
+// ranges cover every row once. Each is a plain comparison, which a Parquet
+// scan prunes by; an OR (_id IS NULL in the last range) stopped that, and
+// the range read the whole file.
+func idRanges(bounds []int64) []string {
+	var out []string
+	lo := int64(math.MinInt64)
+	for _, hi := range bounds {
+		out = append(out, fmt.Sprintf("_id > %d AND _id <= %d", lo, hi))
+		lo = hi
+	}
+	return append(out, fmt.Sprintf("_id > %d", lo), "_id IS NULL")
 }
 
 // recordBatches reads the rows of oldRows (with today's _id, _time,
@@ -458,26 +570,8 @@ func (e *Engine) recordBatches(oldRows string, f func([]record.Record) error) er
 // rowBatches is recordBatches with the app key read from column app (a
 // layout before version 2 calls it _service).
 func (e *Engine) rowBatches(oldRows, app string, f func([]record.Record) error) error {
-	// Each batch is a range of _id, its bounds read first from _id alone. A
-	// batch read as "_id > last ORDER BY _id LIMIT n" instead runs out of
-	// memory on a large table: every thread keeps its own top n rows, _raw
-	// and all, and a 1 GB limit holds no more than a few of them.
-	bq := "SELECT _id FROM (SELECT _id, row_number() OVER (ORDER BY _id) AS n FROM (" + oldRows + ") WHERE _id IS NOT NULL) WHERE n % " + itoa(migrateBatch) + " = 0 ORDER BY _id"
-	rows, err := e.wc.QueryContext(bg, bq)
+	bounds, err := e.idBounds(oldRows, migrateBatch)
 	if err != nil {
-		return err
-	}
-	var bounds []int64
-	for rows.Next() {
-		var b int64
-		if err := rows.Scan(&b); err != nil {
-			rows.Close()
-			return err
-		}
-		bounds = append(bounds, b)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	// Ranges (lo, hi]; the last one has no upper bound. Rows sharing an _id

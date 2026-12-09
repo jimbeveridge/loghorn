@@ -184,3 +184,33 @@ func TestEnvOfMatchesSQL(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckStoredRanges: checkStored reads the vcs columns in ranges of
+// migrateBatch rows over a source spanning days, and names a wrong column
+// in whichever range holds it.
+func TestCheckStoredRanges(t *testing.T) {
+	old := migrateBatch
+	migrateBatch = 3
+	t.Cleanup(func() { migrateBatch = old })
+	e, err := OpenMemory(config.Input{}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	addSync(t, e, append(envRecs((archDay-1)<<32), envRecs(archDay<<32)...)...)
+	if err := e.checkStored("SELECT * FROM all_records"); err != nil {
+		t.Fatalf("checkStored on the written rows: %v", err)
+	}
+	for _, which := range []string{"min", "max"} {
+		if _, err := e.DB().Exec(`UPDATE ` + e.mem.ref() + ` SET "vcs.ref.head.name" = 'wrong' WHERE _id = (SELECT ` + which + `(_id) FROM ` + e.mem.ref() + `)`); err != nil {
+			t.Fatal(err)
+		}
+		err := e.checkStored("SELECT * FROM all_records")
+		if err == nil || !strings.Contains(err.Error(), "1 rows with vcs.ref.head.name not its attribute") {
+			t.Errorf("checkStored after the %s _id's branch changed: %v", which, err)
+		}
+		if _, err := e.DB().Exec(`UPDATE ` + e.mem.ref() + ` SET "vcs.ref.head.name" = ` + attrIdentitySQL(record.AttrBranch)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

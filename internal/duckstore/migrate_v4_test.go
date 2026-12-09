@@ -248,6 +248,92 @@ func TestMigrateV4ResumesAfterFailure(t *testing.T) {
 	checkV4(t, dir, before)
 }
 
+// TestMigrateFileResumesAfterFailure: a column migration of the DuckDB file
+// that fails after its columns are added and filled (committed range by
+// range) leaves the old stamp, and the next run adds no column twice and
+// finishes it, from version 3 and from version 2.
+func TestMigrateFileResumesAfterFailure(t *testing.T) {
+	for _, from := range []int{2, 3} {
+		t.Run(fmt.Sprint(from), func(t *testing.T) {
+			old := migrateBatch
+			migrateBatch = 4 // several ranges
+			t.Cleanup(func() { migrateBatch = old })
+			dir := t.TempDir()
+			var archives []string
+			if from == 3 {
+				archives = writeV3Folder(t, dir)
+			} else {
+				archives = writeV2Folder(t, dir)
+			}
+			before := v3State(t, dir)
+			err := migrator{target: SchemaVersion, steps: steps, failAfterFiles: len(archives)}.run(config.Input{}, nil, MigrateOptions{Dir: dir})
+			var me *MigrationError
+			if !errors.As(err, &me) || me.File != filepath.Join(dir, FileName) {
+				t.Fatalf("error %v, want a MigrationError for the DuckDB file", err)
+			}
+			if v := versions(t, dir)[FileName]; v != from {
+				t.Fatalf("DuckDB file at version %d after the failure, want %d", v, from)
+			}
+			if err := Migrate(config.Input{}, nil, MigrateOptions{Dir: dir}); err != nil {
+				t.Fatal(err)
+			}
+			if from == 3 {
+				checkV4(t, dir, before)
+				return
+			}
+			e := rawEngineAttached(t, dir)
+			for name, src := range storedSrcs(t, dir) {
+				if got := strings.Join(columnsOf(t, e, src), ", "); got != strings.ReplaceAll(columnList(), `"`, "") {
+					t.Errorf("%s: columns %s", name, got)
+				}
+				if err := e.checkStored(src); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+			for name, v := range versions(t, dir) {
+				if v != SchemaVersion {
+					t.Errorf("%s at version %d", name, v)
+				}
+			}
+		})
+	}
+}
+
+// TestMigrateV4WideFileLowMemory: the DuckDB file holding two days of wide
+// rows, unarchived, several times the memory limit, is altered in place.
+// One UPDATE over the table, and checkStored's even _id ranges (a whole day
+// each), ran out of memory.
+func TestMigrateV4WideFileLowMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	base := time.Date(2025, 11, 22, 0, 0, 0, 0, time.UTC)
+	const n = 150_000 // per day, ~450 MB in all
+	for d := -1; d <= 0; d++ {
+		addSync(t, e, wideDay(t, n, (archDay+d)<<32+1, base.Add(time.Duration(d)*24*time.Hour), 1500)...)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	downgradeV3(t, dir)
+	lowMemory(t, 256<<20)
+	if err := Migrate(config.Input{}, nil, MigrateOptions{Dir: dir}); err != nil {
+		t.Fatal(firstLine(err))
+	}
+	var got, bad int
+	if err := rawEngineAttached(t, dir).wc.QueryRowContext(bg, "SELECT count(*), count(*) FILTER (WHERE _env IS DISTINCT FROM 'dev/app') FROM ("+storedSrcs(t, dir)[FileName]+")").Scan(&got, &bad); err != nil {
+		t.Fatal(err)
+	}
+	if got != 2*n || bad != 0 {
+		t.Errorf("%d rows (want %d), %d with a wrong _env", got, 2*n, bad)
+	}
+	if v := versions(t, dir)[FileName]; v != SchemaVersion {
+		t.Errorf("version %d", v)
+	}
+}
+
 // TestMigrateV4WideArchiveLowMemory: the column step rewrites an archive of
 // wide rows several times the memory limit.
 func TestMigrateV4WideArchiveLowMemory(t *testing.T) {
