@@ -106,8 +106,6 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 		// loghorn.runs: no focus but its env (where), its own
 		// columns (identOf, runsOrder).
 		s.Source, b.runs = record.SourceRuns, true
-	} else if r != nil {
-		b.resolved = r.Resolved
 	}
 	from, err := b.source(q, s)
 	if err != nil {
@@ -187,8 +185,6 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 // sqlBuilder collects the comment lines a translation adds.
 type sqlBuilder struct {
 	notes []string
-	// resolved is the focus, resolved, that the statement selects within.
-	resolved *Resolved
 	// runs is true over loghorn.runs (record.SourceRuns): its time is
 	// last_time, and a range is an overlap test.
 	runs bool
@@ -662,13 +658,15 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 			conds = append(conds, c)
 		}
 	}
-	if b.resolved != nil {
-		fc, err := b.resolved.ModelCond()
+	if !b.runs && singleApp(q.App) {
+		fc, err := q.Focus.ModelCond()
 		if err != nil {
 			return nil, err
 		}
-		b.note(focusNote(b.resolved))
-		conds = append(conds, fc)
+		if fc != "" {
+			b.note(focusNote(q.App, *q.Focus))
+			conds = append(conds, fc)
+		}
 	}
 	rc, err := b.rangeConds(q.Range)
 	if err != nil {
@@ -1110,27 +1108,15 @@ func whereClause(conds []string) string {
 	return "WHERE\n  " + strings.Join(conds, "\n  AND ") + "\n"
 }
 
-// focusNote is the comment line naming the resolved focus a statement
+// focusNote is the comment line naming the focus (of app) a statement
 // selects within. The focus's values come from the request, so anything that
 // would end the comment is replaced.
-func focusNote(r *Resolved) string {
-	instances, groups := 0, 0
-	for _, row := range r.Rows {
-		switch {
-		case row.isInstance(): // a process or launch, with or without an instance id
-			instances++
-		case row.Kind == record.IndexGroup:
-			groups++
-		}
-	}
+func focusNote(app string, f Focus) string {
 	text := strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
 			return ' '
 		}
 		return c
-	}, r.Focus.String())
-	if text == "" {
-		text = "every record of the app"
-	}
-	return fmt.Sprintf("-- focus: %s, resolved %s: %d instances, %d groups\n", text, r.Now.UTC().Format(time.RFC3339), instances, groups)
+	}, strings.TrimSpace("app="+app+" "+f.String()))
+	return "-- focus: " + text + "\n"
 }

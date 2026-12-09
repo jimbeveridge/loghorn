@@ -27,6 +27,9 @@ func wsRec(app, host, repo, branch, inst string, at time.Time, kv ...string) rec
 	return r
 }
 
+// wtFacets are a worktree's facets.
+var wtFacets = []query.Facet{query.FacetRepo, query.FacetBranch}
+
 func strOf(p *string) string {
 	if p == nil {
 		return "<nil>"
@@ -53,26 +56,26 @@ func TestFacetPairs(t *testing.T) {
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
-	pairs, err := s.FacetPairs(context.Background(), query.Focus{App: "shop"}, query.WorkspaceFacets)
+	pairs, err := s.FacetPairs(context.Background(), query.Focus{App: "shop"}, wtFacets)
 	if err != nil {
 		t.Fatal(err)
 	}
 	type row struct {
-		host, repo, branch string
-		n                  int64
-		active             bool
+		repo, branch string
+		n            int64
+		active       bool
 	}
 	var got []row
 	for _, p := range pairs {
-		got = append(got, row{strOf(p.Values[query.FacetHost]), strOf(p.Values[query.FacetRepo]), strOf(p.Values[query.FacetBranch]), p.N, p.Active})
+		got = append(got, row{strOf(p.Values[query.FacetRepo]), strOf(p.Values[query.FacetBranch]), p.N, p.Active})
 		if _, ok := p.Values[query.FacetRepo]; !ok {
 			t.Errorf("pair %+v has no repo key", p.Values)
 		}
 	}
 	want := []row{
-		{"laptop", shopRepo, "main", 2, true},
-		{"laptop", shopRepo, "fix-bids", 2, false},
-		{"ci", "<nil>", "main", 2, false},
+		{shopRepo, "main", 2, true},
+		{shopRepo, "fix-bids", 2, false},
+		{"<nil>", "main", 2, false},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("pairs = %+v; want %+v", got, want)
@@ -82,8 +85,8 @@ func TestFacetPairs(t *testing.T) {
 	}
 	// A constraint narrows the pairs.
 	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetRepo: nil}}
-	pairs, err = s.FacetPairs(context.Background(), f, query.WorkspaceFacets)
-	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetHost]) != "ci" {
+	pairs, err = s.FacetPairs(context.Background(), f, wtFacets)
+	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetBranch]) != "main" || pairs[0].Values[query.FacetRepo] != nil {
 		t.Errorf("repo NULL: %+v %v", pairs, err)
 	}
 }
@@ -93,7 +96,7 @@ func TestFacetValuesUnconstrained(t *testing.T) {
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
-	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetHost: sp("laptop")}}
+	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetRepo: sp(shopRepo)}}
 	vals, err := s.FacetValues(context.Background(), f, []query.Facet{query.FacetBranch, query.FacetRepo, query.FacetEnv})
 	if err != nil {
 		t.Fatal(err)
@@ -128,8 +131,8 @@ func TestDefaultFocusStore(t *testing.T) {
 	if err != nil || f == nil {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if got := f.Key(); got != devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main"))).Key() {
-		t.Errorf("default = %s; want main's workspace", got)
+	if got := f.Key(); got != devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), sp("main"))).Key() {
+		t.Errorf("default = %s; want main's worktree", got)
 	}
 	f, err = s.DefaultFocus(context.Background(), "nope")
 	if f != nil || err != nil {
@@ -152,16 +155,16 @@ func TestLocateRepoBranch(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "x"})
-	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("fix-bids")))
+	want := devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), sp("fix-bids")))
 	if res.Step != "repo+branch" || res.App != "shop" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
-	// The other workspaces of shop, latest first; not other's.
+	// The other worktrees of shop, latest first; not other's.
 	var cands []string
 	for _, c := range res.Candidates {
-		cands = append(cands, c.App+":"+strOf(c.Branch)+"@"+strOf(c.Host))
+		cands = append(cands, c.App+":"+strOf(c.Branch)+"@"+strOf(c.Repo))
 	}
-	if !reflect.DeepEqual(cands, []string{"shop:main@laptop", "shop:main@ci"}) || !res.Candidates[0].Active || res.Candidates[1].Active {
+	if !reflect.DeepEqual(cands, []string{"shop:main@" + shopRepo, "shop:main@<nil>"}) || !res.Candidates[0].Active || res.Candidates[1].Active {
 		t.Errorf("candidates = %v %+v", cands, res.Candidates)
 	}
 }
@@ -172,7 +175,7 @@ func TestLocateBranchOnly(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, []record.Record{wsRec("shop", "laptop", "", "fix-bids", "A", now.Add(-time.Minute))})
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop"})
-	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), nil, sp("fix-bids")))
+	want := devApp(query.WorktreeFocus("shop", nil, nil, sp("fix-bids")))
 	if res.Step != "branch" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -203,7 +206,7 @@ func TestLocateNoBranch(t *testing.T) {
 		wsRec("shop", "laptop", "", "", "A", now.Add(-time.Minute)),
 	})
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"})
-	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), nil, nil))
+	want := devApp(query.WorktreeFocus("shop", nil, nil, nil))
 	if res.Step != "no-branch" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -229,7 +232,7 @@ func TestLocateNoBranchUnrelated(t *testing.T) {
 		wsRec("shop-npm", "laptop", "", "", "N", now.Add(-time.Minute)),
 	})
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "shop"})
-	want := devApp(query.WorkspaceFocus("shop-npm", sp("laptop"), sp(shopRepo), sp("new")))
+	want := devApp(query.WorktreeFocus("shop-npm", nil, sp(shopRepo), sp("new")))
 	if res.Step != "none" || res.App != "shop-npm" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -240,7 +243,10 @@ func TestLocateNoBranchUnrelated(t *testing.T) {
 	}
 }
 
-func TestLocateDetached(t *testing.T) {
+// TestLocateFocusIsWorktree: a detached checkout matched by commit focuses
+// on the matched row's worktree (its repo and branch), with no host or
+// commit key; nothing at that commit is step none with r's repo only.
+func TestLocateFocusIsWorktree(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -249,43 +255,57 @@ func TestLocateDetached(t *testing.T) {
 		wsRec("shop", "laptop", shopRepo, "", "A", now, record.AttrCommit, sha),
 		wsRec("shop", "laptop", shopRepo, "main", "B", now.Add(-time.Minute), record.AttrCommit, "1111111"),
 	})
-	res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: sha, Host: "laptop"})
-	if res.Step != "repo+commit" || res.App != "shop" ||
-		strOf(res.Focus.Constraints[query.FacetCommit]) != sha || strOf(res.Focus.Constraints[query.FacetHost]) != "laptop" ||
-		strOf(res.Focus.Constraints[query.FacetRepo]) != shopRepo {
-		t.Errorf("located %+v (%s)", res, res.Focus.Key())
+	noHostOrCommit := func(f query.Focus) bool {
+		for fc := range f.Constraints {
+			if fc != query.FacetEnv && fc != query.FacetRepo && fc != query.FacetBranch {
+				return false
+			}
+		}
+		return true
 	}
-	if _, ok := res.Focus.Constraints[query.FacetBranch]; ok {
-		t.Errorf("branch constrained: %s", res.Focus.Key())
+	res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: sha, Host: "laptop"})
+	if want := devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), nil)); res.Step != StepRepoCommit || res.App != "shop" ||
+		res.Focus.Key() != want.Key() || !noHostOrCommit(res.Focus) {
+		t.Errorf("detached: %+v (%s); want %s", res, res.Focus.Key(), want.Key())
+	}
+	// A commit seen on a branch focuses on that branch.
+	res = locate(t, s, LocateRequest{Repo: shopRepo, Commit: "1111111", Host: "laptop"})
+	if want := devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), sp("main"))); res.Step != StepRepoCommit || res.Focus.Key() != want.Key() {
+		t.Errorf("commit on main: %+v (%s)", res, res.Focus.Key())
 	}
 	// Another commit has nothing yet: shop sends branches, so its detached
 	// (NULL-branch) records are not a no-branch workspace.
 	if res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "laptop", App: "shop"}); res.Step != "none" || res.App != "shop" {
 		t.Errorf("another commit: %+v", res)
 	}
-	// Nothing on that branch: none, the branch's workspace.
-	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "brand-new", Host: "elsewhere", App: "shop"}); res.Step != "none" {
+	// Nothing on that branch: none, the branch's worktree.
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "brand-new", Host: "elsewhere", App: "shop"}); res.Step != "none" ||
+		strOf(res.Focus.Constraints[query.FacetBranch]) != "brand-new" {
 		t.Errorf("none with a branch: %+v (%s)", res, res.Focus.Key())
 	}
-	// Nothing at that commit, nor on the host: none, with the commit.
+	// Nothing at that commit, nor on the host: none, with the repo only.
 	res = locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "elsewhere", App: "shop"})
-	if res.Step != "none" || strOf(res.Focus.Constraints[query.FacetCommit]) != "abc" {
+	if _, has := res.Focus.Constraints[query.FacetBranch]; res.Step != "none" || has || !noHostOrCommit(res.Focus) ||
+		strOf(res.Focus.Constraints[query.FacetRepo]) != shopRepo {
 		t.Errorf("none: %+v (%s)", res, res.Focus.Key())
 	}
 }
 
+// TestLocatePrefersHost: within a step the row on r.Host wins over a later
+// one elsewhere; with no row on r.Host, the latest.
 func TestLocatePrefersHost(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, []record.Record{
-		wsRec("shop", "laptop", shopRepo, "main", "A", now.Add(-time.Hour)),
-		wsRec("shop", "ci", shopRepo, "main", "B", now),
+		wsRec("shop", "laptop", "git@github.com:me/a.git", "main", "A", now.Add(-time.Hour)),
+		wsRec("shop", "ci", "git@github.com:me/b.git", "main", "B", now),
 	})
-	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop"}); strOf(res.Focus.Constraints[query.FacetHost]) != "laptop" {
+	// No origin: the branch step takes any repo.
+	if res := locate(t, s, LocateRequest{Branch: "main", Host: "laptop"}); strOf(res.Focus.Constraints[query.FacetRepo]) != "git@github.com:me/a.git" {
 		t.Errorf("laptop: %s", res.Focus.Key())
 	}
-	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "main", Host: "other"}); strOf(res.Focus.Constraints[query.FacetHost]) != "ci" {
+	if res := locate(t, s, LocateRequest{Branch: "main", Host: "other"}); strOf(res.Focus.Constraints[query.FacetRepo]) != "git@github.com:me/b.git" {
 		t.Errorf("latest: %s", res.Focus.Key())
 	}
 }
@@ -296,11 +316,11 @@ func TestLocateNothingStore(t *testing.T) {
 	addAll(s, threeWorkspaces(time.Now().UTC()))
 	// The app named like the checkout, when the index has it.
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "shop"})
-	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("new")))
+	want := devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), sp("new")))
 	if res.Step != "none" || res.App != "shop" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
-	if len(res.Candidates) != 4 { // every app's workspaces
+	if len(res.Candidates) != 4 { // every app's worktrees
 		t.Errorf("candidates = %+v", res.Candidates)
 	}
 	// Else the app that last sent the repo (other, a second ago).
@@ -387,7 +407,7 @@ func TestFacetValuesEnv(t *testing.T) {
 		t.Errorf("envs %v, %v", envs, err)
 	}
 	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: sp(record.EnvDevApp)}}
-	pairs, err := s.FacetPairs(ctx, f, query.WorkspaceFacets)
+	pairs, err := s.FacetPairs(ctx, f, wtFacets)
 	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetBranch]) != "main" {
 		t.Errorf("dev/app workspaces %+v, %v", pairs, err)
 	}

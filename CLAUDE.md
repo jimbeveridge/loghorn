@@ -82,11 +82,13 @@
   are still read for one release.
 - The page's default mode is Spans: a `/?q=` with no `source` opens Spans,
   so a hand-written log query needs `"source":"log"`.
-- A request's focus resolves in `resolveFocus` (`internal/store`, index
-  rows) and `query.Resolve` (lanes, This run). Only the resolved condition
-  reaches SQL, inside the record query's innermost `WHERE`. A new record
-  query must take a `*query.Resolved` and put its `Cond` there (`Relation`
-  does it), or the focus doesn't narrow it.
+- A request's focus is `Focus.Bound` (records: `_env`,
+  `"vcs.repository.url.full"`, `"vcs.ref.head.name"`, values bound) /
+  `Focus.ModelCond` (generated SQL, literals over the model views). It
+  reaches SQL only inside the record query's innermost `WHERE`: a new record
+  query puts `q.Focus.Bound()` in its relation's cond (`Relation` places
+  it), or the focus doesn't narrow it. No focus condition reads
+  `attributes`, `_raw` or `all_instances`.
 - Input that is deleted once recorded (the incoming spool) must go through
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
@@ -254,9 +256,9 @@ float64 math.
   and SQL as `CAST(timezone('UTC', <new _time>) AS TIMESTAMPTZ)` — in an
   `UPDATE`, from the new value, not the column. `validateRows` and
   `TestTsMatchesTime` check it.
-- Generated SQL holds a **resolved** focus: literal index keys and bounds,
-  over the model views' identity columns. There is no SQL form of This run to
-  keep equal to `query.Resolve`.
+- Generated SQL holds the focus as literal column comparisons over the
+  model views (`Focus.ModelCond`: `env_key` and the vcs columns, NULL as
+  `IS NULL`); `TestFocusCondParity` keeps it equal to `Focus.Bound`.
 - Generated SQL re-evaluates an expression at every use: `trim(x,
   schema.Space)` costs about 90 ms per million rows per use, and binding it
   through a one-element list lambda is slower still. Put a cheap test on the

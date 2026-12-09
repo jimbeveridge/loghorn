@@ -74,12 +74,9 @@ func TestRunsIgnoreFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.App = "shop"
-	res, keys := runsQuery(t, s, query.Query{Range: query.Range{From: "all"}, Columns: []string{"key"}, Focus: &f})
+	_, keys := runsQuery(t, s, query.Query{Range: query.Range{From: "all"}, Columns: []string{"key"}, Focus: &f})
 	if !slices.Equal(keys, []string{"C", "D", "B", "A"}) {
 		t.Errorf("keys = %v; want every run of shop", keys)
-	}
-	if res.Focus != nil || res.Resolved != nil {
-		t.Errorf("result focus = %+v, resolved %+v; want none", res.Focus, res.Resolved)
 	}
 	// Counts ignore it too.
 	sch, _ := s.Schema("shop", record.SourceRuns)

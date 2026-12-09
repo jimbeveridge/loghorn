@@ -229,7 +229,7 @@ func (e *edgeEnv) ask(s schema.Schema, q Query) Result {
 	if q.Limit == 0 {
 		q.Limit = MaxLimit
 	}
-	res, err := RunSQL(context.Background(), e.b, s, q, edgeNow, nil)
+	res, err := RunSQL(context.Background(), e.b, s, q, edgeNow)
 	if err != nil {
 		e.t.Fatalf("%+v: %v", q, err)
 	}

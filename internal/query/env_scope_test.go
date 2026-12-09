@@ -71,7 +71,7 @@ func TestFocusOldKeys(t *testing.T) {
 	if err != nil || fl.Env() != record.EnvDevTest || *fl.Constraints[FacetBranch] != "main" {
 		t.Errorf("-focus env=dev/test: %+v, %v", fl, err)
 	}
-	if s := fl.String(); s != "branch=main env=dev/test" {
+	if s := fl.String(); s != "env=dev/test branch=main" {
 		t.Errorf("String %q", s)
 	}
 	for _, s := range []string{"env=*", "env=", "env=dev/app,env=*"} {
@@ -106,7 +106,7 @@ func TestRunsCondEnv(t *testing.T) {
 	if c := f.RunsCond("env_key"); c != `env_key = 'it''s'` {
 		t.Errorf("env %q", c)
 	}
-	full := envFocus(WorkspaceFocus("shop", sp("h"), nil, sp("b")), record.EnvDevTest)
+	full := envFocus(WorktreeFocus("shop", nil, nil, sp("b")), record.EnvDevTest)
 	if o := full.OnlyEnv(); o.App != "shop" || len(o.Constraints) != 1 || o.Env() != record.EnvDevTest {
 		t.Errorf("OnlyEnv %+v", o)
 	}
@@ -115,61 +115,5 @@ func TestRunsCondEnv(t *testing.T) {
 	}
 	if FacetEnv.Column() != "env_key" || FacetEnv.Attr() != "" {
 		t.Errorf("FacetEnv column %q attr %q", FacetEnv.Column(), FacetEnv.Attr())
-	}
-}
-
-// envRows: I1 split between dev/app and dev/test (one key, a row per env),
-// I2 only dev/test.
-func envRows() []InstanceRow {
-	i1a := inst("I1", "shop-api", hm(9, 0), hm(9, 30))
-	i1a.EnvKey = record.EnvDevApp
-	i1t := inst("I1", "shop-api", hm(9, 10), hm(9, 20))
-	i1t.EnvKey, i1t.Test = record.EnvDevTest, true
-	i2 := inst("I2", "shop-api", hm(9, 40), hm(9, 50))
-	i2.EnvKey, i2.Test = record.EnvDevTest, true
-	return []InstanceRow{i1a, i1t, i2}
-}
-
-// TestResolveEnv: an env keeps only its rows; none keeps all; the window is
-// the kept rows' bounds.
-func TestResolveEnv(t *testing.T) {
-	rows := envRows()
-	now := hm(10, 0)
-	r := Resolve(envFocus(Focus{App: "shop"}, record.EnvDevTest), rows, now)
-	if len(r.Rows) != 2 || r.Rows[0].EnvKey != record.EnvDevTest || r.Rows[1].Key != "I2" {
-		t.Errorf("dev/test rows %+v", r.Rows)
-	}
-	if !r.From.Equal(hm(9, 10)) || !r.To.Equal(hm(9, 50)) {
-		t.Errorf("dev/test window %v..%v", r.From, r.To)
-	}
-	all := Resolve(Focus{App: "shop"}, rows, now)
-	if len(all.Rows) != 3 || !all.From.Equal(hm(9, 0)) || !all.To.Equal(hm(9, 50)) {
-		t.Errorf("all envs %+v", all)
-	}
-}
-
-// TestCondEnv: an env focus cuts by _env right after the window, binding
-// its value, and a split process's id is listed once; ModelCond writes the
-// env as a literal over env_key.
-func TestCondEnv(t *testing.T) {
-	rows := envRows()
-	f := envFocus(Focus{App: "shop"}, record.EnvDevTest)
-	r := Resolve(f, rows, hm(10, 0))
-	r.Rows = append(r.Rows, rows[0]) // as if both I1 rows matched
-	var b binder
-	got := r.Cond(b.bind)
-	if !strings.Contains(got, " AND _env = ? AND (") || b.args[2] != record.EnvDevTest {
-		t.Errorf("Cond %s %v", got, b.args)
-	}
-	if n := strings.Count(got, `"service.instance.id" IN (?, ?)`); n != 1 || len(b.args) != 5 || b.args[3] != "I1" || b.args[4] != "I2" {
-		t.Errorf("Cond ids: %s %v", got, b.args)
-	}
-	mc, err := r.ModelCond()
-	if err != nil || !strings.Contains(mc, "env_key = 'dev/test'") || strings.Count(mc, "'I1'") != 1 {
-		t.Errorf("ModelCond %s, %v", mc, err)
-	}
-	b = binder{}
-	if got := Resolve(Focus{App: "shop"}, rows, hm(10, 0)).Cond(b.bind); strings.Contains(got, "_env") {
-		t.Errorf("no env: %s", got)
 	}
 }

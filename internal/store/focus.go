@@ -1,18 +1,12 @@
 package store
 
 import (
-	"context"
 	"database/sql"
 	"strings"
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/query"
 )
-
-// rowQuerier runs a read query: the engine, or one read-only connection.
-type rowQuerier interface {
-	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
-}
 
 // focusOf is f with App set to app, when f is set and app is a single app
 // (not "" or "*"); ok is false otherwise, and the request is not narrowed.
@@ -26,28 +20,9 @@ func focusOf(f *query.Focus, app string) (query.Focus, bool) {
 	return out, true
 }
 
-// ResolveFocus resolves f (whose App is a single app) through the instance
-// index as of now: it reads the candidate rows of all_instances under the
-// read lock, then calls query.Resolve.
-func (s *Store) ResolveFocus(ctx context.Context, f query.Focus) (*query.Resolved, error) {
-	defer s.read()()
-	return resolveFocus(ctx, s.e, f, s.now())
-}
-
-// resolveFocus reads the index rows of f's app that match every
-// constraint, and resolves f over them.
-func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Time) (*query.Resolved, error) {
-	rows, err := focusRows(ctx, db, f)
-	if err != nil {
-		return nil, err
-	}
-	return query.Resolve(f, rows, now), nil
-}
-
 // focusWhere is the WHERE clause (and its arguments) on all_instances that
 // keeps f's app and its constraints (NULL as IS NULL; env is env_key, never
-// NULL). Values are always bound. It must agree with query's Go matching
-// (Resolve).
+// NULL). Values are always bound.
 func focusWhere(f query.Focus) (string, []any) {
 	where := []string{"app_key = ?"}
 	args := []any{f.App}
@@ -64,42 +39,6 @@ func focusWhere(f query.Focus) (string, []any) {
 		args = append(args, *v)
 	}
 	return strings.Join(where, " AND "), args
-}
-
-// focusRows is the index rows focusWhere keeps for f.
-func focusRows(ctx context.Context, db rowQuerier, f query.Focus) ([]query.InstanceRow, error) {
-	where, args := focusWhere(f)
-	rows, err := db.QueryContext(ctx, `SELECT kind, key, app_key, env_key, host, repo, branch, env, service, "commit", pid, run_value, day,
-		first_time, last_time, first_id, last_id, n, coalesce(test, false), test_run FROM `+sessionInstances+` WHERE `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []query.InstanceRow
-	for rows.Next() {
-		var r query.InstanceRow
-		var app, envKey, host, repo, branch, env, service, commit, run, testRun sql.NullString
-		var pid sql.NullInt64
-		var day sql.NullInt32
-		var first, last sql.NullTime
-		if err := rows.Scan(&r.Kind, &r.Key, &app, &envKey, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
-			&first, &last, &r.FirstID, &r.LastID, &r.N, &r.Test, &testRun); err != nil {
-			return nil, err
-		}
-		r.App, r.EnvKey = app.String, envKey.String
-		r.Host, r.Repo, r.Branch, r.Env, r.Service, r.Commit, r.RunValue = nullStr(host), nullStr(repo), nullStr(branch), nullStr(env), nullStr(service), nullStr(commit), nullStr(run)
-		if pid.Valid {
-			r.PID = &pid.Int64
-		}
-		if day.Valid {
-			d := int(day.Int32)
-			r.Day = &d
-		}
-		r.First, r.Last = nullTime(first), nullTime(last)
-		r.TestRun = nullStr(testRun)
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // nullStr is s as a pointer, nil for NULL.

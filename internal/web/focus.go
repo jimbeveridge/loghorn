@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,7 +39,9 @@ func focusApp(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 // facetList reads a comma-separated list of facet names from parameter
-// name; a name that is not a facet writes a 400 and returns false.
+// name. A legacy focus key (query.LegacyFocusKeys: host, service, commit)
+// is skipped for one release; any other name that is not a facet writes a
+// 400 and returns false.
 func facetList(w http.ResponseWriter, r *http.Request, name string) ([]query.Facet, bool) {
 	var out []query.Facet
 	for _, p := range strings.Split(r.URL.Query().Get(name), ",") {
@@ -50,6 +53,9 @@ func facetList(w http.ResponseWriter, r *http.Request, name string) ([]query.Fac
 		known := false
 		for _, k := range query.Facets {
 			known = known || k == fc
+		}
+		if !known && slices.Contains(query.LegacyFocusKeys, p) {
+			continue
 		}
 		if !known {
 			writeError(w, http.StatusBadRequest, "unknown facet "+strconv.Quote(p))

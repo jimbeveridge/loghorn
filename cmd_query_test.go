@@ -409,18 +409,21 @@ func TestQueryFocusFlag(t *testing.T) {
 		return rec.body()
 	}
 	u := qURL(srv.URL, allQuery)
-	if b := send(opts{url: u, focus: "host=laptop,branch="}); !strings.Contains(b, `"focus":{"host":"laptop","branch":null}`) {
+	if b := send(opts{url: u, focus: "env=dev/test,branch="}); !strings.Contains(b, `"focus":{"env":"dev/test","branch":null}`) {
 		t.Errorf("-focus: request %s", b)
 	}
-	// An old link's run= and at= are dropped.
-	if b := send(opts{url: u + "&host=laptop&run=this&at=2026-01-01T00:00:00Z"}); !strings.Contains(b, `"focus":{"host":"laptop"}`) {
+	// An old link's run=, at=, host= and commit= are dropped.
+	if b := send(opts{url: u + "&env=dev/test&host=laptop&commit=abc&run=this&at=2026-01-01T00:00:00Z"}); !strings.Contains(b, `"focus":{"env":"dev/test"}`) {
 		t.Errorf("URL focus: request %s", b)
 	}
-	if b := send(opts{url: u + "&host=laptop", focus: "branch=main"}); !strings.Contains(b, `"focus":{"branch":"main"}`) {
+	if b := send(opts{url: u + "&repo=r", focus: "branch=main"}); !strings.Contains(b, `"focus":{"branch":"main"}`) {
 		t.Errorf("both: request %s", b)
 	}
 	if r := runCLI(t, opts{url: u, focus: "branch=main,run=this"}, nil, ""); r.code != 2 || !strings.Contains(r.stderr, "run= was removed") {
 		t.Errorf("-focus run=: exit %d %s", r.code, r.stderr)
+	}
+	if r := runCLI(t, opts{url: u, focus: "host=laptop"}, nil, ""); r.code != 2 || !strings.Contains(r.stderr, "host= was removed: filter on host.name") {
+		t.Errorf("-focus host=: exit %d %s", r.code, r.stderr)
 	}
 	if b := send(opts{url: u}); strings.Contains(b, `"focus"`) {
 		t.Errorf("no focus: request %s", b)
@@ -428,7 +431,7 @@ func TestQueryFocusFlag(t *testing.T) {
 	if r := runCLI(t, opts{url: u, focus: "bogus"}, nil, ""); r.code != 2 {
 		t.Errorf("bad -focus: exit %d %s", r.code, r.stderr)
 	}
-	r := runCLI(t, opts{sql: "SELECT 1", focus: "host=laptop"}, nil, "")
+	r := runCLI(t, opts{sql: "SELECT 1", focus: "branch=main"}, nil, "")
 	if r.code != 2 || !strings.Contains(r.stderr, "-focus doesn't apply to -sql; filter on loghorn.instances instead") {
 		t.Errorf("-sql with -focus: exit %d %s", r.code, r.stderr)
 	}
@@ -462,7 +465,7 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if r := run(opts{url: u}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
-	if b := f.queryBody(); !strings.Contains(b, `"focus":{"host":"laptop","branch":"fix-bids"}`) {
+	if b := f.queryBody(); !strings.Contains(b, `"focus":{"branch":"fix-bids"}`) {
 		t.Errorf("located: request %s", b)
 	}
 	if n := len(f.locates()); n != 1 {
@@ -471,7 +474,7 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if b := f.queryBody(); !strings.Contains(b, `"app":"shop"`) {
 		t.Errorf("no app in the URL: request %s", b)
 	}
-	if r := run(opts{url: u}, dir); !strings.Contains(r.stderr, "loghorn: focus host=laptop branch=fix-bids (this checkout)\n") {
+	if r := run(opts{url: u}, dir); !strings.Contains(r.stderr, "loghorn: focus branch=fix-bids (this checkout)\n") {
 		t.Errorf("no focus note: stderr %q", r.stderr)
 	}
 	if r := run(opts{url: u, focus: "branch=main"}, dir); strings.Contains(r.stderr, "focus") {
@@ -480,7 +483,7 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if r := run(opts{url: u + "&branch=main"}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
-	if r := run(opts{url: u, focus: "host=x"}, dir); r.code != 0 {
+	if r := run(opts{url: u, focus: "branch=x"}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
 	if n := len(f.locates()); n != 2 {

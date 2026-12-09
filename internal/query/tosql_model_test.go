@@ -197,21 +197,15 @@ func TestToSQLRefusesAttributesField(t *testing.T) {
 // TestToSQLFocusOverModel: the focus SQL over the real model views (identity
 // columns read from the records, resource first) selects what RunSQL does.
 func TestToSQLFocusOverModel(t *testing.T) {
-	recs := condFixture()
+	recs := worktreeFixture()
 	b := openKeptBackend(t, recs)
 	defer b.Close()
-	rows := instanceRows(t, b.DB())
 	ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{{Source: record.SourceLog}}})
-	ws := map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}
-	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
-	for name, f := range map[string]Focus{
-		"group":         {Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}},
-		"workspace all": {Constraints: ws},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f.App = "shop"
-			rf := Resolve(f, rows, hm(40, 0))
-			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0), rf)
+	for _, c := range worktreeFocuses() {
+		t.Run(c.name, func(t *testing.T) {
+			f := c.f
+			q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100, Focus: &f}
+			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -240,7 +234,7 @@ func TestToSQLFocusOverModel(t *testing.T) {
 }
 
 // TestToSQLPushesTimeDown: a log samples query with a time range, with and
-// without a resolved focus, reads every records scan with a filter on _ts
+// without a focus, reads every records scan with a filter on _ts
 // once the model's "time" is the stored _ts column.
 func TestToSQLPushesTimeDown(t *testing.T) {
 	e := duckstoretest.OpenPushdown(t, t.TempDir())
@@ -253,21 +247,22 @@ func TestToSQLPushesTimeDown(t *testing.T) {
 		{Source: record.SourceOtel, Fields: spanSch.Fields},
 	}})
 	now := duckstoretest.PushdownTo.Add(time.Hour)
-	rows := instanceRows(t, e.DB())
 	// The query selects only message: the model has columns for the rest.
 	qsch := schema.Schema{Source: record.SourceLog, Fields: []schema.Field{{Path: "message", Type: schema.TString}}}
 	q := Query{App: "shop", Source: record.SourceLog, Limit: 50, Columns: []string{"message"}, Range: Range{
 		From: duckstoretest.PushdownFrom.Format(time.RFC3339), To: duckstoretest.PushdownTo.Format(time.RFC3339)}}
 	cases := []struct {
-		name string
-		rf   *Resolved
+		name  string
+		focus *Focus
 	}{
 		{"range", nil},
-		{"branch focus", Resolve(Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: sp("main")}}, rows, now)},
+		{"branch focus", &Focus{App: "shop", Constraints: map[Facet]*string{FacetEnv: sp(record.EnvDevApp), FacetBranch: sp("main")}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			res, err := RunSQL(context.Background(), b, qsch, q, now, c.rf)
+			q := q
+			q.Focus = c.focus
+			res, err := RunSQL(context.Background(), b, qsch, q, now)
 			if err != nil {
 				t.Fatal(err)
 			}

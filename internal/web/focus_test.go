@@ -121,7 +121,7 @@ func TestFacetsEndpoint(t *testing.T) {
 			Active bool
 		}
 	}
-	f.getJSON(t, "/api/focus/facets?app=shop-api&pairs=host,repo,branch", &pairs)
+	f.getJSON(t, "/api/focus/facets?app=shop-api&pairs=repo,branch", &pairs)
 	if len(pairs.Pairs) != 2 || *pairs.Pairs[0].Values["branch"] != "main" || pairs.Pairs[0].N != 3 {
 		t.Fatalf("pairs = %+v", pairs)
 	}
@@ -134,8 +134,8 @@ func TestFacetsEndpoint(t *testing.T) {
 			N     int
 		}
 	}
-	f.getJSON(t, "/api/focus/facets?app=shop-api&focus="+url.QueryEscape(`{"host":"laptop"}`), &facets)
-	if _, ok := facets.Facets["host"]; ok || len(facets.Facets) != 5 {
+	f.getJSON(t, "/api/focus/facets?app=shop-api&focus="+url.QueryEscape(`{"repo":null}`), &facets)
+	if _, ok := facets.Facets["repo"]; ok || len(facets.Facets) != 2 {
 		t.Errorf("unconstrained facets = %v", facets.Facets)
 	}
 	if b := facets.Facets["branch"]; len(b) != 2 || *b[0].Value != "main" {
@@ -149,6 +149,29 @@ func TestFacetsEndpoint(t *testing.T) {
 	for _, bad := range []string{"app=*", "app=shop-api&facets=bogus", "app=shop-api&pairs=host,nope", "app=shop-api&pairs=", "app=shop-api&focus=%7Bbad"} {
 		code, b := f.do(t, http.MethodGet, "/api/focus/facets?"+bad, "", "")
 		wantError(t, code, 400, b)
+	}
+}
+
+// TestFacetsSkipLegacy: a legacy facet name (host, service, commit) in
+// pairs= or facets= is skipped for one release, not a 400.
+func TestFacetsSkipLegacy(t *testing.T) {
+	f := newRunsFixture(t)
+	var pairs struct {
+		Pairs []struct{ Values map[string]*string }
+	}
+	f.getJSON(t, "/api/focus/facets?app=shop-api&pairs=host,repo,branch", &pairs)
+	if len(pairs.Pairs) != 2 {
+		t.Fatalf("pairs = %+v", pairs)
+	}
+	for _, p := range pairs.Pairs {
+		if _, r := p.Values["repo"]; len(p.Values) != 2 || !r || p.Values["branch"] == nil {
+			t.Errorf("pair keys = %v; want repo and branch only", p.Values)
+		}
+	}
+	var facets struct{ Facets map[string]any }
+	f.getJSON(t, "/api/focus/facets?app=shop-api&facets=service,commit,branch", &facets)
+	if _, ok := facets.Facets["branch"]; len(facets.Facets) != 1 || !ok {
+		t.Errorf("facets = %v; want branch only", facets.Facets)
 	}
 }
 
@@ -166,11 +189,11 @@ func TestLocateNothing(t *testing.T) {
 	if got.Step != "none" || got.App != "shop-api" {
 		t.Errorf("located %+v", got)
 	}
-	if len(got.Focus) != 4 || *got.Focus["env"] != "dev/app" || *got.Focus["host"] != "laptop" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
+	if _, host := got.Focus["host"]; len(got.Focus) != 3 || host || *got.Focus["env"] != "dev/app" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
 		*got.Focus["branch"] != "new" {
 		t.Errorf("focus = %v", got.Focus)
 	}
-	const want = "/?app=shop-api&host=laptop&repo=git%40github.com%3Ame%2Fshop.git&branch=new&env=dev%2Fapp"
+	const want = "/?app=shop-api&env=dev%2Fapp&repo=git%40github.com%3Ame%2Fshop.git&branch=new"
 	if got.URL != want {
 		t.Errorf("url = %s; want %s", got.URL, want)
 	}
@@ -179,7 +202,7 @@ func TestLocateNothing(t *testing.T) {
 	}
 	// A match: the branch with a NULL repo, which the URL keeps empty.
 	f.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=fix-bids&host=laptop", &got)
-	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&host=laptop&repo=&branch=fix-bids&env=dev%2Fapp" {
+	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&env=dev%2Fapp&repo=&branch=fix-bids" {
 		t.Errorf("branch: %+v", got)
 	}
 	code, b := f.do(t, http.MethodGet, "/api/focus/locate?branch=x&app=*", "", "")

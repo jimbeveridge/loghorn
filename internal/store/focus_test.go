@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"encoding/json"
 	"reflect"
 	"sort"
 	"testing"
@@ -95,55 +95,65 @@ func workspaceRecs(base time.Time) []record.Record {
 	}
 }
 
-func TestQueryFocusWorkspace(t *testing.T) {
+// TestQueryFocusColumns: a focus selects records by their own env, repo and
+// branch columns, whatever identity they carry: an instance id, a pid only,
+// a launch id only, or none; NULL matches records without the attribute.
+func TestQueryFocusColumns(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	base := focusBase()
-	ids := addAll(s, workspaceRecs(base))
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetHost: sp("laptop"), query.FacetBranch: sp("fix-bids")}}
-	r := focusQuery(t, s, "shop", f)
-	if got := rowSeqs(r); !reflect.DeepEqual(got, ids[4:8]) {
-		t.Errorf("workspace = %v; want %v", got, ids[4:8])
-	}
-	if r.Focus == nil || r.Focus.Empty {
-		t.Errorf("Focus = %+v; want not empty", r.Focus)
-	}
-	if r.Resolved == nil || r.Resolved.Focus.App != "shop" {
-		t.Errorf("Resolved = %+v", r.Resolved)
-	}
-	if f.App != "" {
-		t.Errorf("the caller's focus was changed: App %q", f.App)
-	}
-	// Without a focus: every record.
-	if r := focusQuery(t, s, "shop", nil); r.Matched != 8 || r.Focus != nil {
-		t.Errorf("no focus: matched %d, focus %+v", r.Matched, r.Focus)
-	}
-}
-
-func TestQueryFocusGroups(t *testing.T) {
-	s := New(ModeHistorical)
-	defer s.Close()
-	base := focusBase()
-	test := identRec(base.Add(4*time.Minute), "e")
-	test.Fields["test.case.name"] = "TestE"
+	at := func(i int) time.Time { return base.Add(time.Duration(i) * time.Minute) }
+	launch := identRec(at(3), "launch", ws("fix-bids", "service.name", "shop-api")...)
+	launch.Fields[record.RunIDField] = "L1"
+	pid := identRec(at(1), "pid", ws("fix-bids", "service.name", "shop-worker")...)
+	pid.Fields[res+"process.pid"] = json.Number("77")
+	test := identRec(at(5), "test", ws("fix-bids")...)
+	test.Fields["test.case.name"] = "TestX"
 	ids := addAll(s, []record.Record{
-		identRec(base, "a", "deployment.environment.name", "staging"),
-		identRec(base.Add(time.Minute), "b", "deployment.environment.name", "dev"),
-		identRec(base.Add(2*time.Minute), "c", "deployment.environment.name", "staging"),
-		identRec(base.Add(3*time.Minute), "d"),
+		identRec(at(0), "inst", ws("fix-bids", "service.name", "shop-api", "service.instance.id", "I1")...),
+		pid,
+		identRec(at(2), "none", ws("fix-bids")...),
+		launch,
+		identRec(at(4), "main", ws("main", "service.instance.id", "I2")...),
 		test,
+		identRec(at(6), "no git", record.AttrHost, "laptop"),
 	})
-	// Groups of each deployment environment, and of none, are dev/app; the
-	// record with a test key is dev/test.
-	for env, want := range map[string][]int{record.EnvDevApp: ids[:4], record.EnvDevTest: ids[4:]} {
-		f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetEnv: sp(env)}}
-		if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, want) {
-			t.Errorf("env %s: %v; want %v", env, got, want)
+	branch := func(b *string, env string) *query.Focus {
+		f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: b}}
+		if env != "" {
+			f.Constraints[query.FacetEnv] = &env
+		}
+		return f
+	}
+	for _, c := range []struct {
+		name string
+		f    *query.Focus
+		want []int
+	}{
+		{"fix-bids", branch(sp("fix-bids"), ""), []int{ids[0], ids[1], ids[2], ids[3], ids[5]}},
+		{"fix-bids dev/app", branch(sp("fix-bids"), record.EnvDevApp), ids[:4]},
+		{"fix-bids dev/test", branch(sp("fix-bids"), record.EnvDevTest), ids[5:6]},
+		{"main", branch(sp("main"), ""), ids[4:5]},
+		{"no branch", branch(nil, ""), ids[6:]},
+		{"worktree", func() *query.Focus {
+			f := query.WorktreeFocus("", sp(record.EnvDevApp), sp("git@github.com:me/shop.git"), sp("fix-bids"))
+			return &f
+		}(), ids[:4]},
+	} {
+		r := focusQuery(t, s, "shop", c.f)
+		if got := rowSeqs(r); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s = %v; want %v", c.name, got, c.want)
+		}
+		if r.StreamTotal != len(c.want) {
+			t.Errorf("%s: stream total %d; want %d", c.name, r.StreamTotal, len(c.want))
+		}
+		if c.f.App != "" {
+			t.Errorf("%s: the caller's focus was changed: App %q", c.name, c.f.App)
 		}
 	}
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetService: nil}}
-	if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, ids) {
-		t.Errorf("no env: %v; want %v", got, ids)
+	// Without a focus: every record.
+	if r := focusQuery(t, s, "shop", nil); r.Matched != len(ids) {
+		t.Errorf("no focus: matched %d", r.Matched)
 	}
 }
 
@@ -153,8 +163,8 @@ func TestQueryFocusEmpty(t *testing.T) {
 	addAll(s, workspaceRecs(focusBase()))
 	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}}
 	r := focusQuery(t, s, "shop", f)
-	if r.Matched != 0 || len(r.Rows) != 0 || r.StreamTotal != 0 || r.Focus == nil || !r.Focus.Empty {
-		t.Errorf("matched %d, rows %d, total %d, focus %+v", r.Matched, len(r.Rows), r.StreamTotal, r.Focus)
+	if r.Matched != 0 || len(r.Rows) != 0 || r.StreamTotal != 0 {
+		t.Errorf("matched %d, rows %d, total %d", r.Matched, len(r.Rows), r.StreamTotal)
 	}
 }
 
@@ -164,30 +174,8 @@ func TestQueryFocusAllApps(t *testing.T) {
 	addAll(s, workspaceRecs(focusBase()))
 	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}}
 	r := focusQuery(t, s, "*", f)
-	if r.Matched != 8 || r.Focus != nil || r.Resolved != nil {
-		t.Errorf("All apps: matched %d, focus %+v", r.Matched, r.Focus)
-	}
-}
-
-func TestQueryFocusManyInstances(t *testing.T) {
-	s := New(ModeHistorical)
-	defer s.Close()
-	base := focusBase()
-	const n = 5000
-	recs := make([]record.Record, 0, n+3)
-	for i := range n {
-		recs = append(recs, identRec(base.Add(time.Duration(i)*time.Millisecond), "m",
-			ws("main", "service.name", "shop-api", "service.instance.id", fmt.Sprintf("I%d", i))...))
-	}
-	for i := range 3 {
-		recs = append(recs, identRec(base.Add(time.Duration(i)*time.Millisecond), "o",
-			ws("other", "service.name", "shop-api", "service.instance.id", fmt.Sprintf("O%d", i))...))
-	}
-	addAll(s, recs)
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}
-	r := focusQuery(t, s, "shop", f)
-	if r.Matched != n || len(r.Rows) != n {
-		t.Errorf("matched %d, rows %d; want %d", r.Matched, len(r.Rows), n)
+	if r.Matched != 8 {
+		t.Errorf("All apps: matched %d", r.Matched)
 	}
 }
 

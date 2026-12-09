@@ -192,7 +192,7 @@ func benchSamples(b *testing.B, search string) {
 	ctx := context.Background()
 	// presenceEngine's INSERT writes no tallies, so the schema is built from
 	// a first run's field counts; with no fields, fill would pick nothing.
-	first, err := query.RunSQL(ctx, e, schema.Schema{Source: record.SourceOtel}, q, now, nil)
+	first, err := query.RunSQL(ctx, e, schema.Schema{Source: record.SourceOtel}, q, now)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func benchSamples(b *testing.B, search string) {
 	b.ResetTimer()
 	for range b.N {
 		start := time.Now()
-		res, err := query.RunSQL(ctx, e, sch, q, now, nil)
+		res, err := query.RunSQL(ctx, e, sch, q, now)
 		if err != nil {
 			b.Fatal(err)
 		}

@@ -24,8 +24,8 @@ var bg = context.Background()
 // for a field in record.PromotedColumns from its own column, and converted
 // per record as schema.Convert converts them.
 //
-// A non-empty cond (a resolved focus's query.Resolved.Cond, over
-// all_records' columns) is ANDed into the innermost WHERE, beside the
+// A non-empty cond (a focus's query.Focus.Bound, over all_records'
+// columns) is ANDed into the innermost WHERE, beside the
 // source and app, before any field is read; its arguments condArgs follow
 // the source and app arguments.
 //
@@ -50,7 +50,7 @@ func relation(source, app string, cols []schema.Field, cond string, extra []stri
 	from := sessionSchema + "all_records"
 	if source == record.SourceRuns {
 		// The runs rows (runsRelation), with _first for the range's
-		// overlap test. Runs resolve no focus: a runs cond is only a
+		// overlap test. Runs take no worktree: a runs cond is only a
 		// focus's env over _env (query.Focus.RunsCond).
 		base += ", _first"
 		from = "(" + runsRelation + ")"

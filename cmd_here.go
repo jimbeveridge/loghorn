@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
@@ -38,8 +37,8 @@ func cmdHere(args []string, env cliEnv) int {
 
 // hereCandidate is one of locate's candidates, as the text view reads it.
 type hereCandidate struct {
+	Repo   *string   `json:"repo"`
 	Branch *string   `json:"branch"`
-	Host   *string   `json:"host"`
 	Last   time.Time `json:"last"`
 }
 
@@ -151,14 +150,10 @@ func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, c
 		line("url", "%s", u)
 		return
 	}
-	host := sess.Host
-	if v, ok := l.Focus.Constraints[query.FacetHost]; ok && v != nil {
-		host = *v
-	}
-	line("match", "%s  →  app %s, host %s", stepWords(l, g), l.App, host)
+	line("match", "%s  →  app %s", stepWords(l, g), l.App)
 	line("focus", "%s", l.Focus.String())
 	for _, c := range cands {
-		line("others", "%s @ %s (active %s ago)", ptrOr(c.Branch, "(no branch)"), ptrOr(c.Host, "(no host)"), ago(now.Sub(c.Last)))
+		line("others", "%s · %s (active %s ago)", ptrOr(c.Branch, "(no branch)"), repoName(c.Repo), ago(now.Sub(c.Last)))
 	}
 	line("url", "%s", u)
 }
@@ -185,6 +180,19 @@ func stepWords(l located, g gitInfo) string {
 		}
 	}
 	return "nothing from " + what + " yet"
+}
+
+// repoName is the short name of a repo URL: its last path element without
+// ".git" ("(no repo)" for none).
+func repoName(repo *string) string {
+	s := strings.TrimSuffix(strings.TrimRight(ptrOr(repo, ""), "/"), ".git")
+	if i := strings.LastIndexAny(s, "/:"); i >= 0 {
+		s = s[i+1:]
+	}
+	if s == "" {
+		return "(no repo)"
+	}
+	return s
 }
 
 func ptrOr(p *string, def string) string {

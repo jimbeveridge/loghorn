@@ -12,13 +12,13 @@ func sp(s string) *string { return &s }
 
 func TestFocusJSON(t *testing.T) {
 	f := Focus{App: "shop", Constraints: map[Facet]*string{
-		FacetBranch: nil, FacetHost: sp("laptop"), FacetCommit: sp("abc"),
+		FacetBranch: nil, FacetEnv: sp("dev/app"), FacetRepo: sp("https://x/shop.git"),
 	}}
 	b, err := json.Marshal(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"host":"laptop","branch":null,"commit":"abc"}`
+	want := `{"env":"dev/app","repo":"https://x/shop.git","branch":null}`
 	if string(b) != want {
 		t.Errorf("Marshal = %s; want %s", b, want)
 	}
@@ -33,7 +33,7 @@ func TestFocusJSON(t *testing.T) {
 	if v, ok := g.Constraints[FacetBranch]; !ok || v != nil {
 		t.Errorf("branch = %v, %v; want a NULL constraint", v, ok)
 	}
-	if _, ok := g.Constraints[FacetRepo]; ok {
+	if _, ok := (Focus{Constraints: map[Facet]*string{FacetBranch: nil}}).Constraints[FacetRepo]; ok {
 		t.Error("repo is constrained; want absent")
 	}
 
@@ -47,7 +47,7 @@ func TestFocusJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"bogus":"x"}`), &g); err == nil || !strings.Contains(err.Error(), `focus: unknown facet "bogus"`) {
 		t.Errorf("bogus: err = %v", err)
 	}
-	if err := json.Unmarshal([]byte(`{"host":1}`), &g); err == nil {
+	if err := json.Unmarshal([]byte(`{"branch":1}`), &g); err == nil {
 		t.Error("a number value decoded")
 	}
 	if b, _ := json.Marshal(Focus{}); string(b) != `{}` {
@@ -56,10 +56,10 @@ func TestFocusJSON(t *testing.T) {
 
 	// Inside a query.
 	var q Query
-	if err := json.Unmarshal([]byte(`{"app":"shop","focus":{"host":"laptop"}}`), &q); err != nil {
+	if err := json.Unmarshal([]byte(`{"app":"shop","focus":{"branch":"main"}}`), &q); err != nil {
 		t.Fatal(err)
 	}
-	if q.Focus == nil || *q.Focus.Constraints[FacetHost] != "laptop" {
+	if q.Focus == nil || *q.Focus.Constraints[FacetBranch] != "main" {
 		t.Errorf("query focus = %+v", q.Focus)
 	}
 	if err := json.Unmarshal([]byte(`{"focus":{"bogus":1}}`), &q); err == nil {
@@ -71,7 +71,7 @@ func TestFocusJSON(t *testing.T) {
 // not refused, and never written back.
 func TestFocusJSONIgnoresLegacyKeys(t *testing.T) {
 	var f Focus
-	if err := json.Unmarshal([]byte(`{"run":"this","at":"2026-01-01T00:00:00Z","branch":"main"}`), &f); err != nil {
+	if err := json.Unmarshal([]byte(`{"run":"this","at":"2026-01-01T00:00:00Z","host":"laptop","service":null,"commit":"abc","branch":"main"}`), &f); err != nil {
 		t.Fatal(err)
 	}
 	want := Focus{Constraints: map[Facet]*string{FacetBranch: sp("main")}}
@@ -89,12 +89,13 @@ func TestFocusJSONIgnoresLegacyKeys(t *testing.T) {
 		{"run": {"this"}},
 		{"run": {"all"}, "at": {"yesterday"}},
 		{"run": {"this"}, "service": {"shop"}}, // service alone is the app alias
+		{"host": {"laptop"}, "commit": {"abc"}},
 	} {
 		if f, err := FocusFromValues(v); f != nil || err != nil {
 			t.Errorf("FocusFromValues(%v) = %+v, %v; want nil, nil", v, f, err)
 		}
 	}
-	f2, err := FocusFromValues(url.Values{"run": {"this"}, "at": {"x"}, "branch": {"main"}})
+	f2, err := FocusFromValues(url.Values{"run": {"this"}, "at": {"x"}, "host": {"laptop"}, "service": {"shop-api"}, "commit": {"abc"}, "branch": {"main"}})
 	if err != nil || f2 == nil || !reflect.DeepEqual(*f2, want) {
 		t.Errorf("FocusFromValues with a branch = %+v, %v; want %+v", f2, err, want)
 	}
@@ -110,7 +111,7 @@ func TestFocusJSONIgnoresLegacyKeys(t *testing.T) {
 }
 
 func TestFocusFlagRefusesRun(t *testing.T) {
-	for _, s := range []string{"run=this", "run=all", "at=2026-01-01T00:00:00Z", "branch=main,run=this"} {
+	for _, s := range []string{"run=this", "run=all", "at=2026-01-01T00:00:00Z", "branch=main,run=this", "host=laptop", "service=shop-api", "commit=abc"} {
 		_, err := ParseFocusFlag(s)
 		if err == nil || !strings.Contains(err.Error(), "was removed") {
 			t.Errorf("ParseFocusFlag(%q) = %v; want a was removed error", s, err)
@@ -138,12 +139,12 @@ func TestFocusValidate(t *testing.T) {
 }
 
 func TestFocusValuesAndFlag(t *testing.T) {
-	v, _ := url.ParseQuery("host=laptop&branch=")
+	v, _ := url.ParseQuery("repo=https://x/shop.git&branch=")
 	f, err := FocusFromValues(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}}
+	want := Focus{Constraints: map[Facet]*string{FacetRepo: sp("https://x/shop.git"), FacetBranch: nil}}
 	if f == nil || !reflect.DeepEqual(*f, want) {
 		t.Errorf("FocusFromValues = %+v; want %+v", f, want)
 	}
@@ -154,15 +155,15 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	if f, err := FocusFromValues(url.Values{"service": {"shop"}}); f != nil || err != nil {
 		t.Errorf("service alone = %+v, %v; want nil, nil", f, err)
 	}
-	if f, _ := FocusFromValues(url.Values{"service": {"shop-api"}, "branch": {"main"}}); f == nil || *f.Constraints[FacetService] != "shop-api" {
-		t.Errorf("service with a branch = %+v", f)
+	if f, _ := FocusFromValues(url.Values{"service": {"shop-api"}, "branch": {"main"}}); f == nil || len(f.Constraints) != 1 {
+		t.Errorf("service with a branch = %+v; want the branch only", f)
 	}
 
-	flag, err := ParseFocusFlag("host=laptop,repo=git@github.com:me/shop.git")
+	flag, err := ParseFocusFlag("env=dev/app,repo=git@github.com:me/shop.git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, _ = url.ParseQuery("host=laptop&repo=git@github.com:me/shop.git")
+	v, _ = url.ParseQuery("env=dev/app&repo=git@github.com:me/shop.git")
 	fv, _ := FocusFromValues(v)
 	if !reflect.DeepEqual(flag, *fv) {
 		t.Errorf("flag = %+v; values = %+v", flag, *fv)
@@ -170,7 +171,7 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	if _, err := ParseFocusFlag("bogus=1"); err == nil {
 		t.Error("bogus facet parsed")
 	}
-	if _, err := ParseFocusFlag("host"); err == nil {
+	if _, err := ParseFocusFlag("branch"); err == nil {
 		t.Error("a pair with no = parsed")
 	}
 	nb, _ := ParseFocusFlag("branch=")
@@ -178,7 +179,7 @@ func TestFocusValuesAndFlag(t *testing.T) {
 		t.Errorf("branch= is %v, %v; want NULL", v, ok)
 	}
 
-	full := Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil, FacetEnv: sp("dev")}}
+	full := Focus{Constraints: map[Facet]*string{FacetRepo: sp("r"), FacetBranch: nil, FacetEnv: sp("dev")}}
 	back, err := FocusFromValues(full.Values())
 	if err != nil || !reflect.DeepEqual(*back, full) {
 		t.Errorf("Values round trip = %+v, %v; want %+v", back, err, full)
@@ -186,19 +187,85 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	if got := (Focus{}).Values(); len(got) != 0 {
 		t.Errorf("zero Values = %v; want none", got)
 	}
-	if got, want := full.String(), "host=laptop branch=(none) env=dev"; got != want {
+	if got, want := full.String(), "env=dev repo=r branch=(none)"; got != want {
 		t.Errorf("String = %q; want %q", got, want)
 	}
-	a := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}}
-	b := Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetHost: sp("laptop")}}
+	a := Focus{App: "shop", Constraints: map[Facet]*string{FacetRepo: sp("r"), FacetBranch: nil}}
+	b := Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetRepo: sp("r")}}
 	if a.Key() != b.Key() {
 		t.Errorf("Key differs: %q vs %q", a.Key(), b.Key())
 	}
-	c := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("")}}
+	c := Focus{App: "shop", Constraints: map[Facet]*string{FacetRepo: sp("r"), FacetBranch: sp("")}}
 	if a.Key() == c.Key() {
 		t.Error("NULL branch and empty branch share a key")
 	}
 	if a.Key() == (Focus{App: "other", Constraints: a.Constraints}).Key() {
 		t.Error("the app is not in the key")
+	}
+}
+
+// TestFocusBound: the record condition is the constraints in Facets order
+// over all_records' columns, NULL as IS NULL, values bound.
+func TestFocusBound(t *testing.T) {
+	f := &Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetEnv: sp("dev/test")}}
+	c, args := f.Bound()
+	if want := `_env = ? AND "vcs.ref.head.name" IS NULL`; c != want || !reflect.DeepEqual(args, []any{"dev/test"}) {
+		t.Errorf("Bound = %q %v; want %q [dev/test]", c, args, want)
+	}
+	for _, f := range []*Focus{nil, {App: "shop"}, {App: "shop", Constraints: map[Facet]*string{}}} {
+		if c, args := f.Bound(); c != "" || args != nil {
+			t.Errorf("Bound(%+v) = %q %v; want none", f, c, args)
+		}
+	}
+}
+
+// TestFocusModelCond: the generated SQL's condition is the constraints over
+// the model views' columns, values quoted literals.
+func TestFocusModelCond(t *testing.T) {
+	f := &Focus{App: "shop", Constraints: map[Facet]*string{
+		FacetEnv: sp("dev/app"), FacetRepo: sp("https://x/shop.git"), FacetBranch: sp("it's")}}
+	got, err := f.ModelCond()
+	want := `env_key = 'dev/app' AND "vcs.repository.url.full" = 'https://x/shop.git' AND "vcs.ref.head.name" = 'it''s'`
+	if err != nil || got != want {
+		t.Errorf("ModelCond = %q, %v; want %q", got, err, want)
+	}
+	if got, err := (&Focus{Constraints: map[Facet]*string{FacetRepo: nil}}).ModelCond(); got != `"vcs.repository.url.full" IS NULL` || err != nil {
+		t.Errorf("NULL repo = %q, %v", got, err)
+	}
+	if got, err := (*Focus)(nil).ModelCond(); got != "" || err != nil {
+		t.Errorf("nil = %q, %v", got, err)
+	}
+	if _, err := (&Focus{Constraints: map[Facet]*string{FacetBranch: sp("a\x00b")}}).ModelCond(); err == nil {
+		t.Error("a NUL byte was accepted")
+	}
+}
+
+// TestFocusCondReadsNoJSON: neither condition reads attributes or _raw (nor
+// the instance index).
+func TestFocusCondReadsNoJSON(t *testing.T) {
+	f := &Focus{App: "shop", Constraints: map[Facet]*string{FacetEnv: sp("dev/app"), FacetRepo: nil, FacetBranch: sp("main")}}
+	b, _ := f.Bound()
+	m, _ := f.ModelCond()
+	for _, c := range []string{b, m} {
+		for _, bad := range []string{"attributes", "_raw", "instances", "json_"} {
+			if strings.Contains(c, bad) {
+				t.Errorf("%q reads %s", c, bad)
+			}
+		}
+	}
+}
+
+// TestWorktreeFocus: a worktree constrains repo and branch (nil is NULL);
+// both nil is no worktree; a nil env is All environments.
+func TestWorktreeFocus(t *testing.T) {
+	f := WorktreeFocus("shop", sp("dev/app"), nil, sp("main"))
+	if f.App != "shop" || f.Env() != "dev/app" || len(f.Constraints) != 3 || f.Constraints[FacetRepo] != nil || *f.Constraints[FacetBranch] != "main" {
+		t.Errorf("worktree = %+v", f)
+	}
+	if f := WorktreeFocus("shop", sp("dev/app"), nil, nil); len(f.Constraints) != 1 {
+		t.Errorf("no worktree = %+v; want env only", f)
+	}
+	if f := WorktreeFocus("shop", nil, sp("r"), nil); f.Env() != "" || len(f.Constraints) != 2 {
+		t.Errorf("no env = %+v", f)
 	}
 }

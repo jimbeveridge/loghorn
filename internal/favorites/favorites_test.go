@@ -456,9 +456,9 @@ func TestWriteFormat(t *testing.T) {
 
 func TestFavoriteDropsFocus(t *testing.T) {
 	b := newBook(t)
-	host := "laptop"
+	branch := "main"
 	f := fav("Slow")
-	f.Query.Focus = &query.Focus{Constraints: map[query.Facet]*string{query.FacetHost: &host}}
+	f.Query.Focus = &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: &branch}}
 	l := mustCreate(t, b, "shop-api", ScopeApp, f)
 	if l.Query.Focus != nil {
 		t.Errorf("Create: Listed.Query.Focus = %+v; want nil", l.Query.Focus)

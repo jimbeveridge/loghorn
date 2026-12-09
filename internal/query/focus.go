@@ -13,31 +13,25 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
-// Facet is an identity attribute a focus can constrain: a column of the
-// instance index (duckstore's _instances). FacetEnv is the record's
+// Facet is an identity attribute a focus can constrain: the record's
+// environment, then its worktree (repo and branch). FacetEnv is the record's
 // environment (_env, env_key in the index and the model views), not
 // deployment.environment.name.
 type Facet string
 
 const (
-	FacetHost    Facet = "host"
-	FacetRepo    Facet = "repo"
-	FacetBranch  Facet = "branch"
-	FacetEnv     Facet = "env"
-	FacetService Facet = "service"
-	FacetCommit  Facet = "commit"
+	FacetEnv    Facet = "env"
+	FacetRepo   Facet = "repo"
+	FacetBranch Facet = "branch"
 )
 
-// Facets are every facet, in the order a focus writes them.
-var Facets = []Facet{FacetHost, FacetRepo, FacetBranch, FacetEnv, FacetService, FacetCommit}
-
-// WorkspaceFacets are the workspace preset's facets: one checkout on one
-// machine.
-var WorkspaceFacets = []Facet{FacetHost, FacetRepo, FacetBranch}
+// Facets are every facet, in the order a focus writes them: the
+// environment, then the worktree.
+var Facets = []Facet{FacetEnv, FacetRepo, FacetBranch}
 
 // LegacyFocusKeys are keys an older focus carried. A focus's JSON and URL
-// parameters still read them for one release and skip the ones that are not
-// current facets; -focus refuses them.
+// parameters still read them for one release and skip them; -focus refuses
+// them.
 var LegacyFocusKeys = []string{"run", "at", "host", "service", "commit"}
 
 // legacyKey reports whether k is a legacy key that is no longer a facet.
@@ -61,29 +55,38 @@ const ActiveWithin = 5 * time.Minute
 // FacetEnv, which is derived (record.EnvOf), not read from an attribute.
 func (f Facet) Attr() string {
 	switch f {
-	case FacetHost:
-		return record.AttrHost
 	case FacetRepo:
 		return record.AttrRepo
 	case FacetBranch:
 		return record.AttrBranch
-	case FacetService:
-		return "service.name"
-	case FacetCommit:
-		return record.AttrCommit
 	}
 	return ""
 }
 
-// Column is the facet's _instances column, quoted when it is a keyword.
+// Column is the facet's all_instances column.
 func (f Facet) Column() string {
-	switch f {
-	case FacetCommit:
-		return `"commit"`
-	case FacetEnv:
+	if f == FacetEnv {
 		return "env_key"
 	}
 	return string(f)
+}
+
+// RecordColumn is the facet's column of the records relation (all_records):
+// what Focus.Bound compares.
+func (f Facet) RecordColumn() string {
+	if f == FacetEnv {
+		return "_env"
+	}
+	return `"` + f.Attr() + `"`
+}
+
+// ModelColumn is the facet's column of the model views (logs, spans): what
+// Focus.ModelCond compares.
+func (f Facet) ModelColumn() string {
+	if f == FacetEnv {
+		return "env_key"
+	}
+	return `"` + f.Attr() + `"`
 }
 
 func knownFacet(s string) (Facet, bool) {
@@ -138,6 +141,61 @@ func (f *Focus) RunsCond(envCol string) string {
 		return ""
 	}
 	return envCol + " = " + sqlLit(f.Env())
+}
+
+// sqlLit is s as a SQL string literal.
+func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// Bound is the condition selecting f's records from all_records (and any
+// relation with its columns) and its arguments: f's constraints in Facets
+// order, "col = ?" or "col IS NULL", joined by AND. It is "" with no
+// arguments for a nil f or one with no constraints. It reads only columns,
+// never attributes or _raw, and has no app cut: the relation keeps f's app.
+func (f *Focus) Bound() (string, []any) {
+	if f == nil {
+		return "", nil
+	}
+	var parts []string
+	var args []any
+	for _, fc := range Facets {
+		v, ok := f.Constraints[fc]
+		if !ok {
+			continue
+		}
+		if v == nil {
+			parts = append(parts, fc.RecordColumn()+" IS NULL")
+			continue
+		}
+		parts = append(parts, fc.RecordColumn()+" = ?")
+		args = append(args, *v)
+	}
+	return strings.Join(parts, " AND "), args
+}
+
+// ModelCond is Bound over the model views' columns (ModelColumn), its
+// values literals, for generated SQL: "" for a nil f or no constraints. It
+// fails only on a value no DuckDB literal can hold.
+func (f *Focus) ModelCond() (string, error) {
+	if f == nil {
+		return "", nil
+	}
+	var parts []string
+	for _, fc := range Facets {
+		v, ok := f.Constraints[fc]
+		if !ok {
+			continue
+		}
+		if v == nil {
+			parts = append(parts, fc.ModelColumn()+" IS NULL")
+			continue
+		}
+		lit, err := quoteString(*v)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, fc.ModelColumn()+" = "+lit)
+	}
+	return strings.Join(parts, " AND "), nil
 }
 
 // MarshalJSON writes the constraints in Facets order.
@@ -249,14 +307,14 @@ func (f Focus) Validate() error {
 
 // FocusFromValues reads a focus from URL parameters: the facet names and
 // the old tests (only: env record.EnvDevTest when no env is given); a
-// LegacyFocusKeys key that is not a facet is skipped. It returns nil, nil
-// when neither tests nor a facet other than service is present: service
-// alone is still the legacy alias of app. An empty facet value is NULL,
+// LegacyFocusKeys key is skipped. It returns nil, nil when neither tests nor
+// a facet is present (service alone is still the page's alias of app). An
+// empty facet value is NULL,
 // but an env of "" or "*" is no constraint (All environments).
 func FocusFromValues(v url.Values) (*Focus, error) {
 	present := v.Has("tests")
 	for _, fc := range Facets {
-		if fc != FacetService && v.Has(string(fc)) {
+		if v.Has(string(fc)) {
 			present = true
 		}
 	}
@@ -308,7 +366,7 @@ func (f Focus) Values() url.Values {
 // ParseFocusFlag reads the -focus flag's form: comma-separated key=value
 // pairs of facets, as in "env=dev/test,branch=". An empty facet value is
 // NULL, but env= and env=* are no constraint (All environments). The
-// removed tests=, run= and at= are refused.
+// removed tests=, run=, at=, host=, service= and commit= are refused.
 func ParseFocusFlag(s string) (Focus, error) {
 	var f Focus
 	if strings.TrimSpace(s) == "" {
@@ -327,6 +385,12 @@ func ParseFocusFlag(s string) (Focus, error) {
 			return f, fmt.Errorf("focus: tests= was removed: use env=%s (or env=* for every environment)", record.EnvDevTest)
 		case "at":
 			return f, fmt.Errorf("focus: at= was removed: set the range")
+		case "host":
+			return f, fmt.Errorf("focus: host= was removed: filter on host.name")
+		case "service":
+			return f, fmt.Errorf("focus: service= was removed: filter on service.name, or name the app")
+		case "commit":
+			return f, fmt.Errorf("focus: commit= was removed: filter on vcs.ref.head.revision")
 		default:
 			fc, ok := knownFacet(k)
 			if !ok {
@@ -363,7 +427,7 @@ func (f Focus) Key() string {
 	return b.String()
 }
 
-// String is the focus for people: "host=laptop branch=(none)".
+// String is the focus for people: "env=dev/app branch=(none)".
 func (f Focus) String() string {
 	var parts []string
 	for _, fc := range Facets {
@@ -380,16 +444,24 @@ func (f Focus) String() string {
 	return strings.Join(parts, " ")
 }
 
-// WorkspaceFocus is the workspace preset: one checkout (host, repo, branch;
-// a nil one is NULL) of app.
-func WorkspaceFocus(app string, host, repo, branch *string) Focus {
+// WorktreeFocus is the focus on one worktree (repo and branch; a nil one is
+// NULL) of app in env (nil: All environments). repo and branch both nil is
+// no worktree: neither is constrained.
+func WorktreeFocus(app string, env, repo, branch *string) Focus {
 	f := Focus{App: app, Constraints: map[Facet]*string{}}
-	for fc, v := range map[Facet]*string{FacetHost: host, FacetRepo: repo, FacetBranch: branch} {
-		if v != nil {
-			s := *v
-			v = &s
+	cp := func(v *string) *string {
+		if v == nil {
+			return nil
 		}
-		f.Constraints[fc] = v
+		s := *v
+		return &s
+	}
+	if env != nil {
+		f.Constraints[FacetEnv] = cp(env)
+	}
+	if repo != nil || branch != nil {
+		f.Constraints[FacetRepo] = cp(repo)
+		f.Constraints[FacetBranch] = cp(branch)
 	}
 	return f
 }

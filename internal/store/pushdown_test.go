@@ -48,8 +48,8 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 
 	from, to := duckstoretest.PushdownFrom, duckstoretest.PushdownTo
 	rng := query.Range{From: from.Format(time.RFC3339), To: to.Format(time.RFC3339)}
-	focus := &query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}
 	devApp := record.EnvDevApp
+	focus := &query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: &devApp, query.FacetBranch: sp("main")}}
 	lo := 0.0
 	cases := []struct {
 		name   string
@@ -58,7 +58,9 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 	}{
 		{"samples", record.SourceLog, query.Query{Range: rng, Limit: 20}},
 		{"samples to only", record.SourceLog, query.Query{Range: query.Range{From: "all", To: to.Format(time.RFC3339)}, Limit: 20}},
-		{"focus", record.SourceLog, query.Query{Range: query.Range{From: "all"}, Focus: focus, Limit: 20}},
+		// A focus is column conditions with no time window of its own: over
+		// all time it has no bound to push, as samples over all time has none.
+		{"focus", record.SourceLog, query.Query{Range: query.Range{From: "all", To: to.Format(time.RFC3339)}, Focus: focus, Limit: 20}},
 		{"focus and range", record.SourceLog, query.Query{Range: rng, Focus: focus, Limit: 20}},
 		{"focus env", record.SourceLog, query.Query{Range: rng, Focus: &query.Focus{App: "shop",
 			Constraints: map[query.Facet]*string{query.FacetEnv: &devApp}}, Limit: 20}},

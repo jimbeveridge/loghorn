@@ -95,7 +95,7 @@ func runSQL(t *testing.T, recs []record.Record, s schema.Schema, q Query, now ti
 	t.Helper()
 	b := openKeptBackend(t, recs)
 	defer b.Close()
-	return RunSQL(context.Background(), b, s, q, now, nil)
+	return RunSQL(context.Background(), b, s, q, now)
 }
 
 // inferred is the schema DuckDB infers for one source of recs, over every

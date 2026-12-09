@@ -19,7 +19,7 @@ func hereRunCmd(t *testing.T, path, cwd string, asJSON bool) (int, string, strin
 
 func withCands(f *fakeServe) {
 	f.cands = []any{map[string]any{
-		"app": "shop", "host": "desktop", "repo": nil, "branch": "main",
+		"app": "shop", "repo": "https://example.com/acme/shop.git", "branch": "main",
 		"last": time.Now().Add(-5 * time.Minute).Format(time.RFC3339), "active": true,
 	}}
 }
@@ -44,10 +44,10 @@ func TestHereText(t *testing.T) {
 		t.Errorf("lines %v, want %v\n%s", prefixes, want, out)
 	}
 	for _, s := range []string{
-		"match    repo + branch  →  app shop, host laptop\n",
+		"match    repo + branch  →  app shop\n",
 		"host     laptop (serve's)\n",
-		"others   main @ desktop (active 5m ago)\n",
-		"url      http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids\n",
+		"others   main · shop (active 5m ago)\n",
+		"url      http://127.0.0.1:4380/?app=shop&branch=fix-bids\n",
 		"         branch fix-bids\n",
 	} {
 		if !strings.Contains(out, s) {
@@ -99,7 +99,7 @@ func TestHereNothingYet(t *testing.T) {
 	f.step = "none"
 	dir := namedRepo(t, "shop", "fix-bids")
 	_, out, _ := hereRunCmd(t, f.path, dir, false)
-	if want := "match    nothing from fix-bids yet  →  app shop, host laptop\n"; !strings.Contains(out, want) {
+	if want := "match    nothing from fix-bids yet  →  app shop\n"; !strings.Contains(out, want) {
 		t.Errorf("missing %q in\n%s", want, out)
 	}
 }

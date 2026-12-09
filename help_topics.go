@@ -138,7 +138,7 @@ const runsHelp = `loghorn help runs: read one run's or one worktree's records
 query (and ui) read the focus of the git checkout they run in: inside one, a
 URL with no focus (and -focus unset) reads the checkout's workspace, all
 runs, and a note on stderr names it; -focus run=all reads every workspace.
--focus host=…,branch=…,run=<key> narrows a URL's query; -focus env=dev/test
+-focus repo=…,branch=…,run=<key> narrows a URL's query; -focus env=dev/test
 reads only test records (those with a test.* key), env=dev/app the others,
 env=* both.
 'loghorn here' shows the focus of the current directory.

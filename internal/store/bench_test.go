@@ -177,9 +177,9 @@ func logRecordOK(line string) (record.Record, bool) {
 
 var parser = adapter.New(config.Input{})
 
-// BenchmarkQueryFocus times a samples query with a workspace focus and
-// This run (ResolveFocus included) over 1,000,000 log records of 40
-// instances in 4 workspaces (10 restarts each), half of them archived to
+// BenchmarkQueryFocus times a samples query with a worktree focus (env,
+// repo and branch as column conditions) over 1,000,000 log records of 40
+// instances in 4 worktrees (10 restarts each), half of them archived to
 // Parquet. The target is under 500 ms per query.
 func BenchmarkQueryFocus(b *testing.B) {
 	const n = 1_000_000
@@ -221,7 +221,7 @@ func BenchmarkQueryFocus(b *testing.B) {
 		b.Fatal(err)
 	}
 	sch = schema.Effective(sch, nil)
-	f := query.WorkspaceFocus("shop", sp("laptop"), sp("git@github.com:me/shop.git"), sp("b2"))
+	f := query.WorktreeFocus("shop", sp(record.EnvDevApp), sp("git@github.com:me/shop.git"), sp("b2"))
 	q := query.Query{Source: record.SourceLog, App: "shop", Range: query.Range{From: "all"}, Focus: &f}
 	now := start.Add(47 * time.Hour)
 	for b.Loop() {
@@ -229,8 +229,8 @@ func BenchmarkQueryFocus(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if r.Matched != n/40 || r.Focus == nil || r.Focus.Empty {
-			b.Fatalf("matched %d, focus %+v; want %d", r.Matched, r.Focus, n/40)
+		if r.Matched != n/4 {
+			b.Fatalf("matched %d; want %d", r.Matched, n/4)
 		}
 	}
 }

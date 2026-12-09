@@ -1,6 +1,11 @@
 package query
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -9,39 +14,138 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-func focusInstanceRows() []InstanceRow {
-	return []InstanceRow{{Kind: record.IndexInstance, Key: "I1", App: "shop", Host: sp("laptop"), First: hm(10, 0), Last: hm(10, 5), FirstID: 1, LastID: 2, N: 2},
-		{Kind: record.IndexGroup, Key: "group:x", App: "shop", Host: sp("laptop"), Day: intp(0), First: hm(10, 0), Last: hm(10, 5), FirstID: 3, LastID: 4, N: 2}}
+var rd = time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
+
+// hm is 2026-11-17 at h:m UTC.
+func hm(h, m int) time.Time { return rd.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute) }
+
+// condRec is a record of app shop at h:m (a negative h: no time) with fields
+// as key, value pairs.
+func condRec(seq, h, m int, kv ...any) record.Record {
+	f := map[string]any{"message": "m"}
+	for i := 0; i < len(kv); i += 2 {
+		v := kv[i+1]
+		if n, ok := v.(int); ok {
+			v = json.Number(strconv.Itoa(n))
+		}
+		f[kv[i].(string)] = v
+	}
+	var at time.Time
+	if h >= 0 {
+		at = hm(h, m)
+	}
+	return record.Record{Seq: seq, Time: at, AppKey: "shop", Fields: f, Raw: []byte("m")}
 }
 
-func intp(n int) *int { return &n }
+const (
+	wtRepo  = "https://x/shop.git"
+	wtOther = "https://x/other.git"
+	resAttr = "otel.resource."
+)
 
-// TestToSQLFocus: a resolved focus adds its comment line and condition; no
-// Resolved gives the SQL as before.
+// worktreeFixture is app shop's records over two branches, no branch, the
+// awkward branches a'b"c and x\ny, another repo, envs dev/app and dev/test
+// (a test.* key), an untimed record, a top-level (not resource) branch,
+// records with an instance id and a pid, and one record of another app.
+func worktreeFixture() []record.Record {
+	wt := func(repo, branch string, kv ...any) []any {
+		out := []any{resAttr + "host.name", "laptop"}
+		if repo != "" {
+			out = append(out, resAttr+record.AttrRepo, repo)
+		}
+		if branch != "" {
+			out = append(out, resAttr+record.AttrBranch, branch)
+		}
+		return append(out, kv...)
+	}
+	recs := []record.Record{
+		condRec(1, 10, 0, wt(wtRepo, "main")...),
+		condRec(2, 10, 1, wt(wtRepo, "feature")...),
+		condRec(3, 10, 2, wt("", "")...),
+		condRec(4, 10, 3, wt(wtRepo, `a'b"c`)...),
+		condRec(5, 10, 4, wt(wtRepo, "x\ny")...),
+		condRec(6, 10, 5, wt(wtRepo, "main", "test.name", "TestX")...),
+		condRec(7, 10, 6, wt(wtRepo, "", "test.name", "TestY")...),
+		condRec(8, 10, 7, wt(wtOther, "main")...),
+		condRec(9, -1, 0, wt(wtRepo, "main")...), // untimed
+		condRec(10, 10, 8, resAttr+record.AttrRepo, wtRepo, record.AttrBranch, "main"),
+		condRec(11, 10, 9, wt(wtRepo, "feature", resAttr+"service.instance.id", "I1")...),
+		condRec(12, 10, 10, wt(wtRepo, "feature", resAttr+"process.pid", 42, resAttr+"service.name", "shop-api")...),
+	}
+	other := condRec(13, 10, 11, wt(wtRepo, "main")...)
+	other.AppKey = "other"
+	return append(recs, other)
+}
+
+// focusCase is a focus over worktreeFixture and the seqs it selects.
+type focusCase struct {
+	name string
+	f    Focus
+	want []int
+}
+
+func worktreeFocuses() []focusCase {
+	c := func(kv ...any) Focus {
+		f := Focus{App: "shop", Constraints: map[Facet]*string{}}
+		for i := 0; i < len(kv); i += 2 {
+			f.Constraints[kv[i].(Facet)], _ = kv[i+1].(*string)
+		}
+		return f
+	}
+	return []focusCase{
+		{"main", c(FacetBranch, sp("main")), []int{1, 6, 8, 9, 10}},
+		{"feature", c(FacetBranch, sp("feature")), []int{2, 11, 12}},
+		{"quotes", c(FacetBranch, sp(`a'b"c`)), []int{4}},
+		{"newline", c(FacetBranch, sp("x\ny")), []int{5}},
+		{"no branch", c(FacetBranch, nil), []int{3, 7}},
+		{"env only", c(FacetEnv, sp(record.EnvDevTest)), []int{6, 7}},
+		{"repo and branch", c(FacetEnv, sp(record.EnvDevApp), FacetRepo, sp(wtRepo), FacetBranch, sp("main")), []int{1, 9, 10}},
+		{"no worktree", c(FacetEnv, sp(record.EnvDevApp), FacetRepo, nil, FacetBranch, nil), []int{3}},
+	}
+}
+
+// TestToSQLFocus: a focus adds its comment line and its column conditions;
+// no focus gives the SQL as before.
 func TestToSQLFocus(t *testing.T) {
 	q := Query{App: "shop", Range: Range{From: "all"}}
 	plain, err := ToSQL(q, duckLogSchema, &Result{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(plain, "-- focus:") || strings.Contains(plain, "BETWEEN") {
+	if strings.Contains(plain, "-- focus:") {
 		t.Fatalf("no focus, but:\n%s", plain)
 	}
-	f := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}}
-	res := Resolve(f, focusInstanceRows(), hm(11, 0))
-	got, err := ToSQL(q, duckLogSchema, &Result{Resolved: res})
+	// A focus with no constraints narrows nothing: no note, the same SQL.
+	q.Focus = &Focus{App: "shop"}
+	if empty, err := ToSQL(q, duckLogSchema, &Result{}); err != nil || empty != plain {
+		t.Errorf("empty focus: %v\n%s", err, empty)
+	}
+	q.Focus = &Focus{App: "shop", Constraints: map[Facet]*string{
+		FacetEnv: sp(record.EnvDevApp), FacetRepo: sp(wtRepo), FacetBranch: sp("it's")}}
+	got, err := ToSQL(q, duckLogSchema, &Result{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "-- focus: host=laptop branch=(none), resolved " + hm(11, 0).UTC().Format(time.RFC3339) + ": 1 instances, 1 groups\n"
-	if !strings.Contains(got, want) {
-		t.Fatalf("no comment %q in:\n%s", want, got)
+	for _, want := range []string{
+		"app_key = 'shop'",
+		`env_key = 'dev/app' AND "vcs.repository.url.full" = 'https://x/shop.git' AND "vcs.ref.head.name" = 'it''s'`,
+		"-- focus: app=shop env=dev/app repo=https://x/shop.git branch=it's\n",
+		"Identity columns, always present",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
 	}
-	if !strings.Contains(got, `"service.instance.id" IN ('I1')`) || !strings.Contains(got, "app_key = 'shop'") {
-		t.Fatalf("no focus condition in:\n%s", got)
+	stmt := got[strings.Index(got, "-- focus:"):]
+	for _, not := range []string{"IN (", "service.instance.id", "attributes", "_raw"} {
+		if strings.Contains(stmt, not) {
+			t.Errorf("%q in the statement:\n%s", not, stmt)
+		}
 	}
-	if !strings.Contains(got, "Identity columns, always present") {
-		t.Fatalf("header does not name the identity columns:\n%s", got)
+	// Under All apps the focus selects nothing.
+	q.App = "*"
+	if all, err := ToSQL(q, duckLogSchema, &Result{}); err != nil || strings.Contains(all, "-- focus:") || strings.Contains(all, "env_key =") {
+		t.Errorf("All apps: %v\n%s", err, all)
 	}
 }
 
@@ -49,12 +153,8 @@ func TestToSQLFocus(t *testing.T) {
 // and the comment line cannot be ended by a value.
 func TestToSQLFocusQuoting(t *testing.T) {
 	evil := "x'); DROP TABLE logs; --\nSELECT 1; --"
-	rows := focusInstanceRows()
-	rows[0].Key = evil
-	rows[0].Host = sp(evil)
-	f := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp(evil)}}
-	res := Resolve(f, rows, hm(11, 0))
-	got, err := ToSQL(Query{App: "shop", Range: Range{From: "all"}}, duckLogSchema, &Result{Resolved: res})
+	q := Query{App: "shop", Range: Range{From: "all"}, Focus: &Focus{Constraints: map[Facet]*string{FacetBranch: sp(evil)}}}
+	got, err := ToSQL(q, duckLogSchema, &Result{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +170,11 @@ func TestToSQLFocusQuoting(t *testing.T) {
 	if i := strings.Index(got, "\n-- focus:"); strings.HasPrefix(got[i+1:][strings.Index(got[i+1:], "\n")+1:], "SELECT 1") {
 		t.Fatalf("a focus value ran on past its comment:\n%s", got)
 	}
-	if !strings.Contains(got, `'x''); DROP TABLE logs; --`) {
-		t.Fatalf("the instance id is not a quoted literal:\n%s", got)
+	if !strings.Contains(got, `"vcs.ref.head.name" = 'x''); DROP TABLE logs; --`) {
+		t.Fatalf("the branch is not a quoted literal:\n%s", got)
 	}
-	f.Constraints[FacetHost] = sp("a\x00b")
-	rows[0].Host, rows[0].Key = sp("a\x00b"), "a\x00b"
-	if _, err := ToSQL(Query{App: "shop", Range: Range{From: "all"}}, duckLogSchema, &Result{Resolved: Resolve(f, rows, hm(11, 0))}); err == nil {
+	q.Focus.Constraints[FacetBranch] = sp("a\x00b")
+	if _, err := ToSQL(q, duckLogSchema, &Result{}); err == nil {
 		t.Fatal("a NUL byte in a focus value was accepted")
 	}
 }
@@ -96,16 +195,64 @@ func TestToSQLRefusesIdentityPathFields(t *testing.T) {
 
 func schemaField(p string) schema.Field { return schema.Field{Path: p, Type: schema.TString} }
 
-// TestFocusNoteCountsPidAndLaunch: pid and launch rows are instances in the
-// focus comment, not only rows with a service.instance.id.
-func TestFocusNoteCountsPidAndLaunch(t *testing.T) {
-	pid := int64(7)
-	r := &Resolved{Focus: Focus{App: "shop"}, Now: hm(11, 0), Rows: []InstanceRow{
-		{Kind: record.IndexPid, Key: "pid:laptop:shop-api:7:1", App: "shop", PID: &pid},
-		{Kind: record.IndexLaunch, Key: record.LaunchKey("L1", "shop", "shop-api"), App: "shop"},
-		{Kind: record.IndexGroup, Key: "group:x", App: "shop"},
-	}}
-	if got := focusNote(r); !strings.HasSuffix(got, ": 2 instances, 1 groups\n") {
-		t.Fatalf("focusNote = %q", got)
+// TestFocusCondParity: for every focus case, the records RunSQL selects
+// (Focus.Bound over all_records) are the records the generated SQL selects
+// (Focus.ModelCond literals), run by the duckdb CLI over a hand-loaded
+// model: NULL as IS NULL, quotes and newlines alike.
+func TestFocusCondParity(t *testing.T) {
+	duck, err := exec.LookPath("duckdb")
+	if err != nil {
+		t.Skip("duckdb not on PATH")
 	}
+	recs := worktreeFixture()
+	load := duckFocusLoad(t, recs)
+	b := openKeptBackend(t, recs)
+	defer b.Close()
+	for _, c := range worktreeFocuses() {
+		t.Run(c.name, func(t *testing.T) {
+			f := c.f
+			q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100, Focus: &f}
+			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sql, err := ToSQL(q, schema.Schema{}, &res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want, got []string
+			for _, r := range res.Rows {
+				want = append(want, strconv.Itoa(r.Seq))
+			}
+			for _, r := range duckRun(t, duck, load, sql) {
+				got = append(got, fmt.Sprint(r["seq"]))
+			}
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Fatalf("seqs\n got %v\nwant %v\nSQL:\n%s", got, want, sql)
+			}
+			if !sameInts(want, c.want) {
+				t.Fatalf("RunSQL selects %v; want %v", want, c.want)
+			}
+		})
+	}
+}
+
+// sameInts reports whether the decimal strings got are the ints want, in
+// any order.
+func sameInts(got []string, want []int) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	seen := map[string]int{}
+	for _, g := range got {
+		seen[g]++
+	}
+	for _, w := range want {
+		k := strconv.Itoa(w)
+		if seen[k] == 0 {
+			return false
+		}
+		seen[k]--
+	}
+	return true
 }

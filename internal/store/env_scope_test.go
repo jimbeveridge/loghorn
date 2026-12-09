@@ -49,7 +49,7 @@ func TestQueryFocusEnvSplitProcess(t *testing.T) {
 	defer s.Close()
 	ids := addAll(s, envRecs(focusBase()))
 	ctx := context.Background()
-	f := query.WorkspaceFocus("", sp("laptop"), sp("git@github.com:me/shop.git"), sp("fix-bids"))
+	f := query.WorktreeFocus("", nil, sp("git@github.com:me/shop.git"), sp("fix-bids"))
 	if got := rowSeqs(focusQuery(t, s, "shop", &f)); !reflect.DeepEqual(got, ids) {
 		t.Errorf("no env = %v; want %v", got, ids)
 	}
@@ -65,9 +65,9 @@ func TestQueryFocusEnvSplitProcess(t *testing.T) {
 			t.Errorf("env %s = %v; want %v", c.env, got, c.want)
 		}
 	}
-	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop"}, record.EnvDevApp), []query.Facet{query.FacetService})
-	if err != nil || len(vals[query.FacetService]) != 1 || vals[query.FacetService][0].N != 1 {
-		t.Errorf("dev/app service values %+v, %v", vals, err)
+	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop"}, record.EnvDevApp), []query.Facet{query.FacetBranch})
+	if err != nil || len(vals[query.FacetBranch]) != 1 || vals[query.FacetBranch][0].N != 1 {
+		t.Errorf("dev/app branch values %+v, %v", vals, err)
 	}
 }
 

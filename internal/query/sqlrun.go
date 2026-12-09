@@ -21,17 +21,20 @@ type Backend interface {
 	Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record
 }
 
+// singleApp reports whether app names one app: not "" or "*".
+func singleApp(app string) bool { return app != "" && app != "*" }
+
 // runsEnvColumn is the runs relation's environment column (duckstore's
 // runsRelation), which a runs query's focus env cuts by.
 const runsEnvColumn = "_env"
 
 // RunSQL answers q, with SQL deciding which records match, their order,
 // groups and metrics; what is shown is built from the records rebuilt from
-// their raw lines. A non-nil rf narrows every statement to its records (its
-// Cond inside the relation); the caller resolved it for q.App, a single app.
-// A runs query (record.SourceRuns) never resolves a focus: rf is ignored,
-// and only q.Focus's env narrows it (Focus.RunsCond).
-func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time, rf *Resolved) (Result, error) {
+// their raw lines. When q.App is a single app, q.Focus narrows every
+// statement to its records (Focus.Bound inside the relation, which keeps
+// the app). A runs query (record.SourceRuns) keeps only q.Focus's env
+// (Focus.RunsCond).
+func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time) (Result, error) {
 	if err := q.Validate(s); err != nil {
 		return Result{}, err
 	}
@@ -44,9 +47,6 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 		src = s.Source
 	}
 	src, _ = ParseQuerySource(src)
-	if src == record.SourceRuns {
-		rf = nil
-	}
 
 	x := &sqlRun{ctx: ctx, b: b, s: s, q: q, runs: src == record.SourceRuns}
 	conds := x.where(from, to)
@@ -67,15 +67,19 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 			x.sort = x.need(sf)
 		}
 	}
-	cond, condArgs := rf.bound()
-	if x.runs {
-		cond, condArgs = q.Focus.RunsCond(runsEnvColumn), nil // no placeholders
+	var cond string
+	var condArgs []any
+	switch {
+	case x.runs:
+		cond = q.Focus.RunsCond(runsEnvColumn) // no placeholders
+	case singleApp(q.App):
+		cond, condArgs = q.Focus.Bound()
 	}
 	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "
 	x.args = append(args, x.args...)
 
-	res := Result{From: from, To: to, View: view, Focus: rf.Info(), Resolved: rf}
+	res := Result{From: from, To: to, View: view}
 	if to.IsZero() {
 		res.To = now
 	}

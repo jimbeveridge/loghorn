@@ -213,13 +213,13 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 	return sorted, nil
 }
 
-// DefaultFocus is the workspace preset of the index row of app
-// with the latest last_time, preferring rows in record.EnvDevApp, with that
-// row's environment: the focus of a request that names none. It is nil
-// when app has no rows.
+// DefaultFocus is the worktree focus (WorktreeFocus) of the index row of
+// app with the latest last_time, preferring rows in record.EnvDevApp, in
+// that row's environment (none when its env_key is empty): the focus of a
+// request that names none. It is nil when app has no rows.
 func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, error) {
 	defer s.read()()
-	rows, err := s.e.QueryContext(ctx, `SELECT env_key, host, repo, branch FROM `+sessionInstances+
+	rows, err := s.e.QueryContext(ctx, `SELECT env_key, repo, branch FROM `+sessionInstances+
 		` WHERE app_key = ? ORDER BY env_key IS DISTINCT FROM '`+record.EnvDevApp+`', last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
 	if err != nil {
 		return nil, err
@@ -228,14 +228,15 @@ func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, err
 	if !rows.Next() {
 		return nil, rows.Err()
 	}
-	var env, host, repo, branch sql.NullString
-	if err := rows.Scan(&env, &host, &repo, &branch); err != nil {
+	var env, repo, branch sql.NullString
+	if err := rows.Scan(&env, &repo, &branch); err != nil {
 		return nil, err
 	}
-	f := query.WorkspaceFocus(app, nullStr(host), nullStr(repo), nullStr(branch))
+	var e *string
 	if env.String != "" {
-		f.Constraints[query.FacetEnv] = &env.String
+		e = &env.String
 	}
+	f := query.WorktreeFocus(app, e, nullStr(repo), nullStr(branch))
 	return &f, nil
 }
 
@@ -257,7 +258,7 @@ const (
 )
 
 // LocateResult is what Locate matched: the step, the app and the focus to
-// open, and the other workspaces a picker could offer.
+// open, and the other worktrees a picker could offer.
 type LocateResult struct {
 	Step       string      `json:"step"`
 	App        string      `json:"app"`
@@ -265,11 +266,10 @@ type LocateResult struct {
 	Candidates []Candidate `json:"candidates"`
 }
 
-// Candidate is one workspace (app, host, repo, branch; nil is NULL) and its
-// latest activity.
+// Candidate is one worktree (app, repo, branch; nil is NULL) and its
+// latest activity on any host.
 type Candidate struct {
 	App    string    `json:"app"`
-	Host   *string   `json:"host"`
 	Repo   *string   `json:"repo"`
 	Branch *string   `json:"branch"`
 	Last   time.Time `json:"last"`
@@ -297,12 +297,12 @@ func eq(p *string, s string) bool { return p != nil && *p == s }
 // NULL-branch step takes only an app that sends no branch on r.Host and
 // belongs to the checkout (relatedApp): an unrelated identity-less app on
 // the machine is not this checkout's. Within a step it prefers r.Host,
-// then the latest activity. The branch steps focus on the matched
-// workspace (host, repo, branch); the commit steps on {host, repo,
-// commit}. With no match the step is "none": the app
-// the checkout's records will most likely reach (noneApp) and r's own
-// values. Every step's focus takes an environment (locEnv): the matched
-// workspace's (for none, the app's), none when the app has no rows.
+// then the latest activity. Every step focuses on the matched row's
+// worktree (WorktreeFocus: its repo and branch). With no match the step is
+// "none": the app the checkout's records will most likely reach (noneApp)
+// and r's own repo and branch (each only when r has one). Every step's
+// focus takes an environment (locEnv): the matched worktree's (for none,
+// the app's), none when the app has no rows.
 func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, error) {
 	now := s.now()
 	all, err := s.locRows(ctx)
@@ -354,16 +354,14 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 			continue
 		}
 		res := LocateResult{Step: st.name, App: best.app}
-		if st.name == StepRepoCommit || st.name == StepCommit {
-			res.Focus = query.Focus{App: best.app, Constraints: map[query.Facet]*string{
-				query.FacetHost: best.host, query.FacetRepo: best.repo, query.FacetCommit: best.commit}}
-		} else {
-			res.Focus = query.WorkspaceFocus(best.app, best.host, best.repo, best.branch)
-		}
 		b := *best
-		setEnv(&res.Focus, locEnv(all, func(l locRow) bool {
-			return l.app == b.app && eqp(l.host, b.host) && eqp(l.repo, b.repo) && eqp(l.branch, b.branch)
-		}))
+		var env *string
+		if e := locEnv(all, func(l locRow) bool {
+			return l.app == b.app && eqp(l.repo, b.repo) && eqp(l.branch, b.branch)
+		}); e != "" {
+			env = &e
+		}
+		res.Focus = query.WorktreeFocus(best.app, env, best.repo, best.branch)
 		res.Candidates = candidates(all, best.app, best, now)
 		return res, nil
 	}
@@ -375,13 +373,8 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 			f.Constraints[fc] = &v
 		}
 	}
-	set(query.FacetHost, r.Host)
 	set(query.FacetRepo, r.Repo)
-	if r.Branch != "" {
-		set(query.FacetBranch, r.Branch)
-	} else if r.Commit != "" {
-		set(query.FacetCommit, r.Commit)
-	}
+	set(query.FacetBranch, r.Branch)
 	setEnv(&f, locEnv(all, func(l locRow) bool { return l.app == app }))
 	res.Focus = f
 	res.Candidates = candidates(all, "", nil, now)
@@ -486,10 +479,10 @@ func better(a, b locRow, host string) bool {
 	return laterFirst(a.last, b.last, []*string{&a.app, a.host, a.repo, a.branch, a.commit}, []*string{&b.app, b.host, b.repo, b.branch, b.commit})
 }
 
-// candidates is the workspaces of app (every app's for "") other than
-// skip's, latest first, at most maxCandidates.
+// candidates is the worktrees of app (every app's for "") other than
+// skip's, on any host, latest first, at most maxCandidates.
 func candidates(all []locRow, app string, skip *locRow, now time.Time) []Candidate {
-	type wsKey struct{ app, host, repo, branch string }
+	type wsKey struct{ app, repo, branch string }
 	k := func(l locRow) wsKey {
 		str := func(p *string) string {
 			if p == nil {
@@ -497,7 +490,7 @@ func candidates(all []locRow, app string, skip *locRow, now time.Time) []Candida
 			}
 			return "\x01" + *p
 		}
-		return wsKey{l.app, str(l.host), str(l.repo), str(l.branch)}
+		return wsKey{l.app, str(l.repo), str(l.branch)}
 	}
 	byWS := map[wsKey]*locRow{}
 	var order []wsKey
@@ -516,7 +509,7 @@ func candidates(all []locRow, app string, skip *locRow, now time.Time) []Candida
 			}
 			continue
 		}
-		l.commit = nil
+		l.host, l.commit = nil, nil
 		byWS[key] = &l
 		order = append(order, key)
 	}
@@ -526,14 +519,14 @@ func candidates(all []locRow, app string, skip *locRow, now time.Time) []Candida
 	}
 	sort.SliceStable(ws, func(i, j int) bool {
 		a, b := ws[i], ws[j]
-		return laterFirst(a.last, b.last, []*string{&a.app, a.host, a.repo, a.branch}, []*string{&b.app, b.host, b.repo, b.branch})
+		return laterFirst(a.last, b.last, []*string{&a.app, a.repo, a.branch}, []*string{&b.app, b.repo, b.branch})
 	})
 	if len(ws) > maxCandidates {
 		ws = ws[:maxCandidates]
 	}
 	out := make([]Candidate, len(ws))
 	for i, l := range ws {
-		out[i] = Candidate{App: l.app, Host: l.host, Repo: l.repo, Branch: l.branch, Last: l.last, Active: active(l.last, now)}
+		out[i] = Candidate{App: l.app, Repo: l.repo, Branch: l.branch, Last: l.last, Active: active(l.last, now)}
 	}
 	return out
 }

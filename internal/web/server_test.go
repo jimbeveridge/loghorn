@@ -1171,8 +1171,8 @@ const mainFocus = `{"branch":"main"}`
 func TestQueryEndpointFocus(t *testing.T) {
 	f := newFocusFixture(t)
 	type result struct {
-		Matched int
-		Focus   *struct{ Empty bool }
+		Matched     int
+		StreamTotal int
 	}
 	run := func(focus string) result {
 		t.Helper()
@@ -1182,64 +1182,36 @@ func TestQueryEndpointFocus(t *testing.T) {
 		if code != 200 || json.Unmarshal(b, &res) != nil {
 			t.Fatalf("query %s = %d %s", body, code, b)
 		}
+		var raw map[string]json.RawMessage
+		if json.Unmarshal(b, &raw) == nil {
+			if _, has := raw["focus"]; has {
+				t.Errorf("query %s: the result has a focus key: %s", body, raw["focus"])
+			}
+		}
 		return res
 	}
-	// No focus: the default, main's runs (only I1 here).
-	if r := run(""); r.Matched != 2 || r.Focus == nil {
+	// No focus: the default, main's worktree.
+	if r := run(""); r.Matched != 2 {
 		t.Errorf("no focus: %+v", r)
 	}
-	if r := run(`,"focus":{}`); r.Matched != 4 || r.Focus == nil {
+	if r := run(`,"focus":{}`); r.Matched != 4 {
 		t.Errorf("empty focus: %+v", r)
 	}
-	if r := run(`,"focus":` + mainFocus); r.Matched != 2 || r.Focus == nil || r.Focus.Empty {
+	if r := run(`,"focus":` + mainFocus); r.Matched != 2 || r.StreamTotal != 2 {
 		t.Errorf("main: %+v", r)
 	}
-	if r := run(`,"focus":{"branch":"nope"}`); r.Matched != 0 || r.Focus == nil || !r.Focus.Empty {
-		t.Errorf("nope: %+v", r)
+	// A focus that matches nothing yet: the stream total says so (the
+	// page's "Nothing from … yet" note).
+	for _, focus := range []string{`{"branch":"nope"}`, `{"host":"laptop","branch":null}`} {
+		if r := run(`,"focus":` + focus); r.Matched != 0 || r.StreamTotal != 0 {
+			t.Errorf("%s: %+v", focus, r)
+		}
 	}
 	for _, bad := range []string{`{"bogus":1}`, `{"env":null}`, `{"branch":1}`} {
 		code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"otel","app":"shop-api","focus":`+bad+`}`, "")
 		wantError(t, code, 400, b)
 		if !strings.Contains(string(b), "bad focus") {
 			t.Errorf("focus %s: %s", bad, b)
-		}
-	}
-}
-
-// TestQueryResultFocusInfo pins what the page reads from a result's focus:
-// empty when the focus matches nothing yet (the "Nothing from … yet" note).
-func TestQueryResultFocusInfo(t *testing.T) {
-	f := newFocusFixture(t)
-	type result struct {
-		Matched int
-		Focus   *struct {
-			Since *time.Time
-			Empty bool
-		}
-	}
-	run := func(focus string) result {
-		t.Helper()
-		body := `{"source":"otel","app":"shop-api","range":{"from":"all"},"focus":` + focus + `}`
-		code, b := f.do(t, http.MethodPost, "/api/query", body, "")
-		var res result
-		if code != 200 || json.Unmarshal(b, &res) != nil {
-			t.Fatalf("query %s = %d %s", body, code, b)
-		}
-		return res
-	}
-	// main has records: not empty, and no since (This run is gone).
-	r := run(`{"host":"laptop","branch":"main"}`)
-	if r.Focus == nil || r.Focus.Since != nil || r.Focus.Empty {
-		t.Errorf("main: %+v; want not empty, no since", r.Focus)
-	}
-	// A focus that matches nothing yet: empty.
-	for _, focus := range []string{
-		`{"host":"laptop","branch":"new-thing"}`,
-		`{"host":"laptop","branch":null}`,
-	} {
-		r := run(focus)
-		if r.Matched != 0 || r.Focus == nil || !r.Focus.Empty || r.Focus.Since != nil {
-			t.Errorf("%s: %+v", focus, r.Focus)
 		}
 	}
 }

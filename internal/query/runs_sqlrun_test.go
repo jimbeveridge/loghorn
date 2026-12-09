@@ -81,7 +81,7 @@ func runKeys(t *testing.T, b Backend, q Query) []string {
 		q.Columns = []string{"key"}
 	}
 	q.Limit = MaxLimit
-	res, err := RunSQL(context.Background(), b, runsSchema(), q, runsT0.Add(24*time.Hour), nil)
+	res, err := RunSQL(context.Background(), b, runsSchema(), q, runsT0.Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestRunsSamplesNewestFirst(t *testing.T) {
 	// The cells convert by the fixed schema.
 	res, err := RunSQL(context.Background(), b, runsSchema(),
 		Query{Source: record.SourceRuns, App: "shop", Range: Range{From: "all"}, Columns: []string{"key", "records", "first_time", "duration_ms"}},
-		runsT0.Add(24*time.Hour), nil)
+		runsT0.Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestRunsFilterAndSearch(t *testing.T) {
 func TestRunsTableGroupByCommit(t *testing.T) {
 	b := newBackend(t, runsRecs())
 	q := Query{Source: record.SourceRuns, App: "shop", View: "table", GroupBy: []string{"commit"}, Range: Range{From: "all"}}
-	res, err := RunSQL(context.Background(), b, runsSchema(), q, runsT0.Add(24*time.Hour), nil)
+	res, err := RunSQL(context.Background(), b, runsSchema(), q, runsT0.Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

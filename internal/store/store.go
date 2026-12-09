@@ -423,14 +423,13 @@ func (s *Store) Schema(app, source string) (schema.Schema, error) {
 // Query answers q over the store with the effective schema sch.
 // Its statements (counts, then the page or groups) run in one read-only
 // transaction, so records written meanwhile don't make them disagree.
-// q.Focus narrows them when q.App is a single app: it is resolved through
-// the index in the same transaction, as of now (see focusOf). A runs query
-// (record.SourceRuns) lists every run of its app: its focus resolves
-// nothing, and only its env narrows it (Focus.OnlyEnv).
+// q.Focus narrows them when q.App is a single app (see focusOf): its
+// column conditions (Focus.Bound) go in the relation. A runs query
+// (record.SourceRuns) lists every run of its app: only its focus's env
+// narrows it (Focus.OnlyEnv).
 func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now time.Time) (res query.Result, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
-		var rf *query.Resolved
 		if q.Source == record.SourceRuns {
 			if q.Focus != nil {
 				f := q.Focus.OnlyEnv()
@@ -438,12 +437,11 @@ func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now
 				q.Focus = &f
 			}
 		} else if f, ok := focusOf(q.Focus, q.App); ok {
-			if rf, err = resolveFocus(ctx, conn, f, now); err != nil {
-				return err
-			}
 			q.Focus = &f
+		} else {
+			q.Focus = nil
 		}
-		res, err = query.RunSQL(ctx, queryBackend(onConn{s.e, conn}), sch, q, now, rf)
+		res, err = query.RunSQL(ctx, queryBackend(onConn{s.e, conn}), sch, q, now)
 		return err
 	})
 	return res, err
@@ -456,17 +454,16 @@ func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now
 func (s *Store) Counts(ctx context.Context, sch schema.Schema, source string, specs []query.CountSpec, from, to time.Time, f *query.Focus) (res []query.CountResult, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
-		var rf *query.Resolved
+		var ff *query.Focus
 		if f != nil && source == record.SourceRuns {
-			rf = &query.Resolved{Focus: f.OnlyEnv()}
+			o := f.OnlyEnv()
+			ff = &o
 		} else if f != nil {
-			if ff, ok := focusOf(f, f.App); ok {
-				if rf, err = resolveFocus(ctx, conn, ff, s.now()); err != nil {
-					return err
-				}
+			if o, ok := focusOf(f, f.App); ok {
+				ff = &o
 			}
 		}
-		res, err = query.Counts(ctx, queryBackend(onConn{s.e, conn}), sch, source, specs, from, to, rf)
+		res, err = query.Counts(ctx, queryBackend(onConn{s.e, conn}), sch, source, specs, from, to, ff)
 		return err
 	})
 	return res, err
@@ -587,15 +584,10 @@ func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, 
 		args = append(args, service)
 	}
 	if ff, ok := focusOf(f, service); ok {
-		rf, err := resolveFocus(ctx, s.e, ff, s.now())
-		if err != nil {
-			return "", nil, err
+		if cond, condArgs := ff.Bound(); cond != "" {
+			cand += " AND " + cond
+			args = append(args, condArgs...)
 		}
-		cond := rf.Cond(func(v any) string {
-			args = append(args, v)
-			return "?"
-		})
-		cand += " AND (" + cond + ")"
 	}
 	if !from.IsZero() {
 		cand += " AND _time >= make_timestamp_ns(CAST(? AS BIGINT))"
