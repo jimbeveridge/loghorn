@@ -4564,10 +4564,11 @@ function openCopyMenu() {
   if (relativeRange(state.range)) {
     const from = state.range.from || DEFAULT_FROM;
     add("Copy link (" + (from === "all" ? "all time" : "last " + from) + ")", location.href);
-    const ready = !!lastResult && lastResultKey === resultKey();
+    const ready = !!lastResult && lastResultKey === resultKey() &&
+      JSON.stringify(request(state)) === shownRequest && !$("run-query").classList.contains("pending");
     const ex = exactRange(state.range, lastResult, new Date().toISOString());
     const span = ex.from ? hhmm(ex.from) + "–" + hhmm(ex.to) : "all → " + hhmm(ex.to);
-    add("Copy link (exact times " + span + ")", ready ? linkWithRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result");
+    add("Copy link (exact times " + span + ")", ready ? linkWithRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result of the applied query");
   } else {
     add("Copy link", location.href);
   }
