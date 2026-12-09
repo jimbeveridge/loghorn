@@ -5,12 +5,12 @@ import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
-import { copyButton, copyTableBar } from "./copy.js";
-import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, stableAdaptive, stateKey, unhide } from "./columns.js";
+import { copyButton, copyTableBar, copyText } from "./copy.js";
+import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
 import { dropLegacyFocus, envFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -628,7 +628,28 @@ function syncRangeControl(which, value, presets) {
 const FROM_PRESETS = ["15m", "1h", "24h", "all"];
 const TO_PRESETS = ["now"];
 
+// checkoutStart is the chosen worktree and the time of its first record
+// ({name, first}), or null under All worktrees or when it has no time.
+function checkoutStart() {
+  const w = currentWorktree();
+  const first = w && resolvedTime(w.first);
+  if (!first) return null;
+  const v = w.values || {};
+  return { first, name: v.branch || v.repo || "this worktree" };
+}
+
+// syncCheckout enables From's "since this checkout began" when a worktree
+// is chosen, and names the worktree and time in its title.
+function syncCheckout() {
+  const opt = document.querySelector('#from option[value="checkout"]');
+  if (!opt) return;
+  const t = checkoutStart();
+  opt.disabled = !t;
+  opt.title = t ? t.name + ", first record " + t.first : "choose a worktree first";
+}
+
 function syncBar() {
+  syncCheckout();
   syncMode();
   renderApps();
   renderFavList();
@@ -648,6 +669,17 @@ function rangeChanged(which) {
     ago.focus();
     ago.select();
     agoChanged(which);
+    return;
+  }
+  if (which === "from" && sel.value === "checkout") {
+    const t = checkoutStart();
+    if (t) {
+      state.range.from = t.first;
+      syncRangeControl("from", t.first, FROM_PRESETS);
+      markPending(true);
+    } else {
+      syncRangeControl("from", state.range.from || DEFAULT_FROM, FROM_PRESETS);
+    }
     return;
   }
   if (sel.value !== "custom") {
@@ -714,6 +746,10 @@ function wireBar() {
     renderFavList();
   });
   $("from").addEventListener("change", () => rangeChanged("from"));
+  $("from").addEventListener("mousedown", syncCheckout);
+  $("worktree").addEventListener("change", syncCheckout);
+  new MutationObserver(syncCheckout).observe($("worktree"), { childList: true });
+  wireCopyLink();
   $("to").addEventListener("change", () => rangeChanged("to"));
   $("from-custom").addEventListener("change", () => customChanged("from"));
   $("from-ago").addEventListener("change", () => agoChanged("from"));
@@ -4482,6 +4518,78 @@ function relativeRange(r) {
 // resolvedTime is a result's resolved bound, "" when unbounded.
 const resolvedTime = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
 
+// hhmm is t's local time of day.
+function hhmm(t) {
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+let copyTimer = 0;
+
+// copyLink copies href and shows "Copied" on the button for a moment.
+async function copyLink(href) {
+  closeCopyMenu();
+  const b = $("copy-link");
+  try {
+    await copyText(href);
+    b.textContent = "Copied";
+  } catch (e) {
+    b.textContent = "Copy failed";
+  }
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => (b.textContent = "Copy link"), 1500);
+}
+
+function closeCopyMenu() {
+  $("copy-link-menu").hidden = true;
+  $("copy-link").setAttribute("aria-expanded", "false");
+}
+
+// openCopyMenu offers the page URL as it is, and with a relative range also
+// the same page with the range as the result resolved it.
+function openCopyMenu() {
+  const menu = $("copy-link-menu");
+  menu.replaceChildren();
+  const add = (label, href, enabled = true, title = "") => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "link";
+    b.setAttribute("role", "menuitem");
+    b.textContent = label;
+    b.disabled = !enabled;
+    b.title = title;
+    b.addEventListener("click", () => copyLink(href));
+    menu.append(b);
+  };
+  if (relativeRange(state.range)) {
+    const from = state.range.from || DEFAULT_FROM;
+    add("Copy link (" + (from === "all" ? "all time" : "last " + from) + ")", location.href);
+    const ready = !!lastResult && lastResultKey === resultKey();
+    const ex = exactRange(state.range, lastResult, new Date().toISOString());
+    const span = ex.from ? hhmm(ex.from) + "–" + hhmm(ex.to) : "all → " + hhmm(ex.to);
+    add("Copy link (exact times " + span + ")", ready ? linkWithRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result");
+  } else {
+    add("Copy link", location.href);
+  }
+  menu.hidden = false;
+  $("copy-link").setAttribute("aria-expanded", "true");
+}
+
+function wireCopyLink() {
+  const btn = $("copy-link");
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if ($("copy-link-menu").hidden) openCopyMenu();
+    else closeCopyMenu();
+  });
+  document.addEventListener("click", (e) => {
+    if (!$("copy-link-menu").contains(e.target)) closeCopyMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("copy-link-menu").hidden) closeCopyMenu();
+  });
+}
+
 // openSaveDialog opens the Save dialog for the query on show, filled from
 // the open favorite when there is one.
 function openSaveDialog() {
@@ -4524,9 +4632,7 @@ function setDialogRange(relative) {
   if (relativeRange(orig) === relative) {
     favDlg.range = { ...orig };
   } else if (!relative) {
-    const r = lastResult || {};
-    const from = orig.from === "all" ? "" : resolvedTime(r.from);
-    favDlg.range = { from, to: resolvedTime(r.to) || new Date().toISOString() };
+    favDlg.range = exactRange(orig, lastResult, new Date().toISOString());
   } else {
     const t = Date.parse(orig.from);
     favDlg.range = isNaN(t)

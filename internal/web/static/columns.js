@@ -128,3 +128,33 @@ export function isModified(state, favQuery, defaults) {
 export function stateKey(app, source) {
   return "loghorn.state." + (app || "default") + "." + source;
 }
+
+// timeSet is a result's resolved bound: "" for none or a 0001- (unresolved)
+// time.
+const timeSet = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
+
+// exactRange turns a (relative) range into the times the result resolved:
+// From is "" for all, else the result's resolved from; To is the result's
+// resolved to, else nowISO.
+export function exactRange(range, result, nowISO) {
+  const r = result || {};
+  return {
+    from: range && range.from === "all" ? "" : timeSet(r.from),
+    to: timeSet(r.to) || nowISO,
+  };
+}
+
+// linkWithRange is href with the range of its q replaced, every other
+// parameter kept.
+export function linkWithRange(href, range) {
+  const u = new URL(href);
+  let q = {};
+  try {
+    q = JSON.parse(u.searchParams.get("q") || "{}") || {};
+  } catch {
+    q = {};
+  }
+  q.range = { from: range.from, to: range.to };
+  u.searchParams.set("q", JSON.stringify(q));
+  return u.toString();
+}

@@ -696,3 +696,8 @@ tr:hover > td.has-copy > .cell-copy, .cell-copy:focus-visible, .cell-copy.copied
 
 /* an adaptive column was added by the interval, not pinned: it reads as automatic */
 th.adaptive .th-menu { font-style: italic; font-weight: 400; }
+
+.copy-link-wrap { position: relative; flex: none; }
+.copy-link-menu { position: absolute; z-index: 20; top: 100%; left: 0; display: flex; flex-direction: column; align-items: stretch; margin-top: 4px; padding: 4px; min-width: max-content; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
+.copy-link-menu .link { text-align: left; padding: 4px 8px; white-space: nowrap; }
+.copy-link-menu .link:disabled { color: var(--muted); }

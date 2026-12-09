@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, stateKey, DEFAULT_FAV } from "../static/columns.js";
+import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, stateKey, DEFAULT_FAV, exactRange, linkWithRange } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -114,3 +114,20 @@ test("stateKey", () => {
   assert.equal(stateKey("web", "otel"), "loghorn.state.web.otel");
 });
 test("DEFAULT_FAV", () => assert.deepEqual(DEFAULT_FAV, { otel: "all_spans", log: "all_logs" }));
+
+test("exactRange takes the result's resolved times", () => {
+  const res = { from: "2026-12-08T14:02:00Z", to: "2026-12-08T15:02:00Z" };
+  assert.deepEqual(exactRange({ from: "1h", to: "now" }, res, "X"), { from: res.from, to: res.to });
+  assert.equal(exactRange({ from: "all" }, res, "X").from, "");
+  assert.equal(exactRange({ from: "1h" }, { from: "0001-01-01T00:00:00Z", to: "0001-01-01T00:00:00Z" }, "X").to, "X");
+  assert.deepEqual(exactRange({ from: "1h" }, null, "X"), { from: "", to: "X" });
+});
+
+test("linkWithRange replaces the range and keeps other parameters", () => {
+  const href = "http://h/?app=shop&q=%7B%22range%22%3A%7B%22from%22%3A%221h%22%7D%7D&env=dev%2Fapp";
+  const u = new URL(linkWithRange(href, { from: "a", to: "b" }));
+  assert.equal(u.searchParams.get("app"), "shop");
+  assert.equal(u.searchParams.get("env"), "dev/app");
+  assert.deepEqual(JSON.parse(u.searchParams.get("q")).range, { from: "a", to: "b" });
+  assert.deepEqual(JSON.parse(new URL(linkWithRange("http://h/?app=x", { from: "a", to: "b" })).searchParams.get("q")), { range: { from: "a", to: "b" } });
+});

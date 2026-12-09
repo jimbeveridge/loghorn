@@ -19,6 +19,10 @@
       <span id="ctx-env" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="env" aria-label="environment"></select><input id="env-filter" type="search" placeholder="filter" aria-label="filter environments" hidden></span>
       <span id="ctx-worktree" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="worktree" aria-label="worktree"></select></span>
     </nav>
+    <span class="copy-link-wrap">
+      <button id="copy-link" type="button" class="link copy-link" aria-haspopup="menu" aria-expanded="false" title="copy a link to this page">Copy link</button>
+      <div id="copy-link-menu" class="copy-link-menu" role="menu" hidden></div>
+    </span>
   </div>
   <div id="results-head" class="results-head">
     <span id="fav-head" class="fav-head" hidden><span id="fav-name" class="fav-name"></span><button id="fav-head-save" type="button" class="link" hidden>Save</button><button id="fav-revert" type="button" class="link" hidden>Revert</button></span>
@@ -96,6 +100,7 @@
           <option value="1h">last 1h</option>
           <option value="24h">last 24h</option>
           <option value="all">all</option>
+          <option value="checkout" disabled>since this checkout began</option>
           <option value="ago">relative…</option>
           <option value="custom">custom…</option>
         </select>
