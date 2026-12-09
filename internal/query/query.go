@@ -282,19 +282,30 @@ func (q Query) Validate(s schema.Schema) error {
 	return q.validateExplore(s)
 }
 
+// FilterError is a filter Validate refused, and where it is: Index in
+// Query.Filters, and Alt in that filter's Or (-1: the filter itself). The
+// page puts the message on that filter's row.
+type FilterError struct {
+	Index, Alt int
+	Err        error
+}
+
+func (e *FilterError) Error() string { return e.Err.Error() }
+func (e *FilterError) Unwrap() error { return e.Err }
+
 // validateFilters checks each filter and each of its alternatives, which
-// can't have alternatives of their own.
+// can't have alternatives of their own. Its error is a *FilterError.
 func validateFilters(s schema.Schema, filters []Filter) error {
-	for _, f := range filters {
+	for i, f := range filters {
 		if err := validateFilter(s, f); err != nil {
-			return err
+			return &FilterError{Index: i, Alt: -1, Err: err}
 		}
-		for _, a := range f.Or {
+		for j, a := range f.Or {
 			if len(a.Or) != 0 {
-				return fmt.Errorf("filter on %q: an alternative can't have alternatives", a.Field)
+				return &FilterError{Index: i, Alt: j, Err: fmt.Errorf("filter on %q: an alternative can't have alternatives", a.Field)}
 			}
 			if err := validateFilter(s, a); err != nil {
-				return err
+				return &FilterError{Index: i, Alt: j, Err: err}
 			}
 		}
 	}

@@ -1319,3 +1319,23 @@ func TestInstanceEvents(t *testing.T) {
 		t.Errorf("a second handler has the same instance %q", h)
 	}
 }
+
+// TestQueryFilterErrorLocates checks that /api/query names the filter it
+// refused, which the page uses to mark the row: it validates a filter only
+// through the query itself.
+func TestQueryFilterErrorLocates(t *testing.T) {
+	f := newFixture(t, "../../testdata/web/aggregate.jsonl")
+	code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"otel","app":"*","range":{"from":"all"},"filters":[`+
+		`{"field":"name","op":"not-empty","values":[]},`+
+		`{"field":"name","op":"not-empty","values":[],"or":[{"field":"duration_ms","op":">","values":["fast"]}]}]}`, "")
+	var got struct {
+		Error       string
+		Filter, Alt int
+	}
+	if code != http.StatusBadRequest || json.Unmarshal(b, &got) != nil {
+		t.Fatalf("= %d %s, want 400", code, b)
+	}
+	if got.Filter != 1 || got.Alt != 0 || !strings.Contains(got.Error, "duration_ms") {
+		t.Errorf("= %s, want filter 1, alt 0 and a message on duration_ms", b)
+	}
+}

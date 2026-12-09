@@ -2,6 +2,7 @@ package query
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -111,6 +112,33 @@ func TestValidateOr(t *testing.T) {
 		err := (Query{Filters: []Filter{f}}).Validate(s)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want it to mention %s", c.name, err, c.want)
+		}
+	}
+}
+
+// TestValidateFilterErrorLocates checks that a refused filter reports its
+// place: the page marks that row with the message.
+func TestValidateFilterErrorLocates(t *testing.T) {
+	s := schema.Schema{Fields: []schema.Field{{Path: "code", Type: schema.TInt}, {Path: "msg", Type: schema.TString}}}
+	good := Filter{Field: "msg", Op: "contains", Values: []string{"x"}}
+	bad := Filter{Field: "code", Op: "=", Values: []string{"abc"}}
+	for _, c := range []struct {
+		name       string
+		filters    []Filter
+		index, alt int
+	}{
+		{"second filter", []Filter{good, bad}, 1, -1},
+		{"alternative", []Filter{good, {Field: "msg", Op: "empty", Or: []Filter{good, bad}}}, 1, 1},
+		{"nested alternative", []Filter{{Field: "msg", Op: "empty", Or: []Filter{{Field: "msg", Op: "empty", Or: []Filter{good}}}}}, 0, 0},
+	} {
+		err := (Query{Filters: c.filters}).Validate(s)
+		var fe *FilterError
+		if !errors.As(err, &fe) {
+			t.Errorf("%s: err = %v, want a *FilterError", c.name, err)
+			continue
+		}
+		if fe.Index != c.index || fe.Alt != c.alt {
+			t.Errorf("%s: at %d/%d, want %d/%d", c.name, fe.Index, fe.Alt, c.index, c.alt)
 		}
 	}
 }

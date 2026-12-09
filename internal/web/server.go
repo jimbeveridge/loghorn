@@ -566,6 +566,13 @@ func (s *server) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := q.Validate(sch); err != nil {
+		// A refused filter says which one, so the page can mark its row
+		// (it no longer validates a filter with a query of its own).
+		var fe *query.FilterError
+		if errors.As(err, &fe) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "filter": fe.Index, "alt": fe.Alt})
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
