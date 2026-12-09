@@ -116,6 +116,14 @@
 - The server requires `plot` and `order` to be count or one of `aggregates`,
   so any edit of the metrics list in the page must also reconcile
   `state.plot` and `state.order` (see `syncAggregates`).
+- A customizable select (`appearance: base-select`) leaves its label out of
+  its own width: in an `auto` grid track or with `field-sizing: content` it
+  shrinks to its arrow. Give a select that isn't `width: 100%` an explicit
+  width from its longest option (see `.t-op` in `drawTripleControls`).
+- A filter row is validated only by the query that carries it: a refused
+  filter's 400 names its place (`filter`, `alt`; `query.FilterError`), and
+  `filterRefused` marks the row. Never add a separate validation query: over
+  all time each one cost a full scan.
 - Sidebar controls are `.sb-field` rows: a `.sb-l` label in the fixed label
   column, then a `.sb-body`. A new control must use that row shape (with
   `data-views` on the row) or its box won't line up with the others.

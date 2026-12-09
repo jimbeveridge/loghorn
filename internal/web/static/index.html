@@ -37,12 +37,20 @@
 <p id="empty" class="empty" hidden>No labelled records yet — lines need a labels.schema</p>
 <div class="layout">
 <aside id="sidebar" class="sidebar">
+  <div class="rail-top">
+    <select id="sb-view" class="view-pick" aria-label="view" title="how the results show">
+      <option value="samples">Samples</option>
+      <option value="table">Table</option>
+      <option value="graph">Graph</option>
+      <option value="heatmap" hidden disabled>Heatmap</option>
+    </select>
+  </div>
   <div class="rail-head">
-    <div id="rail-tabs" class="tabs rail-tabs" role="tablist" aria-label="query or favorites">
+    <div id="rail-tabs" class="tabs rail-tabs" role="tablist" aria-label="query, columns or favorites">
       <button type="button" class="tab" role="tab" data-rail="query" aria-controls="sb-query">Query</button>
+      <button type="button" class="tab" role="tab" data-rail="cols" aria-controls="sb-cols">Columns</button>
       <button type="button" class="tab" role="tab" data-rail="favs" aria-controls="sb-favs">Favorites</button>
     </div>
-    <button id="run-query" type="button" class="primary" title="apply the filters, search and settings and run the query (Enter in any field)">Apply <span class="kbd" aria-hidden="true">↵</span></button>
   </div>
   <div id="sb-favs" class="sb-pane" role="tabpanel" aria-label="favorites" hidden>
     <input id="fav-filter" type="search" placeholder="filter favorites" aria-label="filter favorites">
@@ -51,7 +59,28 @@
     <button id="fav-hidden" type="button" class="link fav-more" hidden>Hidden ▸</button>
     <div id="fav-hidden-list" class="fav-list" hidden></div>
   </div>
+  <div id="sb-cols" class="sb-pane" role="tabpanel" aria-label="columns" hidden>
+    <p class="muted sb-cols-note" data-views="table graph">Columns apply to the Samples and Heatmap views.</p>
+    <section id="sb-columns" class="sb" data-views="samples heatmap">
+      <div id="columns" class="sb-row">
+        <span id="colnames" class="colnames"></span>
+      </div>
+      <div id="sb-adaptive" class="sb-field" data-views="samples heatmap">
+        <label class="sb-l" for="col-adaptive">Adaptive</label>
+        <div class="sb-body"><input id="col-adaptive" type="checkbox" title="add the columns that vary in these results after the pinned ones"></div>
+      </div>
+      <div class="sb-row">
+        <button id="col-az" type="button" title="order the columns by their last name part, A to Z; timestamp stays first">A→Z</button>
+        <button id="col-all" type="button" title="add every field as a column">show all</button>
+        <button id="col-restore" type="button" title="show the default columns" hidden>restore defaults</button>
+      </div>
+    </section>
+  </div>
   <div id="sb-query" class="sb-pane" role="tabpanel">
+  <div class="sb-apply">
+    <button id="sb-reset" type="button" title="no filters and no search; From, To, LIMIT and ORDER back to their defaults: the newest spans or logs">Reset</button>
+    <button id="run-query" type="button" class="primary" title="apply the filters, search and settings and run the query (Enter in any field)">Apply <span class="kbd" aria-hidden="true">↵</span></button>
+  </div>
   <p id="sb-note" class="sb-note" role="status" hidden><span id="sb-note-text"></span><button id="sb-note-back" type="button" class="link"></button>.</p>
   <div class="sb-form">
     <div id="sb-mode" class="sb-field">
@@ -60,17 +89,6 @@
         <button type="button" class="tab" data-source="otel">Spans<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h7"/><path d="M5 8h8"/><path d="M7 12.5h5"/></svg></button>
         <button type="button" class="tab" data-source="log">Logs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3"/><path d="M6 8h4.5"/><path d="M6 11h4.5"/></svg></button>
         <button type="button" class="tab" data-source="runs" title="every run of the app, one row per run; click a run to focus it">Runs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5l8 5.5-8 5.5z"/><path d="M2.5 2.5v11"/></svg></button>
-      </div>
-    </div>
-    <div id="sb-viewrow" class="sb-field">
-      <label class="sb-l" for="sb-view">View</label>
-      <div class="sb-body">
-        <select id="sb-view" title="how the results show">
-          <option value="samples">Samples</option>
-          <option value="table">Table</option>
-          <option value="graph">Graph</option>
-          <option value="heatmap" hidden disabled>Heatmap</option>
-        </select>
       </div>
     </div>
     <div id="sb-from" class="sb-field">
@@ -135,21 +153,6 @@
       <div id="sb-bucket-body" class="sb-body" role="group" aria-labelledby="sb-bucket-label"></div>
     </div>
   </div>
-  <section id="sb-columns" class="sb" data-views="samples heatmap">
-    <h2>Columns</h2>
-    <div id="columns" class="sb-row">
-      <span id="colnames" class="colnames"></span>
-    </div>
-    <div id="sb-adaptive" class="sb-field" data-views="samples heatmap">
-      <label class="sb-l" for="col-adaptive">Adaptive</label>
-      <div class="sb-body"><input id="col-adaptive" type="checkbox" title="add the columns that vary in these results after the pinned ones"></div>
-    </div>
-    <div class="sb-row">
-      <button id="col-az" type="button" title="order the columns by their last name part, A to Z; timestamp stays first">A→Z</button>
-      <button id="col-all" type="button" title="add every field as a column">show all</button>
-      <button id="col-restore" type="button" title="show the default columns" hidden>restore defaults</button>
-    </div>
-  </section>
   <section id="sb-filters" class="sb">
     <h2>Filters</h2>
     <div id="filter-ws" class="sb-row" hidden><button id="filter-workspace" type="button"></button></div>

@@ -146,6 +146,7 @@ async function apiCall(method, path, body) {
     const err = new Error(method + " " + path + ": " + msg);
     err.status = resp.status;
     err.detail = msg;
+    err.data = data; // a refused filter's place (/api/query): filter, alt
     throw err;
   }
   return data;
@@ -1055,7 +1056,7 @@ function renderHeatmapResult(result, key, keep) {
 // runHeatmapQuery runs the heatmap, then the list of its selected cell (the
 // selection depends on the new heatmap), as query mine; a newer query drops
 // both answers.
-async function runHeatmapQuery(mine) {
+async function runHeatmapQuery(mine, owners) {
   const live = () => mine === querySeq;
   const keep = heatKeep;
   heatKeep = false;
@@ -1063,11 +1064,13 @@ async function runHeatmapQuery(mine) {
   listSeq++; // a list answer on its way belongs to the old heatmap
   moreSeq++;
   try {
+    const sent = JSON.stringify(request(state));
     const r = await api("POST", "/api/query", request(state));
     if (!live()) return;
     renderHeatmapResult(r, key, keep);
+    shownRequest = sent;
   } catch (err) {
-    if (live()) showError(err.message);
+    if (live() && !filterRefused(err, owners)) showError(err.message);
     return;
   }
   await loadHeatList();
@@ -2707,23 +2710,57 @@ async function fillContext(container, sec, body, seq, before, after) {
 }
 
 let querySeq = 0;
+let shownRequest = ""; // the request (JSON) of the results on screen
 
 export async function runQuery() {
   dropClearedFav();
   syncFavHead();
   saveURL();
   const mine = ++querySeq;
-  if (state.view === "heatmap") return runHeatmapQuery(mine);
+  const owners = filterOwners();
+  if (state.view === "heatmap") return runHeatmapQuery(mine, owners);
   try {
+    const sent = JSON.stringify(request(state));
     const [body, extra] = withPick(request(state));
     const result = await api("POST", "/api/query", body);
     if (mine !== querySeq) return; // a newer query superseded this one
     result.pick = extra;
     clearError();
     renderResult(result);
+    shownRequest = sent;
   } catch (err) {
-    if (mine === querySeq) showError(err.message);
+    if (mine === querySeq && !filterRefused(err, owners)) showError(err.message);
   }
+}
+
+// filterOwners lists, in state.filters' order (syncFilters), the row behind
+// each filter and each of its alternatives, with the filter it sent.
+function filterOwners() {
+  return triples.filter((t) => t.filter).map((t) => ({
+    t,
+    f: t.filter,
+    alts: t.alts.filter((a) => a.filter).map((a) => ({ t: a, f: a.filter })),
+  }));
+}
+
+// filterRefused takes a query the server refused for one of its filters
+// (the error names its place): the row shows the message and its filter is
+// dropped, then the query runs again without it unless the results on
+// screen are already that query's (a new filter refused). A filter is validated only
+// this way, inside the query itself, so an edit costs one query. It reports
+// whether err was such a refusal of a row still as it was sent.
+function filterRefused(err, owners) {
+  const d = err && err.data;
+  if (!d || !Number.isInteger(d.filter)) return false;
+  const o = owners[d.filter];
+  const who = o && (Number.isInteger(d.alt) && d.alt >= 0 ? o.alts[d.alt] : o);
+  if (!who || !liveTriple(who.t) || who.t.filter !== who.f) return false;
+  who.t.filter = null;
+  syncFilters();
+  setTripleError(who.t, d.error || err.detail);
+  if (JSON.stringify(request(state)) === shownRequest) saveURL();
+  else runQuery();
+  return true;
 }
 
 async function refresh() {
@@ -3162,9 +3199,10 @@ function setTripleError(t, msg) {
   t.row.classList.toggle("rejected", !!msg);
 }
 
-// commitTriple brings t's filter in line with its inputs: it validates a
-// complete triple by running the query with it, and drops an incomplete one.
-// With quiet, it leaves running the query to the caller (submitQuery).
+// commitTriple brings t's filter in line with its inputs and runs the
+// query: a complete triple takes its place, an incomplete one is dropped.
+// The query validates it (filterRefused puts a refusal on the row). With
+// quiet, it leaves running the query to the caller (submitQuery).
 async function commitTriple(t, quiet = false) {
   const run = () => (quiet ? undefined : runQuery());
   const f = candidate(t);
@@ -3178,21 +3216,6 @@ async function commitTriple(t, quiet = false) {
     return;
   }
   if (sameFilter(t.filter, f)) return;
-  // Validate the triple on its own, so errors of the whole query (bucket
-  // count, plot, aggregates) are not blamed on it.
-  try {
-    await api("POST", "/api/query", { source: state.source, app: state.app, range: state.range, filters: [f], limit: 1 });
-  } catch (err) {
-    if (!liveTriple(t) || !sameFilter(candidate(t), f)) return; // edited meanwhile
-    const had = !!t.filter;
-    t.filter = null;
-    syncFilters();
-    setTripleError(t, err.detail || err.message);
-    if (had) run();
-    else saveURL();
-    return;
-  }
-  if (!liveTriple(t) || !sameFilter(candidate(t), f)) return;
   t.filter = f;
   setTripleError(t, "");
   syncFilters();
@@ -3213,6 +3236,27 @@ async function submitQuery(e) {
   runQuery();
 }
 
+// resetQuery is the Query pane's Reset: no filters and no search, From and
+// To, LIMIT and ORDER back to their defaults, the newest records in Samples.
+// Spans and Logs open the mode's default built-in (All spans, All logs),
+// which takes the range and view set here when it names none; Runs resets
+// in place.
+async function resetQuery() {
+  state.range = { from: DEFAULT_FROM, to: "now" };
+  state.search = "";
+  if (state.source !== "runs") {
+    state.view = "samples";
+    await openDefault(state.source, { push: true });
+    return;
+  }
+  state.filters = [];
+  state.limit = 0;
+  state.sort = { field: "", desc: true };
+  syncBar();
+  rebuildExplore();
+  rangeApplied();
+}
+
 // flashSubmit presses the Apply button for a moment, so an Enter that ran
 // the query shows where it went.
 function flashSubmit() {
@@ -3222,20 +3266,21 @@ function flashSubmit() {
   b.classList.add("flash");
 }
 
-const RAIL_KEY = "loghorn.rail"; // localStorage: the sidebar tab, "query" or "favs"
+const RAIL_KEY = "loghorn.rail"; // localStorage: the sidebar tab, "query", "cols" or "favs"
+const RAILS = ["query", "cols", "favs"];
 
-// setRail shows the sidebar's Query controls or its Favorites pane.
+// setRail shows the sidebar's Query controls, its Columns or its Favorites.
 function setRail(tab) {
-  const rail = tab === "favs" ? "favs" : "query";
+  const rail = RAILS.includes(tab) ? tab : "query";
   for (const b of document.querySelectorAll("#rail-tabs [data-rail]")) {
     const on = b.dataset.rail === rail;
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", String(on));
   }
   $("sb-query").hidden = rail !== "query";
-  $("run-query").hidden = rail !== "query"; // Apply runs the Query pane's controls
+  $("sb-cols").hidden = rail !== "cols";
   $("sb-favs").hidden = rail !== "favs";
-  if (rail === "favs") closeColumnMenu();
+  closeColumnMenu();
 }
 
 function wireRail() {
@@ -3264,6 +3309,7 @@ function wireRail() {
 // not cancel the key. The favorites filter only narrows that list, so its
 // Enter is its own.
 function wireSubmit() {
+  $("sb-reset").addEventListener("click", () => resetQuery().catch((err) => showError(err.message)));
   $("run-query").addEventListener("click", submitQuery);
   $("run-query").addEventListener("animationend", () => $("run-query").classList.remove("flash"));
   $("sidebar").addEventListener("keydown", (e) => {
@@ -3396,6 +3442,9 @@ function drawTripleControls(t) {
   }
   op.value = t.op;
   op.hidden = !ops.length;
+  // As wide as its longest operator: a customizable select's own width
+  // leaves out its label, so it would shrink to the arrow.
+  op.style.width = "calc(" + Math.max(1, ...ops.map((o) => o.length)) + "ch + 28px)";
   drawValue(t);
 }
 
