@@ -143,7 +143,13 @@ async function apiCall(method, path, body) {
   }
   if (!resp.ok) {
     const msg = data && data.error ? data.error : resp.status + " " + resp.statusText;
-    const err = new Error(method + " " + path + ": " + msg);
+    // /api/query echoes the request on any error: the banner shows it, so a
+    // failure (an engine 500 above all) can be reported and replayed.
+    let echo = "";
+    if (data && data.query !== undefined) {
+      echo = "\n\nquery: " + (typeof data.query === "string" ? data.query : JSON.stringify(data.query));
+    }
+    const err = new Error(method + " " + path + ": " + msg + echo);
     err.status = resp.status;
     err.detail = msg;
     err.data = data; // a refused filter's place (/api/query): filter, alt

@@ -529,9 +529,68 @@ func focusParam(w http.ResponseWriter, r *http.Request, app string) (*query.Focu
 	return &f, true
 }
 
+// query answers POST /api/query. Every error it answers, 400 or 500, also
+// carries the request exactly as sent in "query", so a failure can be
+// replayed; a 500 is logged with it too (a 500 is the engine's, such as
+// DuckDB running out of memory, and the page may not be the one asking).
 func (s *server) query(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeQueryError(w, http.StatusBadRequest, map[string]any{"error": "bad query: " + err.Error()}, body)
+		return
+	}
+	ew := &errorHolder{ResponseWriter: w}
+	s.runQuery(ew, r, body)
+	if ew.code < 400 {
+		return
+	}
+	m := map[string]any{}
+	if json.Unmarshal(ew.buf.Bytes(), &m) != nil {
+		m = map[string]any{"error": strings.TrimSpace(ew.buf.String())}
+	}
+	writeQueryError(w, ew.code, m, body)
+	if ew.code >= 500 && s.o.Logf != nil {
+		s.o.Logf("POST /api/query: %d %v; query: %s", ew.code, m["error"], body)
+	}
+}
+
+// writeQueryError writes m, an /api/query error, with the request body as
+// "query": as JSON when it is JSON, else as text.
+func writeQueryError(w http.ResponseWriter, code int, m map[string]any, body []byte) {
+	if json.Valid(body) {
+		m["query"] = json.RawMessage(body)
+	} else {
+		m["query"] = string(body)
+	}
+	writeJSON(w, code, m)
+}
+
+// errorHolder passes a success through and holds back an error response
+// (status 400 or more) for its caller to rewrite.
+type errorHolder struct {
+	http.ResponseWriter
+	code int
+	buf  bytes.Buffer
+}
+
+func (h *errorHolder) WriteHeader(code int) {
+	if code >= 400 {
+		h.code = code
+		return
+	}
+	h.ResponseWriter.WriteHeader(code)
+}
+
+func (h *errorHolder) Write(b []byte) (int, error) {
+	if h.code >= 400 {
+		return h.buf.Write(b)
+	}
+	return h.ResponseWriter.Write(b)
+}
+
+func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 	var q query.Query
-	if err := decode(r, &q); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&q); err != nil {
 		msg := "bad query: " + err.Error()
 		if strings.HasPrefix(err.Error(), "focus: ") {
 			msg = focusError(err)

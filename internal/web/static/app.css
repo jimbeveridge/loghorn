@@ -156,7 +156,7 @@ body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; padding:
 select, input, button { font: inherit; color: var(--fg); background: var(--input-bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
 button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
-.banner { margin: 8px 0; padding: 8px 10px; border-radius: 4px; color: var(--err-fg); background: var(--err-bg); white-space: pre-wrap; }
+.banner { margin: 8px 0; padding: 8px 10px; border-radius: 4px; color: var(--err-fg); background: var(--err-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .focus-banner { margin: 8px 0; padding: 6px 10px; border-radius: 4px; color: var(--bad-fg); background: var(--bad-bg); font-size: 12.5px; }
 .focus-banner code { font-size: 12px; word-break: break-all; }
 .empty { color: var(--fg); font-weight: bold; padding: 24px 0; }
