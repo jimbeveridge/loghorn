@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
@@ -16,8 +17,8 @@ import (
 const hereUsage = `Usage: loghorn here [-json]
 
 Show the focus that 'loghorn ui' and 'loghorn query' use in this directory:
-the git checkout, which of serve's workspaces it matches, the other
-workspaces of the repo, and the page's URL. -json prints the same as one
+the git checkout, its app, environment and worktree, how it matched, the
+other worktrees of the app in that environment, and the page's URL. -json prints the same as one
 JSON object. Exits 1 when serve isn't running; it never starts serve.
 `
 
@@ -79,15 +80,15 @@ func runHere(asJSON bool, env cliEnv, cwd string) int {
 		}
 	}
 	if asJSON {
-		return hereJSON(env, sess, g, inGit, l, u)
+		return hereJSON(env, g, inGit, l, u)
 	}
-	hereText(env, sess, g, inGit, l, cands, u, time.Now())
+	hereText(env, g, inGit, l, cands, u, time.Now())
 	return 0
 }
 
-func hereJSON(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, u string) int {
+func hereJSON(env cliEnv, g gitInfo, inGit bool, l located, u string) int {
 	out := map[string]any{
-		"git": nil, "host": nilIfEmpty(sess.Host), "match": map[string]any{"step": nil, "app": nil},
+		"git": nil, "app": nil, "env": nil, "match": map[string]any{"step": nil, "app": nil},
 		"focus": nil, "others": []json.RawMessage{}, "url": u,
 	}
 	if inGit {
@@ -96,6 +97,8 @@ func hereJSON(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, u
 		}
 		out["match"] = map[string]any{"step": l.Step, "app": l.App}
 		out["focus"] = l.Focus
+		out["app"] = l.App
+		out["env"] = l.Focus.Constraints[query.FacetEnv]
 		if l.Candidates != nil {
 			out["others"] = l.Candidates
 		}
@@ -116,7 +119,7 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, cands []hereCandidate, u string, now time.Time) {
+func hereText(env cliEnv, g gitInfo, inGit bool, l located, cands []hereCandidate, u string, now time.Time) {
 	w := env.stdout
 	line := func(label, format string, a ...any) {
 		fmt.Fprintf(w, "%-9s%s\n", label, fmt.Sprintf(format, a...))
@@ -142,16 +145,19 @@ func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, c
 		line("", "branch %s", branch)
 		line("", "commit %s (HEAD)", short(g.Commit))
 	}
-	if sess.Host != "" {
-		line("host", "%s (serve's)", sess.Host)
-	}
 	if !inGit {
 		line("focus", "default: most recently active workspace")
 		line("url", "%s", u)
 		return
 	}
-	line("match", "%s  →  app %s", stepWords(l, g), l.App)
-	line("focus", "%s", l.Focus.String())
+	line("app", "%s", l.App)
+	line("env", "%s", ptrOr(l.Focus.Constraints[query.FacetEnv], "(any)"))
+	if b := l.Focus.Constraints[query.FacetBranch]; b != nil && *b != "" {
+		line("worktree", "%s · %s", *b, repoName(l.Focus.Constraints[query.FacetRepo]))
+	} else {
+		line("worktree", "(no worktree)")
+	}
+	line("match", "%s", stepWords(l, g))
 	for _, c := range cands {
 		line("others", "%s · %s (active %s ago)", ptrOr(c.Branch, "(no branch)"), repoName(c.Repo), ago(now.Sub(c.Last)))
 	}

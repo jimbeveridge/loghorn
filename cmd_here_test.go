@@ -27,6 +27,7 @@ func withCands(f *fakeServe) {
 func TestHereText(t *testing.T) {
 	f := newFakeServe(t)
 	f.step = "repo+branch"
+	f.env = "dev/app"
 	withCands(f)
 	dir := namedRepo(t, "shop", "fix-bids")
 	code, out, errs := hereRunCmd(t, f.path, dir, false)
@@ -39,22 +40,23 @@ func TestHereText(t *testing.T) {
 			prefixes = append(prefixes, strings.Fields(ln)[0])
 		}
 	}
-	want := []string{"git", "host", "match", "focus", "others", "url"}
+	want := []string{"git", "app", "env", "worktree", "match", "others", "url"}
 	if strings.Join(prefixes, ",") != strings.Join(want, ",") {
 		t.Errorf("lines %v, want %v\n%s", prefixes, want, out)
 	}
 	for _, s := range []string{
-		"match    repo + branch  →  app shop\n",
-		"host     laptop (serve's)\n",
+		"app      shop\n",
+		"env      dev/app\n",
+		"match    repo + branch\n",
 		"others   main · shop (active 5m ago)\n",
-		"url      http://127.0.0.1:4380/?app=shop&branch=fix-bids\n",
+		"url      http://127.0.0.1:4380/?app=shop&env=dev%2Fapp&branch=fix-bids\n",
 		"         branch fix-bids\n",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("missing %q in\n%s", s, out)
 		}
 	}
-	if strings.Contains(out, "this run") || strings.Contains(out, "runs") {
+	if strings.Contains(out, "host") || strings.Contains(out, "this run") || strings.Contains(out, "runs") {
 		t.Errorf("a run line is listed:\n%s", out)
 	}
 }
@@ -72,7 +74,7 @@ func TestHereJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, k := range []string{"git", "host", "match", "focus", "others", "url"} {
+	for _, k := range []string{"git", "app", "env", "match", "focus", "others", "url"} {
 		if _, ok := got[k]; !ok {
 			t.Errorf("key %q missing:\n%s", k, out)
 		}
@@ -94,12 +96,65 @@ func TestHereJSON(t *testing.T) {
 	}
 }
 
+// TestHereTextShowsEnvAndWorktree: a located focus {env, repo, branch} prints
+// its environment and worktree, and no host or run line.
+func TestHereTextShowsEnvAndWorktree(t *testing.T) {
+	f := newFakeServe(t)
+	f.step = "repo+branch"
+	f.env = "dev/app"
+	dir := namedRepo(t, "shop", "main")
+	gitIn(t, dir, "remote", "add", "origin", "https://example.com/acme/shop.git")
+	_, out, _ := hereRunCmd(t, f.path, dir, false)
+	for _, s := range []string{"env      dev/app\n", "worktree main · shop\n"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("missing %q in\n%s", s, out)
+		}
+	}
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.HasPrefix(ln, "host") || strings.HasPrefix(ln, "this run") {
+			t.Errorf("unexpected line %q", ln)
+		}
+	}
+}
+
+// TestHereNoWorktree: a focus with no branch says so.
+func TestHereNoWorktree(t *testing.T) {
+	f := newFakeServe(t)
+	f.env = "dev/app"
+	dir := namedRepo(t, "shop", "main")
+	gitIn(t, dir, "checkout", "-q", "--detach")
+	_, out, _ := hereRunCmd(t, f.path, dir, false)
+	if !strings.Contains(out, "worktree (no worktree)\n") {
+		t.Errorf("no worktree line in\n%s", out)
+	}
+}
+
+// TestHereJSONNoRunsOrHost: -json has app and env, and no host or thisRun.
+func TestHereJSONNoRunsOrHost(t *testing.T) {
+	f := newFakeServe(t)
+	f.env = "dev/app"
+	dir := namedRepo(t, "shop", "main")
+	_, out, _ := hereRunCmd(t, f.path, dir, true)
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if string(got["app"]) != `"shop"` || string(got["env"]) != `"dev/app"` {
+		t.Errorf("app %s env %s", got["app"], got["env"])
+	}
+	for _, k := range []string{"host", "thisRun"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("%q is still listed:\n%s", k, out)
+		}
+	}
+}
+
 func TestHereNothingYet(t *testing.T) {
 	f := newFakeServe(t)
 	f.step = "none"
 	dir := namedRepo(t, "shop", "fix-bids")
 	_, out, _ := hereRunCmd(t, f.path, dir, false)
-	if want := "match    nothing from fix-bids yet  →  app shop\n"; !strings.Contains(out, want) {
+	if want := "match    nothing from fix-bids yet\n"; !strings.Contains(out, want) {
 		t.Errorf("missing %q in\n%s", want, out)
 	}
 }

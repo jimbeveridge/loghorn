@@ -141,6 +141,7 @@ type fakeServe struct {
 	// step, when set, replaces locate's "branch"; cands are its candidates.
 	step  string
 	cands []any
+	env   string // the located focus's environment ("" for none)
 }
 
 func newFakeServe(t *testing.T) *fakeServe {
@@ -163,6 +164,12 @@ func newFakeServe(t *testing.T) *fakeServe {
 		// As serve's: a worktree focus (no host, no commit).
 		focus := map[string]any{}
 		u := "/?app=" + url.QueryEscape(q.Get("app"))
+		f.mu.Lock()
+		if f.env != "" {
+			focus["env"] = f.env
+			u += "&env=" + url.QueryEscape(f.env)
+		}
+		f.mu.Unlock()
 		for _, k := range []string{"repo", "branch"} {
 			if q.Has(k) {
 				focus[k] = q.Get(k)
@@ -257,7 +264,7 @@ func TestRepoFocusBranch(t *testing.T) {
 		t.Fatalf("locate requests: %v", got)
 	}
 	q := got[0]
-	if q.Get("repo") != "https://example.com/acme/shop.git" || q.Get("branch") != "fix-bids" || q.Get("host") != "laptop" || q.Get("app") != "shop" || q.Has("commit") {
+	if q.Get("repo") != "https://example.com/acme/shop.git" || q.Get("branch") != "fix-bids" || q.Has("host") || q.Get("app") != "shop" || q.Has("commit") {
 		t.Errorf("locate query %v", q)
 	}
 	if l.App != "shop" || l.Focus.App != "shop" || l.Step != "branch" || !strings.Contains(l.URL, "branch=fix-bids") {

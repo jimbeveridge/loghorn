@@ -16,8 +16,8 @@ const uiUsage = `Usage: loghorn ui [-print]
 Open the running serve's web explorer in your default browser. -print only
 prints its URL. Exits 1 when serve isn't running; it never starts serve.
 
-Inside a git repo it opens the page on that checkout: its app, this machine,
-this worktree, all runs. Before the checkout has sent anything it opens the
+Inside a git repo it opens the page on that checkout: its app, its environment,
+this worktree. Before the checkout has sent anything it opens the
 app its records will most likely reach; one that sends under a new name (a
 new worktree's first run) needs ui again once its records arrive.
 `

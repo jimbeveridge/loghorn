@@ -66,3 +66,16 @@ func nonGitDir(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
 }
+
+// TestUIHelp: ui's help names the app, the environment and the worktree, and
+// no machine or runs.
+func TestUIHelp(t *testing.T) {
+	if !strings.Contains(uiUsage, "its app, its environment,\nthis worktree.") {
+		t.Errorf("ui help:\n%s", uiUsage)
+	}
+	for _, bad := range []string{"this machine", "all runs"} {
+		if strings.Contains(uiUsage, bad) {
+			t.Errorf("ui help still says %q", bad)
+		}
+	}
+}

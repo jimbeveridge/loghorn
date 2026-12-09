@@ -31,7 +31,8 @@ Print the data of the web view a page URL names, as TSV (default), CSV,
 Markdown, JSON, JSON lines, YAML or TOON, or its DuckDB SQL with -to-sql. The
 URL is a loghorn page URL (http://127.0.0.1:PORT/?q=…), a host-less /?q=…
 for the running serve, or @file / @- to read it from a file or stdin. Inside
-a git checkout, a URL with no focus reads the checkout's workspace.
+a git checkout, a URL with no focus reads the checkout's worktree in its
+environment.
 
 With -sql, run one read-only DuckDB query over the running serve's records
 (tables logs and spans) and print its rows. At most 1000 rows (-limit), each

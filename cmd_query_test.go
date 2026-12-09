@@ -500,3 +500,18 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 		t.Errorf("no cwd: exit %d, request %s", r.code, f.queryBody())
 	}
 }
+
+// TestQueryFocusFlagHelp: the help names env= for -focus and no run=.
+func TestQueryFocusFlagHelp(t *testing.T) {
+	var out, errb bytes.Buffer
+	cmdQuery([]string{"-h"}, cliEnv{stdout: &out, stderr: &errb})
+	help := out.String() + errb.String()
+	for _, want := range []string{"env=", "worktree in its\nenvironment"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("query help lacks %q:\n%s", want, help)
+		}
+	}
+	if strings.Contains(help, "run=") {
+		t.Errorf("query help mentions run=:\n%s", help)
+	}
+}

@@ -123,7 +123,7 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, runs, favorites, incident, or all of them.
+topic: sql, focus, favorites, incident, or all of them.
 ```
 <!-- /loghorn help -->
 
@@ -411,42 +411,41 @@ LOGHORN_SOCKET=/tmp/loghorn-b.sock loghorn run -- make test
 Earlier versions wrote `.loghorn/` in each project; those files are left where they
 are, and `loghorn open` reads them.
 
-### Workspaces and runs
+### Environments and worktrees
 
-The page, `ui` and `query` show one workspace at a time. A **workspace** is one
-checkout of an app: a host, a repo and a branch. The page's header shows the focus as
-a path after the title, `<app> › <workspace> › <run>`, and each segment picks its
-part. The run segment picks which runs of the app to read: all runs (the default; the
-time range does the narrowing), This run (the latest run of each service, and any run
-overlapping it, shown with its start: "This run · since 18:39"), or one run or commit;
-✕ beside a picked run goes back to all runs. The **environment** box after the path
-picks which records to read, in Spans, Logs and Runs alike: `dev/test` is the records
-with a `test.*` attribute (such as `test.case.name`, or `otel.resource.test.*`),
-`dev/app` (the default when the app has any) every other record, and All environments
-both. A process with records of each kind is in both. A test process's run is its
-test run when it names one: the first of `cicd.pipeline.run.id`, `test.run.id`,
-`test.run_id` and `loghorn.run.id` it carries, so every process of one
-`go test ./...` is one run, `test:<id>`. The environment is part of the focus
-(`env=dev/test` in the URL, `-focus env=dev/test` for `query`; `env=*` for every
-environment).
-Together they make the **focus**. The first time the page opens it picks the most
-recently active workspace; after that it remembers each app's focus.
+The page, `ui` and `query` show one focus at a time: an **app**, an **environment**
+and, within it, a **worktree** (one checkout's repo and branch). The page's header
+shows the focus as a path after the title, `<app> › <environment> › <worktree>`, and
+each box picks its part. The environment box picks which records to read, in Spans
+and Logs alike: `dev/test` is the records with a `test.*` attribute (such as
+`test.case.name`, or `otel.resource.test.*`), `dev/app` (the default when the app has
+any) every other record, and All environments both. A process with records of each
+kind is in both. The worktree box lists the worktrees that sent records in the
+environment (empty under All environments); the From box's "since this checkout
+began" reads the chosen worktree's records from its first one. Narrow to one process
+or one `loghorn run` with a filter on `"service.instance.id"` or `"loghorn.run.id"`.
+The focus is in the URL (`env=dev/test&repo=…&branch=main`) and in `-focus` for
+`query` (`-focus env=dev/test,branch=main`; `env=*` for every environment). The first
+time the page opens it picks the most recently active worktree; after that it
+remembers each app's focus. Old links with `run`, `at`, `host`, `service` or `commit`
+open without those keys.
 
-`loghorn run` stamps the command's records with this machine, the checkout's repo URL,
-branch and commit. An app that exports OpenTelemetry on its own, without `run`, can
-send the same identity:
+`loghorn run` stamps the command's records with the checkout's repo URL, branch and
+commit. An app that exports OpenTelemetry on its own, without `run`, can send the same
+identity:
 
 ```
 OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vcs.ref.head.name=$(git branch --show-current)
 ```
 
 `loghorn ui` and `loghorn query`, run inside a git checkout, open on that checkout's
-workspace; `query` names it on stderr, and `-focus run=all` reads every workspace
-instead. Before the checkout has sent anything, `ui` opens the app its records will
-most likely reach; an app that sends under a new name (a new worktree's first
-`loghorn run`) needs `loghorn ui` again once its records arrive. `loghorn here` shows what they will use: the git checkout, which of
-`serve`'s workspaces it matches, the runs This run picks, the repo's other active
-workspaces and the page's URL. `loghorn here -json` prints the same as JSON.
+worktree in its environment; `query` names it on stderr, and `-focus env=*` reads every
+environment instead. Before the checkout has sent anything, `ui` opens the app its
+records will most likely reach; an app that sends under a new name (a new worktree's
+first `loghorn run`) needs `loghorn ui` again once its records arrive. `loghorn here`
+shows what they will use: the git checkout, its app, environment and worktree, how it
+matched, the app's other worktrees in that environment and the page's URL. `loghorn
+here -json` prints the same as JSON.
 
 An app that names its own runs (a deploy id, a test run id) can say which attribute does, in
 `~/.config/loghorn/services/<app>/runs.toml` (under `$XDG_CONFIG_HOME` when that
@@ -602,7 +601,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
 ### Commands and flags
 
 `loghorn help <command>` lists a command's flags, and `loghorn help <topic>` (sql,
-runs, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and
+focus, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and
 every topic. Help prints on stdout. Flags take one dash or two.
 
 | Command | Flags |
