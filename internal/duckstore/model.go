@@ -112,8 +112,7 @@ func ModelTableName(source string) string {
 	return "logs"
 }
 
-// runKeySQL is the key of an _instances row's run, as
-// query.InstanceRow.RunKey computes it: "run:" and its run attribute's
+// runKeySQL is the key of an _instances row's run: "run:" and its run attribute's
 // value when it has one, else "test:" and its test run when it is a test
 // row with one, else its own key.
 const runKeySQL = `CASE WHEN run_value IS NOT NULL THEN 'run:' || run_value WHEN test AND test_run IS NOT NULL THEN 'test:' || test_run ELSE key END`

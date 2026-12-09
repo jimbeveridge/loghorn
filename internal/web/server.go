@@ -132,7 +132,6 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/trace", s.trace)
 	mux.HandleFunc("GET /api/aggregate", s.aggregate)
 	mux.HandleFunc("GET /api/focus/facets", s.focusFacets)
-	mux.HandleFunc("GET /api/focus/runs", s.focusRuns)
 	mux.HandleFunc("GET /api/focus/locate", s.focusLocate)
 	mux.HandleFunc("GET /api/favorites", s.listFavorites)
 	mux.HandleFunc("POST /api/favorites", s.createFavorite)
@@ -644,7 +643,7 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 			f.App = q.App
 			q.Focus = &f
 		case q.App != allApps:
-			q.Focus = &query.Focus{App: q.App, Run: query.RunAll}
+			q.Focus = &query.Focus{App: q.App}
 		}
 	} else if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1035,7 +1034,7 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case src == record.SourceRuns:
 			// Runs take only the env of the focus sent (none: every run).
-			f := query.Focus{App: app, Run: query.RunAll}
+			f := query.Focus{App: app}
 			if focus != nil {
 				f = focus.OnlyEnv()
 				f.App = app
@@ -1044,9 +1043,8 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 				eff, key = &f, "env="+f.Env()
 			}
 		case page != nil:
-			// Favorites have no rule yet: the zero rule follows the page.
-			f := query.FocusRule{}.Apply(*page)
-			eff, key = &f, f.Key()
+			// Favorites follow the page's focus.
+			eff, key = page, page.Key()
 		}
 		g := byKey[key]
 		if g == nil {

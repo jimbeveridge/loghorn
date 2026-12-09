@@ -49,7 +49,7 @@ func cmdQuery(args []string, env cliEnv) int {
 	fs.StringVar(&o.format, "format", "", "output format: csv, tsv, md, json, jsonl, yaml, toon or sql (default tsv, or -o's extension)")
 	fs.IntVar(&o.limit, "limit", 0, "rows: overrides the URL's limit (samples) or top (table, graph)")
 	fs.BoolVar(&o.toSQL, "to-sql", false, "print the DuckDB SQL of the URL's query instead of its data")
-	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. env=dev/test,branch=main,run=this (wins over the URL's own focus)")
+	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. env=dev/test,branch=main (wins over the URL's own focus)")
 	fs.StringVar(&o.sql, "sql", "", "run this read-only DuckDB query (or @file, @-) over serve's records instead of a URL")
 	fs.IntVar(&o.maxCell, "max-cell", web.DefaultSQLMaxCell, "-sql: cut each value to this many bytes (0: whole; default none with -o)")
 	fs.DurationVar(&o.timeout, "timeout", store.SQLTimeout, fmt.Sprintf("-sql: stop the query after this long (at most %v; a long query holds up archiving and the page)", store.MaxSQLTimeout))
@@ -242,7 +242,7 @@ func runQuery(o opts, env queryEnv) int {
 		case inGit && (q.App == "" || q.App == l.App):
 			q.App = l.App
 			q.Focus = &l.Focus
-			fmt.Fprintf(env.stderr, "loghorn: focus %s (this checkout; -focus run=all for every workspace)\n", l.Focus)
+			fmt.Fprintf(env.stderr, "loghorn: focus %s (this checkout)\n", l.Focus)
 		}
 	}
 	body, err := json.Marshal(q)

@@ -54,12 +54,13 @@ func runsFields(pt ...any) []schema.Field {
 }
 
 // runsSelect is the body of loghorn.runs: one row per app, run, lane and
-// environment (the run's instance, pid and launch rows grouped by
-// query.LaneFacets, NULL a value of its own, and by env_key), as query.Lanes lists runs. A run whose rows lie
+// environment (the run's instance, pid and launch rows grouped by host,
+// repo, branch and service, NULL a value of its own, and by env_key). A
+// run whose rows lie
 // in several lanes (a run attribute shared by several services) has a row
 // in each, with that lane's bounds and counts. commit is the run's, over
 // all its lanes: of its rows with a commit, the one with the lowest
-// first_id (as query.pickThis). pid is the lane's pid when every row with
+// first_id. pid is the lane's pid when every row with
 // one agrees, else NULL. is_test is true when any of the lane's rows is a
 // test row (_instances.test). test_run is the lane's test run id (of its
 // rows with one, the lowest first_id's), test or not, and test_run_key

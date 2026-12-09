@@ -43,8 +43,7 @@ func envRecs(base time.Time) []record.Record {
 
 // TestQueryFocusEnvSplitProcess: a process whose records split shows only
 // its test records under dev/test, only the others under dev/app, and both
-// with no env; a test run selects its processes; runs and facet values
-// follow the env.
+// with no env; facet values follow the env.
 func TestQueryFocusEnvSplitProcess(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
@@ -55,34 +54,18 @@ func TestQueryFocusEnvSplitProcess(t *testing.T) {
 		t.Errorf("no env = %v; want %v", got, ids)
 	}
 	for _, c := range []struct {
-		env, run string
-		want     []int
+		env  string
+		want []int
 	}{
-		{record.EnvDevApp, "", ids[:1]},
-		{record.EnvDevTest, "", ids[1:]},
-		{record.EnvDevTest, "I1", ids[1:2]},
-		{record.EnvDevApp, "I1", ids[:1]},
-		{record.EnvDevTest, "test:T1", ids[2:]},
+		{record.EnvDevApp, ids[:1]},
+		{record.EnvDevTest, ids[1:]},
 	} {
 		ef := envFocus(f, c.env)
-		if c.run != "" {
-			ef.Run = c.run
-		}
 		if got := rowSeqs(focusQuery(t, s, "shop", &ef)); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("env %s run %q = %v; want %v", c.env, c.run, got, c.want)
+			t.Errorf("env %s = %v; want %v", c.env, got, c.want)
 		}
 	}
-	lanes, err := s.Runs(ctx, query.Focus{App: "shop", Run: query.RunAll})
-	runs := map[string]query.Run{}
-	for _, l := range lanes {
-		for _, r := range l.Runs {
-			runs[r.Key] = r
-		}
-	}
-	if err != nil || len(runs) != 2 || runs["I1"].Instances != 1 || runs["I1"].N != 2 || runs["test:T1"].Instances != 2 {
-		t.Errorf("all envs runs %+v, %v; want I1 (one instance, 2 records) and test:T1 (2 instances)", runs, err)
-	}
-	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop", Run: query.RunAll}, record.EnvDevApp), []query.Facet{query.FacetService})
+	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop"}, record.EnvDevApp), []query.Facet{query.FacetService})
 	if err != nil || len(vals[query.FacetService]) != 1 || vals[query.FacetService][0].N != 1 {
 		t.Errorf("dev/app service values %+v, %v", vals, err)
 	}
@@ -96,7 +79,7 @@ func TestRunsEnvScope(t *testing.T) {
 	defer s.Close()
 	addAll(s, envRecs(focusBase()))
 	sch, _ := s.Schema("shop", record.SourceRuns)
-	devTest := envFocus(query.Focus{Run: query.RunThis, Constraints: map[query.Facet]*string{query.FacetBranch: sp("other")}}, record.EnvDevTest)
+	devTest := envFocus(query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("other")}}, record.EnvDevTest)
 	devApp := envFocus(query.Focus{}, record.EnvDevApp)
 	for _, c := range []struct {
 		focus *query.Focus
@@ -104,7 +87,7 @@ func TestRunsEnvScope(t *testing.T) {
 	}{
 		{&devTest, []string{"test:T1", "I1"}},
 		{&devApp, []string{"I1"}},
-		{&query.Focus{Run: query.RunThis}, []string{"test:T1", "I1", "I1"}},
+		{&query.Focus{}, []string{"test:T1", "I1", "I1"}},
 		{nil, []string{"test:T1", "I1", "I1"}},
 	} {
 		q := query.Query{Range: query.Range{From: "all"}, Columns: []string{"key", "env_key"}, Focus: c.focus}

@@ -380,13 +380,13 @@ func TestFavoritesFocusParam(t *testing.T) {
 		}
 		return *l.Count
 	}
-	if n := server(""); n != 2 { // the default focus: main's This run (I1)
+	if n := server(""); n != 2 { // the default focus: main
 		t.Errorf("no focus: %d; want 2", n)
 	}
-	if n := server("&focus=" + url.QueryEscape(`{"run":"all"}`)); n != 3 {
-		t.Errorf("run all: %d; want 3", n)
+	if n := server("&focus=" + url.QueryEscape(`{}`)); n != 3 {
+		t.Errorf("empty focus: %d; want 3", n)
 	}
-	if n := server("&focus=" + url.QueryEscape(`{"branch":"fix-bids","run":"all"}`)); n != 1 {
+	if n := server("&focus=" + url.QueryEscape(`{"branch":"fix-bids"}`)); n != 1 {
 		t.Errorf("fix-bids: %d; want 1", n)
 	}
 	code, b := f.do(t, http.MethodGet, "/api/favorites?app=shop-api&source=otel&focus=%7Bbad", "", "")
@@ -413,7 +413,7 @@ func TestFavoritesCountedInFocus(t *testing.T) {
 	if n := count(""); n != 3 { // main, all runs: I0 and I1
 		t.Errorf("default focus: %d; want 3", n)
 	}
-	if n := count("&focus=" + url.QueryEscape(`{"branch":"main","run":"all"}`)); n != 3 {
+	if n := count("&focus=" + url.QueryEscape(`{"branch":"main"}`)); n != 3 {
 		t.Errorf("main, all runs: %d; want 3", n)
 	}
 	if n := count("&focus=" + url.QueryEscape(`{"branch":"fix-bids"}`)); n != 1 {

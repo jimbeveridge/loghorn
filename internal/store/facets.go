@@ -61,14 +61,14 @@ func active(last, now time.Time) bool {
 }
 
 // FacetValues lists, for each of facets, its values among the index rows
-// of f's app that match f's constraints (as of f.At), latest activity first.
+// of f's app that match f's constraints, latest activity first.
 // One GROUP BY GROUPING SETS statement.
 func (s *Store) FacetValues(ctx context.Context, f query.Focus, facets []query.Facet) (map[query.Facet][]FacetValue, error) {
 	if err := checkFacets(facets); err != nil {
 		return nil, err
 	}
 	now := s.now()
-	where, args := focusWhere(f, asOf(f, now))
+	where, args := focusWhere(f)
 	cols := make([]string, len(facets))
 	sets := make([]string, len(facets))
 	grp := make([]string, len(facets))
@@ -150,14 +150,14 @@ func laterFirst(a, b time.Time, av, bv []*string) bool {
 }
 
 // FacetPairs lists the combinations of facets' values among the index rows
-// of f's app that match f's constraints (as of f.At), latest activity first:
+// of f's app that match f's constraints, latest activity first:
 // one GROUP BY.
 func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Facet) ([]FacetPair, error) {
 	if err := checkFacets(facets); err != nil {
 		return nil, err
 	}
 	now := s.now()
-	where, args := focusWhere(f, asOf(f, now))
+	where, args := focusWhere(f)
 	cols := make([]string, len(facets))
 	for i, fc := range facets {
 		cols[i] = fc.Column()
@@ -213,19 +213,7 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 	return sorted, nil
 }
 
-// Runs is every run of every lane among the index rows f (a single app)
-// matches, as query.Lanes gives them as of now.
-func (s *Store) Runs(ctx context.Context, f query.Focus) ([]query.Lane, error) {
-	now := s.now()
-	defer s.read()()
-	rows, err := focusRows(ctx, s.e, f, now)
-	if err != nil {
-		return nil, err
-	}
-	return query.Lanes(f, rows, now), nil
-}
-
-// DefaultFocus is the workspace preset (all runs) of the index row of app
+// DefaultFocus is the workspace preset of the index row of app
 // with the latest last_time, preferring rows in record.EnvDevApp, with that
 // row's environment: the focus of a request that names none. It is nil
 // when app has no rows.
@@ -310,8 +298,8 @@ func eq(p *string, s string) bool { return p != nil && *p == s }
 // belongs to the checkout (relatedApp): an unrelated identity-less app on
 // the machine is not this checkout's. Within a step it prefers r.Host,
 // then the latest activity. The branch steps focus on the matched
-// workspace (host, repo, branch) with all runs; the commit steps on {host,
-// repo, commit} with run all. With no match the step is "none": the app
+// workspace (host, repo, branch); the commit steps on {host, repo,
+// commit}. With no match the step is "none": the app
 // the checkout's records will most likely reach (noneApp) and r's own
 // values. Every step's focus takes an environment (locEnv): the matched
 // workspace's (for none, the app's), none when the app has no rows.
@@ -367,7 +355,7 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 		}
 		res := LocateResult{Step: st.name, App: best.app}
 		if st.name == StepRepoCommit || st.name == StepCommit {
-			res.Focus = query.Focus{App: best.app, Run: query.RunAll, Constraints: map[query.Facet]*string{
+			res.Focus = query.Focus{App: best.app, Constraints: map[query.Facet]*string{
 				query.FacetHost: best.host, query.FacetRepo: best.repo, query.FacetCommit: best.commit}}
 		} else {
 			res.Focus = query.WorkspaceFocus(best.app, best.host, best.repo, best.branch)
@@ -381,7 +369,7 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 	}
 	app := noneApp(all, r)
 	res := LocateResult{Step: StepNone, App: app}
-	f := query.Focus{App: app, Run: query.RunAll, Constraints: map[query.Facet]*string{}}
+	f := query.Focus{App: app, Constraints: map[query.Facet]*string{}}
 	set := func(fc query.Facet, v string) {
 		if v != "" {
 			f.Constraints[fc] = &v

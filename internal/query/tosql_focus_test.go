@@ -27,13 +27,13 @@ func TestToSQLFocus(t *testing.T) {
 	if strings.Contains(plain, "-- focus:") || strings.Contains(plain, "BETWEEN") {
 		t.Fatalf("no focus, but:\n%s", plain)
 	}
-	f := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}, Run: RunAll}
+	f := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}}
 	res := Resolve(f, focusInstanceRows(), hm(11, 0))
 	got, err := ToSQL(q, duckLogSchema, &Result{Resolved: res})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "-- focus: host=laptop branch=(none) run=all, resolved " + hm(11, 0).UTC().Format(time.RFC3339) + ": 1 instances, 1 groups\n"
+	want := "-- focus: host=laptop branch=(none), resolved " + hm(11, 0).UTC().Format(time.RFC3339) + ": 1 instances, 1 groups\n"
 	if !strings.Contains(got, want) {
 		t.Fatalf("no comment %q in:\n%s", want, got)
 	}
@@ -52,7 +52,7 @@ func TestToSQLFocusQuoting(t *testing.T) {
 	rows := focusInstanceRows()
 	rows[0].Key = evil
 	rows[0].Host = sp(evil)
-	f := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp(evil)}, Run: RunAll}
+	f := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp(evil)}}
 	res := Resolve(f, rows, hm(11, 0))
 	got, err := ToSQL(Query{App: "shop", Range: Range{From: "all"}}, duckLogSchema, &Result{Resolved: res})
 	if err != nil {
@@ -100,7 +100,7 @@ func schemaField(p string) schema.Field { return schema.Field{Path: p, Type: sch
 // focus comment, not only rows with a service.instance.id.
 func TestFocusNoteCountsPidAndLaunch(t *testing.T) {
 	pid := int64(7)
-	r := &Resolved{Focus: Focus{App: "shop", Run: RunAll}, Now: hm(11, 0), Rows: []InstanceRow{
+	r := &Resolved{Focus: Focus{App: "shop"}, Now: hm(11, 0), Rows: []InstanceRow{
 		{Kind: record.IndexPid, Key: "pid:laptop:shop-api:7:1", App: "shop", PID: &pid},
 		{Kind: record.IndexLaunch, Key: record.LaunchKey("L1", "shop", "shop-api"), App: "shop"},
 		{Kind: record.IndexGroup, Key: "group:x", App: "shop"},

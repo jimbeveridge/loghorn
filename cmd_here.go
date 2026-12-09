@@ -1,13 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -21,8 +17,8 @@ import (
 const hereUsage = `Usage: loghorn here [-json]
 
 Show the focus that 'loghorn ui' and 'loghorn query' use in this directory:
-the git checkout, which of serve's workspaces it matches, This run's runs, the
-other workspaces of the repo, and the page's URL. -json prints the same as one
+the git checkout, which of serve's workspaces it matches, the other
+workspaces of the repo, and the page's URL. -json prints the same as one
 JSON object. Exits 1 when serve isn't running; it never starts serve.
 `
 
@@ -38,15 +34,6 @@ func cmdHere(args []string, env cliEnv) int {
 	}
 	cwd, _ := os.Getwd()
 	return runHere(*asJSON, env, cwd)
-}
-
-// hereRun is one run This run picks, as here -json prints it.
-type hereRun struct {
-	Key     string  `json:"key"`
-	Service *string `json:"service"`
-	Since   string  `json:"since"`
-	Commit  *string `json:"commit"`
-	N       int64   `json:"n"`
 }
 
 // hereCandidate is one of locate's candidates, as the text view reads it.
@@ -82,14 +69,9 @@ func runHere(asJSON bool, env cliEnv, cwd string) int {
 			return 1
 		}
 	}
-	var runs []hereRun
 	var cands []hereCandidate
 	if inGit {
 		u += strings.TrimPrefix(l.URL, "/")
-		runs, err = thisRuns(client, base, l)
-		if err != nil {
-			fmt.Fprintf(env.stderr, "loghorn: can't list the runs: %v\n", err)
-		}
 		for _, raw := range l.Candidates {
 			var c hereCandidate
 			if json.Unmarshal(raw, &c) == nil {
@@ -98,59 +80,16 @@ func runHere(asJSON bool, env cliEnv, cwd string) int {
 		}
 	}
 	if asJSON {
-		return hereJSON(env, sess, g, inGit, l, runs, u)
+		return hereJSON(env, sess, g, inGit, l, u)
 	}
-	hereText(env, sess, g, inGit, l, runs, cands, u, time.Now())
+	hereText(env, sess, g, inGit, l, cands, u, time.Now())
 	return 0
 }
 
-// thisRuns asks serve for the runs This run picks under l's focus.
-func thisRuns(client *http.Client, base string, l located) ([]hereRun, error) {
-	fj, err := json.Marshal(l.Focus)
-	if err != nil {
-		return nil, err
-	}
-	v := url.Values{"app": {l.App}, "focus": {string(fj)}}
-	ctx, cancel := context.WithTimeout(context.Background(), locateTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/focus/runs?"+v.Encode(), nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-		return nil, fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(b)))
-	}
-	var out struct {
-		Lanes []query.Lane `json:"lanes"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil {
-		return nil, err
-	}
-	var runs []hereRun
-	for _, ln := range out.Lanes {
-		for _, r := range ln.Runs {
-			if !r.This {
-				continue
-			}
-			runs = append(runs, hereRun{
-				Key: r.Key, Service: ln.Facets[query.FacetService],
-				Since: r.First.UTC().Format(time.RFC3339), Commit: r.Commit, N: r.N,
-			})
-		}
-	}
-	return runs, nil
-}
-
-func hereJSON(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, runs []hereRun, u string) int {
+func hereJSON(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, u string) int {
 	out := map[string]any{
 		"git": nil, "host": nilIfEmpty(sess.Host), "match": map[string]any{"step": nil, "app": nil},
-		"focus": nil, "thisRun": []hereRun{}, "others": []json.RawMessage{}, "url": u,
+		"focus": nil, "others": []json.RawMessage{}, "url": u,
 	}
 	if inGit {
 		out["git"] = map[string]any{
@@ -158,9 +97,6 @@ func hereJSON(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, r
 		}
 		out["match"] = map[string]any{"step": l.Step, "app": l.App}
 		out["focus"] = l.Focus
-		if runs != nil {
-			out["thisRun"] = runs
-		}
 		if l.Candidates != nil {
 			out["others"] = l.Candidates
 		}
@@ -181,7 +117,7 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, runs []hereRun, cands []hereCandidate, u string, now time.Time) {
+func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, cands []hereCandidate, u string, now time.Time) {
 	w := env.stdout
 	line := func(label, format string, a ...any) {
 		fmt.Fprintf(w, "%-9s%s\n", label, fmt.Sprintf(format, a...))
@@ -211,7 +147,7 @@ func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, r
 		line("host", "%s (serve's)", sess.Host)
 	}
 	if !inGit {
-		line("focus", "default: most recently active workspace, all runs")
+		line("focus", "default: most recently active workspace")
 		line("url", "%s", u)
 		return
 	}
@@ -221,15 +157,6 @@ func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, r
 	}
 	line("match", "%s  →  app %s, host %s", stepWords(l, g), l.App, host)
 	line("focus", "%s", l.Focus.String())
-	for _, r := range runs {
-		name := ptrOr(r.Service, "(no service)")
-		since, _ := time.Parse(time.RFC3339, r.Since)
-		commit := "-"
-		if r.Commit != nil {
-			commit = short(*r.Commit)
-		}
-		line("this run", "%s  since %s  %s  %d records", name, since.Local().Format("15:04"), commit, r.N)
-	}
 	for _, c := range cands {
 		line("others", "%s @ %s (active %s ago)", ptrOr(c.Branch, "(no branch)"), ptrOr(c.Host, "(no host)"), ago(now.Sub(c.Last)))
 	}

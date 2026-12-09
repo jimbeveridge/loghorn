@@ -458,7 +458,7 @@ func TestFavoriteDropsFocus(t *testing.T) {
 	b := newBook(t)
 	host := "laptop"
 	f := fav("Slow")
-	f.Query.Focus = &query.Focus{Constraints: map[query.Facet]*string{query.FacetHost: &host}, Run: query.RunAll}
+	f.Query.Focus = &query.Focus{Constraints: map[query.Facet]*string{query.FacetHost: &host}}
 	l := mustCreate(t, b, "shop-api", ScopeApp, f)
 	if l.Query.Focus != nil {
 		t.Errorf("Create: Listed.Query.Focus = %+v; want nil", l.Query.Focus)

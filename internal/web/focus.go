@@ -73,7 +73,7 @@ func (s *server) focusFacets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f := query.Focus{App: app, Run: query.RunAll}
+	f := query.Focus{App: app}
 	if fp != nil {
 		f = *fp
 	}
@@ -114,37 +114,6 @@ func (s *server) focusFacets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"facets": out})
-}
-
-// focusRuns answers GET /api/focus/runs?app=&focus=: the runs of the
-// focus's lanes, with This run's marked. With no focus, the app's default.
-func (s *server) focusRuns(w http.ResponseWriter, r *http.Request) {
-	app, ok := focusApp(w, r)
-	if !ok {
-		return
-	}
-	fp, ok := focusParam(w, r, app)
-	if !ok {
-		return
-	}
-	fp, err := s.focusFor(r.Context(), app, fp)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	f := query.Focus{App: app, Run: query.RunAll}
-	if fp != nil {
-		f = *fp
-	}
-	lanes, err := s.o.Store.Runs(r.Context(), f)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if lanes == nil {
-		lanes = []query.Lane{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"lanes": lanes})
 }
 
 // maxLocateParam caps each /api/focus/locate parameter.
@@ -188,18 +157,13 @@ func (s *server) focusLocate(w http.ResponseWriter, r *http.Request) {
 }
 
 // focusURL is the page's host-less URL for app and f: app, then f's facets
-// in query.Facets order (NULL empty), then run and at.
+// in query.Facets order (NULL empty).
 func focusURL(app string, f query.Focus) string {
 	v := f.Values()
 	var b strings.Builder
 	b.WriteString("/?app=" + url.QueryEscape(app))
-	keys := make([]string, 0, len(query.Facets)+2)
 	for _, fc := range query.Facets {
-		keys = append(keys, string(fc))
-	}
-	keys = append(keys, "run", "at")
-	for _, k := range keys {
-		if v.Has(k) {
+		if k := string(fc); v.Has(k) {
 			b.WriteString("&" + k + "=" + url.QueryEscape(v.Get(k)))
 		}
 	}

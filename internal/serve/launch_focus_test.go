@@ -40,7 +40,7 @@ func TestRunLinesJoinedFocus(t *testing.T) {
 			t.Fatal(err)
 		}
 		q := query.Query{Source: record.SourceLog, App: app, Range: query.Range{From: "all"}, Limit: query.MaxLimit,
-			Focus: &query.Focus{App: app, Run: query.RunAll}}
+			Focus: &query.Focus{App: app}}
 		r, err := s.st.Query(ctx, schema.Effective(sch, nil), q, time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -50,7 +50,7 @@ func TestRunLinesJoinedFocus(t *testing.T) {
 			seqs = append(seqs, row.Seq)
 		}
 		if !slices.Contains(seqs, seqOf[line]) {
-			t.Errorf("app %s: focus run=all selects %v, not %s (seq %d)", app, seqs, line, seqOf[line])
+			t.Errorf("app %s: focus selects %v, not %s (seq %d)", app, seqs, line, seqOf[line])
 		}
 		for other, seq := range seqOf {
 			if other != line && slices.Contains(seqs, seq) {

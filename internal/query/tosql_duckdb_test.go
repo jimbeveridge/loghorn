@@ -508,27 +508,14 @@ func TestToSQLFocusDuckDB(t *testing.T) {
 	b := openKeptBackend(t, recs)
 	defer b.Close()
 	rows := instanceRows(t, b.DB())
-	keyOf := func(kind, host string) string {
-		for _, r := range rows {
-			if r.Kind == kind && r.Host != nil && *r.Host == host {
-				return r.Key
-			}
-		}
-		t.Fatalf("no %s row on %q", kind, host)
-		return ""
-	}
 	ws := map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}
 	cases := []struct {
 		name string
 		f    Focus
 	}{
-		{"instance", Focus{Run: "I1"}},
-		{"pid", Focus{Run: keyOf(record.IndexPid, "laptop")}},
-		{"launch", Focus{Run: record.LaunchKey("L1", "shop", "shop-api")}},
-		{"group", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}, Run: RunAll}},
-		{"workspace all", Focus{Constraints: ws, Run: RunAll}},
-		{"workspace this run", Focus{Constraints: ws}},
-		{"nothing", Focus{Constraints: map[Facet]*string{FacetHost: sp("no'where\n-- x")}, Run: RunAll}},
+		{"group", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}}},
+		{"workspace all", Focus{Constraints: ws}},
+		{"nothing", Focus{Constraints: map[Facet]*string{FacetHost: sp("no'where\n-- x")}}},
 	}
 	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
 	for _, c := range cases {

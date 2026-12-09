@@ -39,27 +39,23 @@ func TestHereText(t *testing.T) {
 			prefixes = append(prefixes, strings.Fields(ln)[0])
 		}
 	}
-	// "this run" has a space, so its first word is "this".
-	want := []string{"git", "host", "match", "focus", "this", "this", "others", "url"}
+	want := []string{"git", "host", "match", "focus", "others", "url"}
 	if strings.Join(prefixes, ",") != strings.Join(want, ",") {
 		t.Errorf("lines %v, want %v\n%s", prefixes, want, out)
 	}
 	for _, s := range []string{
 		"match    repo + branch  →  app shop, host laptop\n",
 		"host     laptop (serve's)\n",
-		"this run web  since ",
-		"abcdef1  12 records\n",
-		"this run worker  since ",
 		"others   main @ desktop (active 5m ago)\n",
-		"url      http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids&run=all\n",
+		"url      http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids\n",
 		"         branch fix-bids\n",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("missing %q in\n%s", s, out)
 		}
 	}
-	if strings.Contains(out, "r1") || strings.Contains(out, "1111111") {
-		t.Errorf("a run This run doesn't pick is listed:\n%s", out)
+	if strings.Contains(out, "this run") || strings.Contains(out, "runs") {
+		t.Errorf("a run line is listed:\n%s", out)
 	}
 }
 
@@ -76,19 +72,16 @@ func TestHereJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, k := range []string{"git", "host", "match", "focus", "thisRun", "others", "url"} {
+	for _, k := range []string{"git", "host", "match", "focus", "others", "url"} {
 		if _, ok := got[k]; !ok {
 			t.Errorf("key %q missing:\n%s", k, out)
 		}
 	}
-	var runs []map[string]any
-	if err := json.Unmarshal(got["thisRun"], &runs); err != nil || len(runs) != 2 {
-		t.Fatalf("thisRun = %s (%v)", got["thisRun"], err)
+	if _, ok := got["thisRun"]; ok {
+		t.Errorf("thisRun is still listed:\n%s", out)
 	}
-	for _, k := range []string{"key", "service", "since", "commit", "n"} {
-		if _, ok := runs[0][k]; !ok {
-			t.Errorf("thisRun key %q missing", k)
-		}
+	if strings.Contains(string(got["focus"]), `"run"`) {
+		t.Errorf("focus has a run: %s", got["focus"])
 	}
 	var g map[string]any
 	_ = json.Unmarshal(got["git"], &g)
@@ -115,12 +108,12 @@ func TestHereOutsideRepo(t *testing.T) {
 	f := newFakeServe(t)
 	code, out, _ := hereRunCmd(t, f.path, nonGitDir(t), false)
 	if code != 0 || !strings.Contains(out, "git      not in a git repo\n") ||
-		!strings.Contains(out, "focus    default: most recently active workspace, all runs\n") || len(f.locates()) != 0 {
+		!strings.Contains(out, "focus    default: most recently active workspace\n") || len(f.locates()) != 0 {
 		t.Errorf("exit %d, locates %v, out:\n%s", code, f.locates(), out)
 	}
 	_, out, _ = hereRunCmd(t, f.path, nonGitDir(t), true)
 	var got map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(out), &got); err != nil || string(got["git"]) != "null" || string(got["thisRun"]) != "[]" {
+	if err := json.Unmarshal([]byte(out), &got); err != nil || string(got["git"]) != "null" || got["thisRun"] != nil {
 		t.Errorf("json outside repo: %v\n%s", err, out)
 	}
 }

@@ -229,7 +229,7 @@ func BenchmarkQueryFocus(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if r.Matched != n/40 || r.Focus == nil || r.Focus.Since == nil {
+		if r.Matched != n/40 || r.Focus == nil || r.Focus.Empty {
 			b.Fatalf("matched %d, focus %+v; want %d", r.Matched, r.Focus, n/40)
 		}
 	}

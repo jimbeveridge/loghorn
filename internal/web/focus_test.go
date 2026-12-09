@@ -51,13 +51,9 @@ func TestDefaultFocus(t *testing.T) {
 	if n := matched(t, f, "shop-api", ""); n != 3 {
 		t.Errorf("no focus: %d; want 3", n)
 	}
-	// This run, asked for: I1.
-	if n := matched(t, f, "shop-api", `,"focus":{"host":"laptop","branch":"main","run":"this"}`); n != 2 {
-		t.Errorf("main this run: %d; want 2", n)
-	}
 	// An explicit focus wins.
-	if n := matched(t, f, "shop-api", `,"focus":{"run":"all"}`); n != 5 {
-		t.Errorf("run all: %d; want 5", n)
+	if n := matched(t, f, "shop-api", `,"focus":{}`); n != 5 {
+		t.Errorf("empty focus: %d; want 5", n)
 	}
 	// An app with no records: no default, nothing to narrow.
 	if n := matched(t, f, "nope", ""); n != 0 {
@@ -92,51 +88,27 @@ func TestDefaultFocusNotUnderAll(t *testing.T) {
 	}
 }
 
-func TestRunsEndpoint(t *testing.T) {
+// TestRunsEndpointGone: /api/focus/runs was removed with This run.
+func TestRunsEndpointGone(t *testing.T) {
 	f := newRunsFixture(t)
-	type run struct {
-		Key       string
-		Commit    *string
-		N         int
-		Instances int
-		This      bool
+	if code, b := f.do(t, http.MethodGet, "/api/focus/runs?app=shop-api", "", ""); code != http.StatusNotFound {
+		t.Errorf("/api/focus/runs = %d %s; want 404", code, b)
 	}
-	var got struct {
-		Lanes []struct {
-			Facets map[string]*string
-			Runs   []run
+}
+
+// TestQueryIgnoresRun: a focus that still carries an old run (and at) is
+// read as the same focus without them.
+func TestQueryIgnoresRun(t *testing.T) {
+	f := newRunsFixture(t)
+	for _, c := range []struct{ old, plain string }{
+		{`,"focus":{"host":"laptop","branch":"main","run":"this"}`, `,"focus":{"host":"laptop","branch":"main"}`},
+		{`,"focus":{"branch":"fix-bids","run":"I2","at":"2020-01-01T00:00:00Z"}`, `,"focus":{"branch":"fix-bids"}`},
+		{`,"focus":{"run":"this"}`, `,"focus":{}`},
+	} {
+		got, want := matched(t, f, "shop-api", c.old), matched(t, f, "shop-api", c.plain)
+		if got != want || want == 0 {
+			t.Errorf("%s: matched %d; want %d as %s", c.old, got, want, c.plain)
 		}
-	}
-	f.getJSON(t, "/api/focus/runs?app=shop-api&focus="+url.QueryEscape(`{"host":"laptop","run":"all"}`), &got)
-	if len(got.Lanes) != 2 {
-		t.Fatalf("lanes = %+v", got.Lanes)
-	}
-	for _, l := range got.Lanes {
-		this := 0
-		for _, r := range l.Runs {
-			if r.This {
-				this++
-			}
-		}
-		if this != 1 {
-			t.Errorf("lane %v: %d runs in This run; want 1", l.Facets, this)
-		}
-		if _, ok := l.Facets["repo"]; !ok || l.Facets["repo"] != nil {
-			t.Errorf("lane facets %v: want repo null", l.Facets)
-		}
-	}
-	main := got.Lanes[0]
-	if *main.Facets["branch"] != "main" || len(main.Runs) != 2 || main.Runs[0].Key != "I1" || !main.Runs[0].This || main.Runs[0].N != 2 {
-		t.Errorf("main lane = %+v", main)
-	}
-	// No focus: the default (main), one lane.
-	f.getJSON(t, "/api/focus/runs?app=shop-api", &got)
-	if len(got.Lanes) != 1 {
-		t.Errorf("default lanes = %+v", got.Lanes)
-	}
-	for _, bad := range []string{"app=*", "app=shop-api&focus=%7Bbad"} {
-		code, b := f.do(t, http.MethodGet, "/api/focus/runs?"+bad, "", "")
-		wantError(t, code, 400, b)
 	}
 }
 
@@ -194,11 +166,11 @@ func TestLocateNothing(t *testing.T) {
 	if got.Step != "none" || got.App != "shop-api" {
 		t.Errorf("located %+v", got)
 	}
-	if len(got.Focus) != 5 || *got.Focus["env"] != "dev/app" || *got.Focus["host"] != "laptop" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
-		*got.Focus["branch"] != "new" || *got.Focus["run"] != "all" {
+	if len(got.Focus) != 4 || *got.Focus["env"] != "dev/app" || *got.Focus["host"] != "laptop" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
+		*got.Focus["branch"] != "new" {
 		t.Errorf("focus = %v", got.Focus)
 	}
-	const want = "/?app=shop-api&host=laptop&repo=git%40github.com%3Ame%2Fshop.git&branch=new&env=dev%2Fapp&run=all"
+	const want = "/?app=shop-api&host=laptop&repo=git%40github.com%3Ame%2Fshop.git&branch=new&env=dev%2Fapp"
 	if got.URL != want {
 		t.Errorf("url = %s; want %s", got.URL, want)
 	}
@@ -207,7 +179,7 @@ func TestLocateNothing(t *testing.T) {
 	}
 	// A match: the branch with a NULL repo, which the URL keeps empty.
 	f.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=fix-bids&host=laptop", &got)
-	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&host=laptop&repo=&branch=fix-bids&env=dev%2Fapp&run=all" {
+	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&host=laptop&repo=&branch=fix-bids&env=dev%2Fapp" {
 		t.Errorf("branch: %+v", got)
 	}
 	code, b := f.do(t, http.MethodGet, "/api/focus/locate?branch=x&app=*", "", "")

@@ -34,11 +34,10 @@ func (s *Store) ResolveFocus(ctx context.Context, f query.Focus) (*query.Resolve
 	return resolveFocus(ctx, s.e, f, s.now())
 }
 
-// resolveFocus reads the index rows of f's app that match every constraint
-// and started at or before f's as-of time (or have no time), and resolves f
-// over them.
+// resolveFocus reads the index rows of f's app that match every
+// constraint, and resolves f over them.
 func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Time) (*query.Resolved, error) {
-	rows, err := focusRows(ctx, db, f, now)
+	rows, err := focusRows(ctx, db, f)
 	if err != nil {
 		return nil, err
 	}
@@ -46,10 +45,10 @@ func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Ti
 }
 
 // focusWhere is the WHERE clause (and its arguments) on all_instances that
-// keeps f's app, its constraints (NULL as IS NULL; env is env_key, never
-// NULL) and the rows that started at or before at (or have no time). Values
-// are always bound. It must agree with query's Go matching (Resolve, Lanes).
-func focusWhere(f query.Focus, at time.Time) (string, []any) {
+// keeps f's app and its constraints (NULL as IS NULL; env is env_key, never
+// NULL). Values are always bound. It must agree with query's Go matching
+// (Resolve).
+func focusWhere(f query.Focus) (string, []any) {
 	where := []string{"app_key = ?"}
 	args := []any{f.App}
 	for _, fc := range query.Facets {
@@ -64,22 +63,12 @@ func focusWhere(f query.Focus, at time.Time) (string, []any) {
 		where = append(where, fc.Column()+" = ?")
 		args = append(args, *v)
 	}
-	where = append(where, "(first_time IS NULL OR first_time <= make_timestamp_ns(CAST(? AS BIGINT)))")
-	args = append(args, at.UnixNano())
 	return strings.Join(where, " AND "), args
 }
 
-// asOf is f's as-of time: f.At, else now.
-func asOf(f query.Focus, now time.Time) time.Time {
-	if f.At.IsZero() {
-		return now
-	}
-	return f.At
-}
-
 // focusRows is the index rows focusWhere keeps for f.
-func focusRows(ctx context.Context, db rowQuerier, f query.Focus, now time.Time) ([]query.InstanceRow, error) {
-	where, args := focusWhere(f, asOf(f, now))
+func focusRows(ctx context.Context, db rowQuerier, f query.Focus) ([]query.InstanceRow, error) {
+	where, args := focusWhere(f)
 	rows, err := db.QueryContext(ctx, `SELECT kind, key, app_key, env_key, host, repo, branch, env, service, "commit", pid, run_value, day,
 		first_time, last_time, first_id, last_id, n, coalesce(test, false), test_run FROM `+sessionInstances+` WHERE `+where, args...)
 	if err != nil {

@@ -52,7 +52,7 @@ func TestFavoriteURL(t *testing.T) {
 	l := favorites.Listed{
 		Favorite: favorites.Favorite{ID: "slow", Query: query.Query{
 			Range: query.Range{From: "this-run"},
-			Focus: &query.Focus{App: "shop-api", Run: "r1"},
+			Focus: &query.Focus{App: "shop-api"},
 			Cell:  &query.HeatCell{},
 		}},
 		Scope: favorites.ScopeApp, App: "shop-api",

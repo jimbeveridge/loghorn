@@ -29,16 +29,13 @@ func TestEnvScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFixture(t, p)
-	main := `,"focus":{"host":"laptop","branch":"main","run":"all"%s}`
+	main := `,"focus":{"host":"laptop","branch":"main"%s}`
 	for env, want := range map[string]int{
 		`,"env":"dev/app"`: 1, `,"env":"dev/test"`: 2, `,"tests":"only"`: 2, `,"env":"*"`: 3, ``: 3,
 	} {
 		if n := matched(t, f, "shop-api", strings.Replace(main, "%s", env, 1)); n != want {
 			t.Errorf("focus %s: %d spans; want %d", env, n, want)
 		}
-	}
-	if n := matched(t, f, "shop-api", `,"focus":{"run":"test:T1","env":"dev/test"}`); n != 2 {
-		t.Errorf("run=test:T1: %d spans; want 2", n)
 	}
 	runs := func(env string) []string {
 		t.Helper()

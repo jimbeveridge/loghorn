@@ -100,23 +100,19 @@ func TestQueryFocusWorkspace(t *testing.T) {
 	defer s.Close()
 	base := focusBase()
 	ids := addAll(s, workspaceRecs(base))
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetHost: sp("laptop"), query.FacetBranch: sp("fix-bids")}, Run: query.RunThis}
+	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetHost: sp("laptop"), query.FacetBranch: sp("fix-bids")}}
 	r := focusQuery(t, s, "shop", f)
-	if got := rowSeqs(r); !reflect.DeepEqual(got, ids[6:8]) {
-		t.Errorf("This run = %v; want %v", got, ids[6:8])
+	if got := rowSeqs(r); !reflect.DeepEqual(got, ids[4:8]) {
+		t.Errorf("workspace = %v; want %v", got, ids[4:8])
 	}
-	if r.Focus == nil || r.Focus.Since == nil || !r.Focus.Since.Equal(base.Add(40*time.Minute)) || r.Focus.Empty {
-		t.Errorf("Focus = %+v; want since %v", r.Focus, base.Add(40*time.Minute))
+	if r.Focus == nil || r.Focus.Empty {
+		t.Errorf("Focus = %+v; want not empty", r.Focus)
 	}
 	if r.Resolved == nil || r.Resolved.Focus.App != "shop" {
 		t.Errorf("Resolved = %+v", r.Resolved)
 	}
 	if f.App != "" {
 		t.Errorf("the caller's focus was changed: App %q", f.App)
-	}
-	f.Run = query.RunAll
-	if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, ids[4:8]) {
-		t.Errorf("run all = %v; want %v", got, ids[4:8])
 	}
 	// Without a focus: every record.
 	if r := focusQuery(t, s, "shop", nil); r.Matched != 8 || r.Focus != nil {
@@ -139,18 +135,13 @@ func TestQueryFocusGroups(t *testing.T) {
 	})
 	// Groups of each deployment environment, and of none, are dev/app; the
 	// record with a test key is dev/test.
-	for _, run := range []string{query.RunAll, query.RunThis} {
-		for env, want := range map[string][]int{record.EnvDevApp: ids[:4], record.EnvDevTest: ids[4:]} {
-			f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetEnv: sp(env)}, Run: run}
-			if run == query.RunThis && env == record.EnvDevApp {
-				want = ids[:4] // This run with no instances keeps every group
-			}
-			if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, want) {
-				t.Errorf("run %s env %s: %v; want %v", run, env, got, want)
-			}
+	for env, want := range map[string][]int{record.EnvDevApp: ids[:4], record.EnvDevTest: ids[4:]} {
+		f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetEnv: sp(env)}}
+		if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, want) {
+			t.Errorf("env %s: %v; want %v", env, got, want)
 		}
 	}
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetService: nil}, Run: query.RunAll}
+	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetService: nil}}
 	if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, ids) {
 		t.Errorf("no env: %v; want %v", got, ids)
 	}
@@ -160,7 +151,7 @@ func TestQueryFocusEmpty(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, workspaceRecs(focusBase()))
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}, Run: query.RunAll}
+	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}}
 	r := focusQuery(t, s, "shop", f)
 	if r.Matched != 0 || len(r.Rows) != 0 || r.StreamTotal != 0 || r.Focus == nil || !r.Focus.Empty {
 		t.Errorf("matched %d, rows %d, total %d, focus %+v", r.Matched, len(r.Rows), r.StreamTotal, r.Focus)
@@ -171,7 +162,7 @@ func TestQueryFocusAllApps(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, workspaceRecs(focusBase()))
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}, Run: query.RunAll}
+	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("nope")}}
 	r := focusQuery(t, s, "*", f)
 	if r.Matched != 8 || r.Focus != nil || r.Resolved != nil {
 		t.Errorf("All apps: matched %d, focus %+v", r.Matched, r.Focus)
@@ -193,7 +184,7 @@ func TestQueryFocusManyInstances(t *testing.T) {
 			ws("other", "service.name", "shop-api", "service.instance.id", fmt.Sprintf("O%d", i))...))
 	}
 	addAll(s, recs)
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}, Run: query.RunAll}
+	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}
 	r := focusQuery(t, s, "shop", f)
 	if r.Matched != n || len(r.Rows) != n {
 		t.Errorf("matched %d, rows %d; want %d", r.Matched, len(r.Rows), n)
@@ -239,13 +230,9 @@ func TestCountsFocus(t *testing.T) {
 		return out
 	}
 	stmts = 0
-	f := &query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetBranch: sp("fix-bids")}, Run: query.RunAll}
+	f := &query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetBranch: sp("fix-bids")}}
 	if got := count(f); !reflect.DeepEqual(got, []int{4, 2}) || stmts != 1 {
 		t.Errorf("fix-bids counts = %v in %d statements; want [4 2] in 1", got, stmts)
-	}
-	f.Run = query.RunThis
-	if got := count(f); !reflect.DeepEqual(got, []int{2, 1}) {
-		t.Errorf("fix-bids This run counts = %v; want [2 1]", got)
 	}
 	if got := count(nil); !reflect.DeepEqual(got, []int{8, 4}) {
 		t.Errorf("no focus counts = %v; want [8 4]", got)
@@ -279,7 +266,7 @@ func TestAggregateFocus(t *testing.T) {
 		s.Add(r, time.Time{})
 	}
 	s.Flush()
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}, Run: query.RunAll}
+	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}
 	got, err := s.AggregateRecords("GET /a", "shop", time.Time{}, time.Time{}, f)
 	if err != nil {
 		t.Fatal(err)

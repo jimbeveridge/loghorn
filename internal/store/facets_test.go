@@ -116,20 +116,6 @@ func TestFacetValuesUnconstrained(t *testing.T) {
 	}
 }
 
-func TestStoreRuns(t *testing.T) {
-	s := New(ModeHistorical)
-	defer s.Close()
-	now := time.Now().UTC().Truncate(time.Second)
-	addAll(s, threeWorkspaces(now))
-	lanes, err := s.Runs(context.Background(), query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetHost: sp("laptop")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(lanes) != 2 {
-		t.Fatalf("lanes = %+v", lanes)
-	}
-}
-
 func TestDefaultFocusStore(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
@@ -142,8 +128,8 @@ func TestDefaultFocusStore(t *testing.T) {
 	if err != nil || f == nil {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if got := f.Key(); got != devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main"))).Key() || f.Run != query.RunAll {
-		t.Errorf("default = %s; want main's workspace, all runs", got)
+	if got := f.Key(); got != devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main"))).Key() {
+		t.Errorf("default = %s; want main's workspace", got)
 	}
 	f, err = s.DefaultFocus(context.Background(), "nope")
 	if f != nil || err != nil {
@@ -264,7 +250,7 @@ func TestLocateDetached(t *testing.T) {
 		wsRec("shop", "laptop", shopRepo, "main", "B", now.Add(-time.Minute), record.AttrCommit, "1111111"),
 	})
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: sha, Host: "laptop"})
-	if res.Step != "repo+commit" || res.App != "shop" || res.Focus.Run != query.RunAll ||
+	if res.Step != "repo+commit" || res.App != "shop" ||
 		strOf(res.Focus.Constraints[query.FacetCommit]) != sha || strOf(res.Focus.Constraints[query.FacetHost]) != "laptop" ||
 		strOf(res.Focus.Constraints[query.FacetRepo]) != shopRepo {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
@@ -277,13 +263,13 @@ func TestLocateDetached(t *testing.T) {
 	if res := locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "laptop", App: "shop"}); res.Step != "none" || res.App != "shop" {
 		t.Errorf("another commit: %+v", res)
 	}
-	// Nothing on that branch: none, the branch's workspace, all runs.
-	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "brand-new", Host: "elsewhere", App: "shop"}); res.Step != "none" || res.Focus.Run != query.RunAll {
+	// Nothing on that branch: none, the branch's workspace.
+	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "brand-new", Host: "elsewhere", App: "shop"}); res.Step != "none" {
 		t.Errorf("none with a branch: %+v (%s)", res, res.Focus.Key())
 	}
-	// Nothing at that commit, nor on the host: none, with the commit and run all.
+	// Nothing at that commit, nor on the host: none, with the commit.
 	res = locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "elsewhere", App: "shop"})
-	if res.Step != "none" || res.Focus.Run != query.RunAll || strOf(res.Focus.Constraints[query.FacetCommit]) != "abc" {
+	if res.Step != "none" || strOf(res.Focus.Constraints[query.FacetCommit]) != "abc" {
 		t.Errorf("none: %+v (%s)", res, res.Focus.Key())
 	}
 }

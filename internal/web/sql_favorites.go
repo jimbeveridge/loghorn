@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"github.com/jimbeveridge/loghorn/internal/favorites"
-	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
@@ -49,7 +48,7 @@ func favoriteURL(port int, l favorites.Listed) string {
 		fav = "app:" + l.App + ":" + l.ID
 	}
 	if q.Range.From == "this-run" {
-		q.Range.From = query.RunAll
+		q.Range.From = "all"
 	}
 	b, _ := json.Marshal(q)
 	v := url.Values{}

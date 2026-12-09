@@ -53,7 +53,7 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   attribute, else test:<test_run> for a test row with a test run (the
 --   first of cicd.pipeline.run.id, test.run.id, test.run_id,
 --   loghorn.run.id), else the row's key. Table loghorn.runs has one row per
---   run and lane (key, the run= of a focus, with its bounds and counts);
+--   run and lane (key, with its bounds and counts);
 --   is_test is true when a record of it has a test.* (or
 --   otel.resource.test.*) key, and test_run_key is test:<test_run> on every
 --   row with one, else key: SELECT key FROM loghorn.runs WHERE NOT is_test.
@@ -1129,5 +1129,8 @@ func focusNote(r *Resolved) string {
 		}
 		return c
 	}, r.Focus.String())
+	if text == "" {
+		text = "every record of the app"
+	}
 	return fmt.Sprintf("-- focus: %s, resolved %s: %d instances, %d groups\n", text, r.Now.UTC().Format(time.RFC3339), instances, groups)
 }

@@ -6,21 +6,19 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 func sp(s string) *string { return &s }
 
 func TestFocusJSON(t *testing.T) {
-	at := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	f := Focus{App: "shop", Constraints: map[Facet]*string{
 		FacetBranch: nil, FacetHost: sp("laptop"), FacetCommit: sp("abc"),
-	}, Run: RunThis, At: at}
+	}}
 	b, err := json.Marshal(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"host":"laptop","branch":null,"commit":"abc","run":"this","at":"2026-11-17T10:00:00Z"}`
+	want := `{"host":"laptop","branch":null,"commit":"abc"}`
 	if string(b) != want {
 		t.Errorf("Marshal = %s; want %s", b, want)
 	}
@@ -52,23 +50,16 @@ func TestFocusJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"host":1}`), &g); err == nil {
 		t.Error("a number value decoded")
 	}
-	var d Focus
-	if err := json.Unmarshal([]byte(`{"env":"dev"}`), &d); err != nil {
-		t.Fatal(err)
-	}
-	if d.Run != RunAll {
-		t.Errorf("run = %q; want all", d.Run)
-	}
-	if b, _ := json.Marshal(Focus{}); string(b) != `{"run":"all"}` {
+	if b, _ := json.Marshal(Focus{}); string(b) != `{}` {
 		t.Errorf("zero focus = %s", b)
 	}
 
 	// Inside a query.
 	var q Query
-	if err := json.Unmarshal([]byte(`{"app":"shop","focus":{"host":"laptop","run":"all"}}`), &q); err != nil {
+	if err := json.Unmarshal([]byte(`{"app":"shop","focus":{"host":"laptop"}}`), &q); err != nil {
 		t.Fatal(err)
 	}
-	if q.Focus == nil || *q.Focus.Constraints[FacetHost] != "laptop" || q.Focus.Run != RunAll {
+	if q.Focus == nil || *q.Focus.Constraints[FacetHost] != "laptop" {
 		t.Errorf("query focus = %+v", q.Focus)
 	}
 	if err := json.Unmarshal([]byte(`{"focus":{"bogus":1}}`), &q); err == nil {
@@ -76,41 +67,85 @@ func TestFocusJSON(t *testing.T) {
 	}
 }
 
+// TestFocusJSONIgnoresLegacyKeys: an old focus's run and at are skipped,
+// not refused, and never written back.
+func TestFocusJSONIgnoresLegacyKeys(t *testing.T) {
+	var f Focus
+	if err := json.Unmarshal([]byte(`{"run":"this","at":"2026-01-01T00:00:00Z","branch":"main"}`), &f); err != nil {
+		t.Fatal(err)
+	}
+	want := Focus{Constraints: map[Facet]*string{FacetBranch: sp("main")}}
+	if !reflect.DeepEqual(f, want) {
+		t.Errorf("Unmarshal = %+v; want %+v", f, want)
+	}
+	if b, _ := json.Marshal(f); string(b) != `{"branch":"main"}` {
+		t.Errorf("Marshal = %s; want {\"branch\":\"main\"}", b)
+	}
+	// A legacy value of any type is skipped too.
+	if err := json.Unmarshal([]byte(`{"run":1,"at":null}`), &f); err != nil || f.Constraints != nil {
+		t.Errorf("odd legacy values = %+v, %v", f, err)
+	}
+	for _, v := range []url.Values{
+		{"run": {"this"}},
+		{"run": {"all"}, "at": {"yesterday"}},
+		{"run": {"this"}, "service": {"shop"}}, // service alone is the app alias
+	} {
+		if f, err := FocusFromValues(v); f != nil || err != nil {
+			t.Errorf("FocusFromValues(%v) = %+v, %v; want nil, nil", v, f, err)
+		}
+	}
+	f2, err := FocusFromValues(url.Values{"run": {"this"}, "at": {"x"}, "branch": {"main"}})
+	if err != nil || f2 == nil || !reflect.DeepEqual(*f2, want) {
+		t.Errorf("FocusFromValues with a branch = %+v, %v; want %+v", f2, err, want)
+	}
+	for _, k := range []string{"run", "at", "host", "service", "commit"} {
+		found := false
+		for _, l := range LegacyFocusKeys {
+			found = found || l == k
+		}
+		if !found {
+			t.Errorf("LegacyFocusKeys lacks %q", k)
+		}
+	}
+}
+
+func TestFocusFlagRefusesRun(t *testing.T) {
+	for _, s := range []string{"run=this", "run=all", "at=2026-01-01T00:00:00Z", "branch=main,run=this"} {
+		_, err := ParseFocusFlag(s)
+		if err == nil || !strings.Contains(err.Error(), "was removed") {
+			t.Errorf("ParseFocusFlag(%q) = %v; want a was removed error", s, err)
+		}
+	}
+	if _, err := ParseFocusFlag("run=this"); err == nil || !strings.Contains(err.Error(), "loghorn.run.id") {
+		t.Errorf("run= error = %v; want it to name loghorn.run.id", err)
+	}
+	if _, err := ParseFocusFlag("at=2026-01-01T00:00:00Z"); err == nil || !strings.Contains(err.Error(), "range") {
+		t.Errorf("at= error = %v; want it to name the range", err)
+	}
+}
+
 func TestFocusValidate(t *testing.T) {
-	if err := (Focus{At: time.Now().Add(time.Hour)}).Validate(); err == nil {
-		t.Error("an hour ahead validated")
-	}
-	if err := (Focus{At: time.Now().Add(30 * time.Second)}).Validate(); err != nil {
-		t.Errorf("30s ahead: %v", err)
-	}
 	if err := (Focus{Constraints: map[Facet]*string{"bogus": nil}}).Validate(); err == nil {
 		t.Error("an unknown facet validated")
 	}
-	q := Query{Focus: &Focus{At: time.Now().Add(time.Hour)}}
+	if err := (Focus{Constraints: map[Facet]*string{FacetEnv: nil}}).Validate(); err == nil {
+		t.Error("a NULL env validated")
+	}
+	q := Query{Focus: &Focus{Constraints: map[Facet]*string{FacetEnv: nil}}}
 	if err := q.Validate(sch()); err == nil || !strings.Contains(err.Error(), "focus") {
 		t.Errorf("Query.Validate = %v; want the focus error", err)
 	}
 }
 
 func TestFocusValuesAndFlag(t *testing.T) {
-	v, _ := url.ParseQuery("host=laptop&branch=&run=this")
+	v, _ := url.ParseQuery("host=laptop&branch=")
 	f, err := FocusFromValues(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}, Run: RunThis}
+	want := Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}}
 	if f == nil || !reflect.DeepEqual(*f, want) {
 		t.Errorf("FocusFromValues = %+v; want %+v", f, want)
-	}
-	// No run: all runs; run=this still asks for This run (above).
-	if f, _ := FocusFromValues(url.Values{"host": {"laptop"}}); f == nil || f.Run != RunAll {
-		t.Errorf("no run = %+v; want run all", f)
-	}
-	if f, _ := ParseFocusFlag("host=laptop"); f.Run != RunAll {
-		t.Errorf("flag with no run = %+v; want run all", f)
-	}
-	if f, _ := ParseFocusFlag("host=laptop,run=this"); f.Run != RunThis {
-		t.Errorf("flag run=this = %+v", f)
 	}
 	if f, err := FocusFromValues(url.Values{"app": {"shop"}, "q": {"{}"}}); f != nil || err != nil {
 		t.Errorf("no focus parameters = %+v, %v; want nil, nil", f, err)
@@ -119,18 +154,15 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	if f, err := FocusFromValues(url.Values{"service": {"shop"}}); f != nil || err != nil {
 		t.Errorf("service alone = %+v, %v; want nil, nil", f, err)
 	}
-	if f, _ := FocusFromValues(url.Values{"service": {"shop-api"}, "run": {"all"}}); f == nil || *f.Constraints[FacetService] != "shop-api" {
-		t.Errorf("service with run = %+v", f)
-	}
-	if _, err := FocusFromValues(url.Values{"at": {"yesterday"}}); err == nil {
-		t.Error("a bad at parsed")
+	if f, _ := FocusFromValues(url.Values{"service": {"shop-api"}, "branch": {"main"}}); f == nil || *f.Constraints[FacetService] != "shop-api" {
+		t.Errorf("service with a branch = %+v", f)
 	}
 
-	flag, err := ParseFocusFlag("host=laptop,repo=git@github.com:me/shop.git,run=all")
+	flag, err := ParseFocusFlag("host=laptop,repo=git@github.com:me/shop.git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, _ = url.ParseQuery("host=laptop&repo=git@github.com:me/shop.git&run=all")
+	v, _ = url.ParseQuery("host=laptop&repo=git@github.com:me/shop.git")
 	fv, _ := FocusFromValues(v)
 	if !reflect.DeepEqual(flag, *fv) {
 		t.Errorf("flag = %+v; values = %+v", flag, *fv)
@@ -146,20 +178,19 @@ func TestFocusValuesAndFlag(t *testing.T) {
 		t.Errorf("branch= is %v, %v; want NULL", v, ok)
 	}
 
-	at := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	full := Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil, FacetEnv: sp("dev")}, Run: "run:S1", At: at}
+	full := Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil, FacetEnv: sp("dev")}}
 	back, err := FocusFromValues(full.Values())
 	if err != nil || !reflect.DeepEqual(*back, full) {
 		t.Errorf("Values round trip = %+v, %v; want %+v", back, err, full)
 	}
-	if got := (Focus{}).Values().Get("run"); got != RunAll {
-		t.Errorf("Values run = %q; want all", got)
+	if got := (Focus{}).Values(); len(got) != 0 {
+		t.Errorf("zero Values = %v; want none", got)
 	}
-	if got, want := full.String(), "host=laptop branch=(none) env=dev run=run:S1 at=2026-11-17T10:00:00Z"; got != want {
+	if got, want := full.String(), "host=laptop branch=(none) env=dev"; got != want {
 		t.Errorf("String = %q; want %q", got, want)
 	}
 	a := Focus{App: "shop", Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: nil}}
-	b := Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetHost: sp("laptop")}, Run: RunAll}
+	b := Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetHost: sp("laptop")}}
 	if a.Key() != b.Key() {
 		t.Errorf("Key differs: %q vs %q", a.Key(), b.Key())
 	}
@@ -169,54 +200,5 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	}
 	if a.Key() == (Focus{App: "other", Constraints: a.Constraints}).Key() {
 		t.Error("the app is not in the key")
-	}
-}
-
-func TestFocusRuleApply(t *testing.T) {
-	page := WorkspaceFocus("shop", sp("laptop"), sp("git@github.com:me/shop.git"), sp("fix-bids"))
-	page.Constraints[FacetEnv] = sp("dev")
-	slowed := FocusRule{
-		Facets: map[Facet]FacetRule{
-			FacetService: {Mode: RuleFollow}, FacetEnv: {Mode: RuleFollow},
-			FacetRepo: {Mode: RuleAny}, FacetBranch: {Mode: RuleAny}, FacetHost: {Mode: RuleAny},
-		},
-		Run:   RunAll,
-		Range: &Range{From: "7d", To: "now"},
-	}
-	got := slowed.Apply(page)
-	want := Focus{App: "shop", Constraints: map[Facet]*string{FacetEnv: sp("dev")}, Run: RunAll}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Apply = %+v; want %+v", got, want)
-	}
-	if page.Constraints[FacetHost] == nil || page.Run != RunAll {
-		t.Error("Apply changed the page's focus")
-	}
-	if r := slowed.ApplyRange(Range{From: "all", To: "now"}); r.From != "7d" {
-		t.Errorf("ApplyRange = %+v; want From 7d", r)
-	}
-	fixed := FocusRule{Facets: map[Facet]FacetRule{FacetBranch: {Mode: RuleFixed, Value: sp("main")}, FacetRepo: {Mode: RuleFixed}}}
-	f := fixed.Apply(page)
-	if *f.Constraints[FacetBranch] != "main" || f.Run != RunAll {
-		t.Errorf("fixed = %+v", f)
-	}
-	if v, ok := f.Constraints[FacetRepo]; !ok || v != nil {
-		t.Errorf("fixed NULL repo = %v, %v", v, ok)
-	}
-	var zero FocusRule
-	if got := zero.Apply(page); !reflect.DeepEqual(got, page) {
-		t.Errorf("zero rule = %+v; want %+v", got, page)
-	}
-	if got := zero.ApplyRange(Range{From: "1h"}); got.From != "1h" {
-		t.Errorf("zero ApplyRange = %+v", got)
-	}
-	if got := (FocusRule{Run: RuleFollow}).Apply(Focus{Run: "run:S1"}); got.Run != "run:S1" {
-		t.Errorf("run follow = %q", got.Run)
-	}
-	b, err := json.Marshal(slowed)
-	if err != nil || !strings.Contains(string(b), `"facets"`) || !strings.Contains(string(b), `"range"`) {
-		t.Errorf("rule JSON = %s, %v", b, err)
-	}
-	if b, _ := json.Marshal(zero); string(b) != `{}` {
-		t.Errorf("zero rule JSON = %s", b)
 	}
 }

@@ -5,41 +5,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
-
-// testInst is a test instance row of the fixtures' workspace with test run
-// run ("" for none).
-func testInst(key, run string, first, last time.Time) InstanceRow {
-	r := inst(key, "shop-api", first, last)
-	r.Test = true
-	if run != "" {
-		r.TestRun = sp(run)
-	}
-	return r
-}
-
-// TestRunKeyTestRun: a test row with a test run is in run test:<id>; a run
-// attribute wins over it; a row that is not a test keeps its own key even
-// with a test run (its loghorn run id).
-func TestRunKeyTestRun(t *testing.T) {
-	a := testInst("a", "T1", hm(9, 0), hm(9, 5))
-	plain := inst("p", "shop-api", hm(9, 0), hm(9, 5))
-	plain.TestRun = sp("R2")
-	attr := testInst("x", "T1", hm(9, 0), hm(9, 5))
-	attr.RunValue = sp("v")
-	none := testInst("n", "", hm(9, 0), hm(9, 5))
-	for _, c := range []struct {
-		r    InstanceRow
-		want string
-	}{{a, "test:T1"}, {plain, "p"}, {attr, "run:v"}, {none, "n"}} {
-		if got := c.r.RunKey(); got != c.want {
-			t.Errorf("%s: RunKey %q, want %q", c.r.Key, got, c.want)
-		}
-	}
-}
 
 // envFocus is f with env constrained to env.
 func envFocus(f Focus, env string) Focus {
@@ -103,7 +71,7 @@ func TestFocusOldKeys(t *testing.T) {
 	if err != nil || fl.Env() != record.EnvDevTest || *fl.Constraints[FacetBranch] != "main" {
 		t.Errorf("-focus env=dev/test: %+v, %v", fl, err)
 	}
-	if s := fl.String(); s != "branch=main env=dev/test run=all" {
+	if s := fl.String(); s != "branch=main env=dev/test" {
 		t.Errorf("String %q", s)
 	}
 	for _, s := range []string{"env=*", "env=", "env=dev/app,env=*"} {
@@ -112,12 +80,12 @@ func TestFocusOldKeys(t *testing.T) {
 			t.Errorf("-focus %s: %+v, %v; want no env constraint", s, fl, err)
 		}
 	}
-	f := envFocus(Focus{Run: RunAll}, record.EnvDevTest)
+	f := envFocus(Focus{}, record.EnvDevTest)
 	vals := f.Values()
 	if vals.Get("env") != "dev/test" || vals.Has("tests") {
 		t.Errorf("Values %v", vals)
 	}
-	if b, err := json.Marshal(f); err != nil || string(b) != `{"env":"dev/test","run":"all"}` {
+	if b, err := json.Marshal(f); err != nil || string(b) != `{"env":"dev/test"}` {
 		t.Errorf("marshal %s, %v", b, err)
 	}
 	if strings.Contains(f.Key(), "tests") || !strings.Contains(f.Key(), `env="dev/test"`) {
@@ -139,11 +107,10 @@ func TestRunsCondEnv(t *testing.T) {
 		t.Errorf("env %q", c)
 	}
 	full := envFocus(WorkspaceFocus("shop", sp("h"), nil, sp("b")), record.EnvDevTest)
-	full.Run = "run:x"
-	if o := full.OnlyEnv(); o.App != "shop" || o.Run != RunAll || len(o.Constraints) != 1 || o.Env() != record.EnvDevTest {
+	if o := full.OnlyEnv(); o.App != "shop" || len(o.Constraints) != 1 || o.Env() != record.EnvDevTest {
 		t.Errorf("OnlyEnv %+v", o)
 	}
-	if o := (Focus{App: "shop", Run: RunThis}).OnlyEnv(); o.Constraints != nil || o.Run != RunAll {
+	if o := (Focus{App: "shop"}).OnlyEnv(); o.Constraints != nil {
 		t.Errorf("OnlyEnv without env %+v", o)
 	}
 	if FacetEnv.Column() != "env_key" || FacetEnv.Attr() != "" {
@@ -164,7 +131,7 @@ func envRows() []InstanceRow {
 }
 
 // TestResolveEnv: an env keeps only its rows; none keeps all; the window is
-// the kept rows' bounds; a split process is one run of one instance.
+// the kept rows' bounds.
 func TestResolveEnv(t *testing.T) {
 	rows := envRows()
 	now := hm(10, 0)
@@ -178,13 +145,6 @@ func TestResolveEnv(t *testing.T) {
 	all := Resolve(Focus{App: "shop"}, rows, now)
 	if len(all.Rows) != 3 || !all.From.Equal(hm(9, 0)) || !all.To.Equal(hm(9, 50)) {
 		t.Errorf("all envs %+v", all)
-	}
-	for _, l := range Lanes(Focus{App: "shop"}, rows, now) {
-		for _, run := range l.Runs {
-			if run.Key == "I1" && (run.Instances != 1 || run.N != 20) {
-				t.Errorf("split I1 run %+v; want 1 instance of 20 records", run)
-			}
-		}
 	}
 }
 

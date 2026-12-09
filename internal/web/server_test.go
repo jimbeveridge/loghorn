@@ -593,7 +593,7 @@ func TestSpanAndLogSourcesApart(t *testing.T) {
 		Matched, StreamTotal int
 		Columns              []struct{ Path string }
 	}
-	q := `{"source":"otel","app":"demo-svc","range":{"from":"all"},"focus":{"run":"all"},"columns":["db.query.text","duration_ms"],"filters":[{"field":"db.query.text","op":"not-empty"}]}`
+	q := `{"source":"otel","app":"demo-svc","range":{"from":"all"},"focus":{},"columns":["db.query.text","duration_ms"],"filters":[{"field":"db.query.text","op":"not-empty"}]}`
 	code, b := f.do(t, http.MethodPost, "/api/query", q, "")
 	if code != 200 {
 		t.Fatalf("otel query = %d %s", code, b)
@@ -1166,7 +1166,7 @@ func newFocusFixture(t *testing.T) *fixture {
 	return newFixture(t, p)
 }
 
-const mainFocus = `{"branch":"main","run":"all"}`
+const mainFocus = `{"branch":"main"}`
 
 func TestQueryEndpointFocus(t *testing.T) {
 	f := newFocusFixture(t)
@@ -1188,16 +1188,16 @@ func TestQueryEndpointFocus(t *testing.T) {
 	if r := run(""); r.Matched != 2 || r.Focus == nil {
 		t.Errorf("no focus: %+v", r)
 	}
-	if r := run(`,"focus":{"run":"all"}`); r.Matched != 4 || r.Focus == nil {
-		t.Errorf("run all: %+v", r)
+	if r := run(`,"focus":{}`); r.Matched != 4 || r.Focus == nil {
+		t.Errorf("empty focus: %+v", r)
 	}
 	if r := run(`,"focus":` + mainFocus); r.Matched != 2 || r.Focus == nil || r.Focus.Empty {
 		t.Errorf("main: %+v", r)
 	}
-	if r := run(`,"focus":{"branch":"nope","run":"all"}`); r.Matched != 0 || r.Focus == nil || !r.Focus.Empty {
+	if r := run(`,"focus":{"branch":"nope"}`); r.Matched != 0 || r.Focus == nil || !r.Focus.Empty {
 		t.Errorf("nope: %+v", r)
 	}
-	for _, bad := range []string{`{"bogus":1}`, `{"run":" this"}`, `{"branch":1}`} {
+	for _, bad := range []string{`{"bogus":1}`, `{"env":null}`, `{"branch":1}`} {
 		code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"otel","app":"shop-api","focus":`+bad+`}`, "")
 		wantError(t, code, 400, b)
 		if !strings.Contains(string(b), "bad focus") {
@@ -1207,8 +1207,7 @@ func TestQueryEndpointFocus(t *testing.T) {
 }
 
 // TestQueryResultFocusInfo pins what the page reads from a result's focus:
-// This run's start as since (the header's "since …"), and empty when the
-// focus matches nothing yet (the "Nothing from … yet" note).
+// empty when the focus matches nothing yet (the "Nothing from … yet" note).
 func TestQueryResultFocusInfo(t *testing.T) {
 	f := newFocusFixture(t)
 	type result struct {
@@ -1228,16 +1227,15 @@ func TestQueryResultFocusInfo(t *testing.T) {
 		}
 		return res
 	}
-	// main's This run is I1, whose first record starts at 16:00:01.
-	r := run(`{"host":"laptop","branch":"main","run":"this"}`)
-	want := time.Date(2026, 11, 17, 16, 0, 1, 0, time.UTC)
-	if r.Focus == nil || r.Focus.Since == nil || !r.Focus.Since.Equal(want) || r.Focus.Empty {
-		t.Errorf("main this run: %+v; want since %v", r.Focus, want)
+	// main has records: not empty, and no since (This run is gone).
+	r := run(`{"host":"laptop","branch":"main"}`)
+	if r.Focus == nil || r.Focus.Since != nil || r.Focus.Empty {
+		t.Errorf("main: %+v; want not empty, no since", r.Focus)
 	}
-	// A focus that matches nothing yet: empty, no since.
+	// A focus that matches nothing yet: empty.
 	for _, focus := range []string{
-		`{"host":"laptop","branch":"new-thing","run":"this"}`,
-		`{"host":"laptop","branch":null,"run":"this"}`,
+		`{"host":"laptop","branch":"new-thing"}`,
+		`{"host":"laptop","branch":null}`,
 	} {
 		r := run(focus)
 		if r.Matched != 0 || r.Focus == nil || !r.Focus.Empty || r.Focus.Since != nil {
@@ -1257,8 +1255,8 @@ func TestAggregateFocusParam(t *testing.T) {
 	if n := traces(""); n != 2 { // the default focus: main, all runs
 		t.Errorf("no focus: %d traces; want 2", n)
 	}
-	if n := traces("&focus=" + url.QueryEscape(`{"run":"all"}`)); n != 3 {
-		t.Errorf("run all: %d traces; want 3", n)
+	if n := traces("&focus=" + url.QueryEscape(`{}`)); n != 3 {
+		t.Errorf("empty focus: %d traces; want 3", n)
 	}
 	if n := traces("&focus=" + url.QueryEscape(mainFocus)); n != 2 {
 		t.Errorf("main: %d traces; want 2", n)

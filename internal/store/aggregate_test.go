@@ -131,7 +131,7 @@ func TestAggregateRecordsPushTimeDown(t *testing.T) {
 	e := duckstoretest.OpenPushdown(t, t.TempDir())
 	defer e.Close()
 	s := wrap(e, ModeHistorical)
-	for _, f := range []*query.Focus{nil, {App: "shop", Run: "I-mid"}} {
+	for _, f := range []*query.Focus{nil, {App: "shop", Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}} {
 		func() {
 			defer s.read()()
 			where, args, err := s.aggregateWhere(context.Background(), "GET /x", "shop", duckstoretest.PushdownFrom, duckstoretest.PushdownTo, f)

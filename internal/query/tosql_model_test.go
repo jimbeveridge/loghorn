@@ -205,11 +205,8 @@ func TestToSQLFocusOverModel(t *testing.T) {
 	ws := map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}
 	q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100}
 	for name, f := range map[string]Focus{
-		"instance":           {Run: "I1"},
-		"launch":             {Run: record.LaunchKey("L1", "shop", "shop-api")},
-		"group":              {Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}, Run: RunAll},
-		"workspace all":      {Constraints: ws, Run: RunAll},
-		"workspace this run": {Constraints: ws},
+		"group":         {Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}},
+		"workspace all": {Constraints: ws},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.App = "shop"
@@ -266,7 +263,7 @@ func TestToSQLPushesTimeDown(t *testing.T) {
 		rf   *Resolved
 	}{
 		{"range", nil},
-		{"instance focus", Resolve(Focus{App: "shop", Run: "I-mid"}, rows, now)},
+		{"branch focus", Resolve(Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: sp("main")}}, rows, now)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

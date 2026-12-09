@@ -20,7 +20,7 @@ func TestUIPrintInRepo(t *testing.T) {
 	f := newFakeServe(t)
 	dir := namedRepo(t, "shop", "fix-bids")
 	code, out, errs := uiRun(t, f.path, dir)
-	want := "http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids&run=all\n"
+	want := "http://127.0.0.1:4380/?app=shop&host=laptop&branch=fix-bids\n"
 	if code != 0 || out != want || errs != "" {
 		t.Errorf("exit %d, out %q, want %q; stderr %q", code, out, want, errs)
 	}

@@ -409,14 +409,18 @@ func TestQueryFocusFlag(t *testing.T) {
 		return rec.body()
 	}
 	u := qURL(srv.URL, allQuery)
-	if b := send(opts{url: u, focus: "host=laptop,branch=,run=all"}); !strings.Contains(b, `"focus":{"host":"laptop","branch":null,"run":"all"}`) {
+	if b := send(opts{url: u, focus: "host=laptop,branch="}); !strings.Contains(b, `"focus":{"host":"laptop","branch":null}`) {
 		t.Errorf("-focus: request %s", b)
 	}
-	if b := send(opts{url: u + "&host=laptop&run=this"}); !strings.Contains(b, `"focus":{"host":"laptop","run":"this"}`) {
+	// An old link's run= and at= are dropped.
+	if b := send(opts{url: u + "&host=laptop&run=this&at=2026-01-01T00:00:00Z"}); !strings.Contains(b, `"focus":{"host":"laptop"}`) {
 		t.Errorf("URL focus: request %s", b)
 	}
-	if b := send(opts{url: u + "&host=laptop&run=this", focus: "branch=main,run=all"}); !strings.Contains(b, `"focus":{"branch":"main","run":"all"}`) {
+	if b := send(opts{url: u + "&host=laptop", focus: "branch=main"}); !strings.Contains(b, `"focus":{"branch":"main"}`) {
 		t.Errorf("both: request %s", b)
+	}
+	if r := runCLI(t, opts{url: u, focus: "branch=main,run=this"}, nil, ""); r.code != 2 || !strings.Contains(r.stderr, "run= was removed") {
+		t.Errorf("-focus run=: exit %d %s", r.code, r.stderr)
 	}
 	if b := send(opts{url: u}); strings.Contains(b, `"focus"`) {
 		t.Errorf("no focus: request %s", b)
@@ -458,7 +462,7 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if r := run(opts{url: u}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
-	if b := f.queryBody(); !strings.Contains(b, `"focus":{"host":"laptop","branch":"fix-bids","run":"all"}`) {
+	if b := f.queryBody(); !strings.Contains(b, `"focus":{"host":"laptop","branch":"fix-bids"}`) {
 		t.Errorf("located: request %s", b)
 	}
 	if n := len(f.locates()); n != 1 {
@@ -467,16 +471,16 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	if b := f.queryBody(); !strings.Contains(b, `"app":"shop"`) {
 		t.Errorf("no app in the URL: request %s", b)
 	}
-	if r := run(opts{url: u}, dir); !strings.Contains(r.stderr, "loghorn: focus host=laptop branch=fix-bids run=all (this checkout; -focus run=all") {
+	if r := run(opts{url: u}, dir); !strings.Contains(r.stderr, "loghorn: focus host=laptop branch=fix-bids (this checkout)\n") {
 		t.Errorf("no focus note: stderr %q", r.stderr)
 	}
-	if r := run(opts{url: u, focus: "run=all"}, dir); strings.Contains(r.stderr, "focus") {
+	if r := run(opts{url: u, focus: "branch=main"}, dir); strings.Contains(r.stderr, "focus") {
 		t.Errorf("note with -focus: stderr %q", r.stderr)
 	}
-	if r := run(opts{url: u + "&run=all"}, dir); r.code != 0 {
+	if r := run(opts{url: u + "&branch=main"}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
-	if r := run(opts{url: u, focus: "host=x,run=all"}, dir); r.code != 0 {
+	if r := run(opts{url: u, focus: "host=x"}, dir); r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
 	if n := len(f.locates()); n != 2 {

@@ -172,15 +172,6 @@ func TestCondSelects(t *testing.T) {
 	recs := condFixture()
 	b := newBackend(t, recs)
 	rows := instanceRows(t, b.DB())
-	keyOf := func(kind, host string) string {
-		for _, r := range rows {
-			if r.Kind == kind && (host == "" || (r.Host != nil && *r.Host == host)) {
-				return r.Key
-			}
-		}
-		t.Fatalf("no %s row on %q in %+v", kind, host, rows)
-		return ""
-	}
 	ids := func(r *Resolved) []int64 {
 		t.Helper()
 		var bd binder
@@ -206,17 +197,13 @@ func TestCondSelects(t *testing.T) {
 		f    Focus
 		want []int64
 	}{
-		{"instance", Focus{Run: "I1"}, []int64{1}},
-		{"pid", Focus{Run: keyOf(record.IndexPid, "laptop")}, []int64{3, 4}},
-		{"pid other host", Focus{Run: keyOf(record.IndexPid, "other")}, []int64{5}},
-		{"launch", Focus{Run: record.LaunchKey("L1", "shop", "shop-api")}, []int64{6}},
 		// Groups (no service): staging 7 and 9, dev 8, and the next day's 10.
-		{"groups", Focus{Constraints: map[Facet]*string{FacetService: nil}, Run: RunAll}, []int64{7, 8, 9, 10}},
-		{"groups dev/app", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}, Run: RunAll}, []int64{7, 8, 9, 10}},
-		{"groups dev/test", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevTest)}, Run: RunAll}, []int64{}},
-		{"workspace all", Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}, Run: RunAll},
+		{"groups", Focus{Constraints: map[Facet]*string{FacetService: nil}}, []int64{7, 8, 9, 10}},
+		{"groups dev/app", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}}, []int64{7, 8, 9, 10}},
+		{"groups dev/test", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevTest)}}, []int64{}},
+		{"workspace all", Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}},
 			[]int64{1, 2, 3, 4, 6, 7, 8, 9, 10}},
-		{"nothing", Focus{Constraints: map[Facet]*string{FacetHost: sp("nowhere")}, Run: RunAll}, []int64{}},
+		{"nothing", Focus{Constraints: map[Facet]*string{FacetHost: sp("nowhere")}}, []int64{}},
 	}
 	for _, c := range cases {
 		c.f.App = "shop"
