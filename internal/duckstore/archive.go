@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -404,26 +405,70 @@ func (e *Engine) heavyProducers(src string) (heavy []heavyProducer, total int, e
 // exportParquet writes them, with the Parquet file: the count, the ids, and
 // hashes of every _raw, and of every attributes when attrs is set (a
 // migration may change attributes, so it doesn't compare them), and that
-// the file's _ts is its _time cast (checkTs).
+// the file's _ts, _env and vcs columns are what the writer stores (checkStored).
 func (e *Engine) validateRows(src, file string, attrs bool) error {
 	dst := archiveSelect([]string{file})
 	if err := e.compareRows(src, dst, attrs, true); err != nil {
 		return err
 	}
-	return e.checkTs(dst)
+	return e.checkStored(dst)
 }
 
-// checkTs fails unless every row of query src has _ts equal to tsExpr
-// (NULL where _time is).
-func (e *Engine) checkTs(src string) error {
-	var n int64
-	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM ("+src+") WHERE _ts IS DISTINCT FROM "+tsExpr).Scan(&n); err != nil {
-		return fmt.Errorf("validating _ts: %w", err)
+// checkStored fails unless every row of query src holds what the writer
+// stores: _ts equal to tsExpr (NULL where _time is), _env set, and the vcs
+// columns equal to the attributes' value (attrIdentitySQL). The vcs check
+// reads attributes, the widest column, so it runs in bounded _id ranges: one
+// pass over a day of wide rows ran out of memory.
+func (e *Engine) checkStored(src string) error {
+	count := func(what, where string) (int64, error) {
+		var n int64
+		if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM ("+src+") WHERE "+where).Scan(&n); err != nil {
+			return 0, fmt.Errorf("validating %s: %w", what, err)
+		}
+		return n, nil
 	}
-	if n > 0 {
-		return fmt.Errorf("%d rows with _ts not their _time", n)
+	if n, err := count("_ts", "_ts IS DISTINCT FROM "+tsExpr); err != nil || n > 0 {
+		return orRows(err, "%d rows with _ts not their _time", n)
+	}
+	if n, err := count("_env", "_env IS NULL"); err != nil || n > 0 {
+		return orRows(err, "%d rows with _env NULL", n)
+	}
+	var lo, hi sql.NullInt64
+	if err := e.wc.QueryRowContext(bg, "SELECT min(_id), max(_id) FROM ("+src+")").Scan(&lo, &hi); err != nil || !lo.Valid {
+		return err
+	}
+	bad := func(a string) string { return ident(a) + " IS DISTINCT FROM " + attrIdentitySQL(a) }
+	both := bad(record.AttrRepo) + " OR " + bad(record.AttrBranch)
+	step := (hi.Int64-lo.Int64)/checkRanges + 1
+	for from := lo.Int64; from <= hi.Int64; from += step {
+		where := fmt.Sprintf("_id >= %d AND _id < %d AND (%s)", from, from+step, both)
+		n, err := count("vcs columns", where)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		// Name the first column that is wrong.
+		for _, a := range []string{record.AttrRepo, record.AttrBranch} {
+			if n, err := count(a, bad(a)); err != nil || n > 0 {
+				return orRows(err, "%d rows with "+a+" not its attribute", n)
+			}
+		}
+		return fmt.Errorf("%d rows with vcs columns not their attributes", n)
 	}
 	return nil
+}
+
+// checkRanges is how many _id ranges checkStored reads attributes in.
+const checkRanges = 32
+
+// orRows is err, or the formatted count when err is nil.
+func orRows(err error, format string, n int64) error {
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf(format, n)
 }
 
 // compareRows compares the rows of queries src and dst as validateRows does;

@@ -55,7 +55,7 @@ type step struct {
 
 // steps are the migrations Migrate runs, one per version below
 // SchemaVersion.
-var steps = []step{{from: 1, apply: renormalizeV1}, {from: 2, rows: addTsRows, alter: addTsAlter}}
+var steps = []step{{from: 1, apply: renormalizeV1}, {from: 2, rows: addTsRows, alter: addTsAlter}, {from: 3, rows: addEnvRows, alter: addEnvAlter}}
 
 // migrator migrates the stored files to version target.
 type migrator struct {
@@ -381,7 +381,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err := e.compareRows(old, "SELECT * FROM "+newRef, false, false); err != nil {
 		return err
 	}
-	if err := e.checkTs("SELECT * FROM " + newRef); err != nil {
+	if err := e.checkStored("SELECT * FROM " + newRef); err != nil {
 		return err
 	}
 	for _, q := range []string{
@@ -440,7 +440,7 @@ func (m migrator) alterFile(e *Engine, pt *part, f storedFile, i int) error {
 	if err := m.failHere(i); err != nil {
 		return err
 	}
-	if err := e.checkTs("SELECT * FROM " + pt.ref()); err != nil {
+	if err := e.checkStored("SELECT * FROM " + pt.ref()); err != nil {
 		return err
 	}
 	return e.stampFile(migAlias, m.target)

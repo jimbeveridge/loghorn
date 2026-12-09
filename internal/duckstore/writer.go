@@ -230,7 +230,8 @@ func row(r record.Record) []driver.Value {
 		nullStr(pr.ServiceName), nullStr(pr.ServiceNamespace), nullStr(pr.ServiceInstanceID),
 		nullStr(pr.DeploymentEnvironmentName), pid, nullStr(pr.OtelScopeName),
 		nullStr(tid), nullStr(sid), parent, nullStr(pr.SpanKind),
-		nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw, ts}
+		nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw, ts,
+		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r.Fields)}
 }
 
 func (e *Engine) appendRows(p *part, recs []record.Record) error {

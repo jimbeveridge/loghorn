@@ -17,6 +17,7 @@ const NestedPrefix = "_nested."
 var PromotedColumns = []string{
 	"service.name", "service.namespace", "service.instance.id",
 	"deployment.environment.name", "process.pid", "otel.scope.name", "span.kind",
+	AttrRepo, AttrBranch,
 }
 
 // Promoted holds a record's values for PromotedColumns. A string is empty when
@@ -29,15 +30,21 @@ type Promoted struct {
 	OtelScopeName             string
 	SpanKind                  string
 	ProcessPID                *int64
+	// VCSRepositoryURLFull and VCSRefHeadName are Identity's value: resource
+	// first, strings only, "" when missing.
+	VCSRepositoryURLFull string
+	VCSRefHeadName       string
 }
 
 // PromotedOf extracts r's promoted values. For each OTel key the resource
 // attribute (otel.resource.<key>) wins over a record field of the same name.
 // SpanKind is the lower-cased kind of an otel-source record only: a log's own
 // "kind" field is not a span kind. ProcessPID is set only from an integer
-// json.Number. Only these are columns of records: host.name, vcs.* and
-// loghorn.run.id live in the attributes JSON alone, so SQL that needs them
-// reads JSON (resource first), as the index rebuild does.
+// json.Number. The vcs.repository.url.full and vcs.ref.head.name columns hold
+// Identity's value (resource first, strings only). Only these are columns of
+// records: host.name, the other vcs.* and loghorn.run.id live in the
+// attributes JSON alone, so SQL that needs them reads JSON (resource first),
+// as the index rebuild does.
 func PromotedOf(r Record) Promoted {
 	str := func(k string) string {
 		for _, p := range []string{"otel.resource." + k, k} {
@@ -52,6 +59,8 @@ func PromotedOf(r Record) Promoted {
 		ServiceNamespace:          str("service.namespace"),
 		ServiceInstanceID:         str("service.instance.id"),
 		DeploymentEnvironmentName: str("deployment.environment.name"),
+		VCSRepositoryURLFull:      str(AttrRepo),
+		VCSRefHeadName:            str(AttrBranch),
 	}
 	p.OtelScopeName, _ = r.Fields["otel.scope.name"].(string)
 	if r.SourceOrLog() == SourceOtel {

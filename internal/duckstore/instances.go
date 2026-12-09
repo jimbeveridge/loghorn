@@ -287,6 +287,15 @@ func isTestRecord(fields map[string]any) bool {
 	return false
 }
 
+// envOf is a record's _env: dev/test when it is a test record, else dev/app.
+// envSQL is the same rule over the attributes column.
+func envOf(fields map[string]any) string {
+	if isTestRecord(fields) {
+		return record.EnvDevTest
+	}
+	return record.EnvDevApp
+}
+
 // floorDay is t's UTC day number (unix seconds / 86400, rounded down).
 func floorDay(t time.Time) int {
 	s := t.Unix()

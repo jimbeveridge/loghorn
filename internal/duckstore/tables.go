@@ -24,7 +24,18 @@ var columns = []struct{ name, typ string }{
 	// the model's "time" prunes: on the cast, nothing does. Last, so a
 	// DuckDB file migrated by ALTER TABLE ... ADD COLUMN has this order.
 	{"_ts", "TIMESTAMPTZ"},
+	// The worktree's repo and branch (record.Identity: resource first,
+	// strings only) and the record's environment (envSQL), stored so the
+	// focus filters on columns. Last, in the order the version 4 ALTER adds
+	// them.
+	{`"vcs.repository.url.full"`, "VARCHAR"}, {`"vcs.ref.head.name"`, "VARCHAR"}, {"_env", "VARCHAR"},
 }
+
+// testKeysSQL is isTestRecord over the attributes column: the one SQL form.
+const testKeysSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.'))) > 0, false)`
+
+// envSQL is _env as SQL computes it from attributes (envOf is the Go form).
+const envSQL = "'dev/' || CASE WHEN " + testKeysSQL + " THEN 'test' ELSE 'app' END"
 
 // tsExpr is _ts as SQL computes it from _time: the model's "time". Every
 // writer of _time writes _ts too; in an UPDATE, from the new value, not the

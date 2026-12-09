@@ -1,7 +1,9 @@
 package duckstore
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,4 +116,71 @@ func TestTsMatchesTime(t *testing.T) {
 			t.Errorf("%d rows with _ts not the cast of _time; count(_ts) %d, count(_time) %d (want 7)", bad, ts, tm)
 		}
 	})
+}
+
+// TestPromotedVcsColumns: rows written through row() hold, per record, the
+// vcs columns equal to attrIdentitySQL(attr) over the same row's attributes
+// and _env = envSQL, for every shape in envCases; checkStored passes on the
+// table and fails after one row's _env is set NULL.
+func TestPromotedVcsColumns(t *testing.T) {
+	e, err := OpenMemory(config.Input{}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	addSync(t, e, envRecs(archDay<<32)...)
+	var n, bad int
+	q := `SELECT count(*), count(*) FILTER (WHERE "vcs.repository.url.full" IS DISTINCT FROM ` + attrIdentitySQL(record.AttrRepo) +
+		` OR "vcs.ref.head.name" IS DISTINCT FROM ` + attrIdentitySQL(record.AttrBranch) + ` OR _env IS DISTINCT FROM ` + envSQL + `) FROM all_records`
+	if err := e.DB().QueryRow(q).Scan(&n, &bad); err != nil {
+		t.Fatal(err)
+	}
+	if n != len(envCases()) || bad != 0 {
+		t.Errorf("%d rows (want %d), %d with a column not its SQL form", n, len(envCases()), bad)
+	}
+	for _, c := range envCases() {
+		var env string
+		var repo, branch *string
+		if err := e.DB().QueryRow(`SELECT _env, "vcs.repository.url.full", "vcs.ref.head.name" FROM all_records WHERE decode(_raw) = ?`, "line "+c.name).Scan(&env, &repo, &branch); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got := func(p *string) any {
+			if p == nil {
+				return nil
+			}
+			return *p
+		}
+		if env != c.env || got(repo) != c.repo || got(branch) != c.branch {
+			t.Errorf("%s: env %q repo %v branch %v, want %q %v %v", c.name, env, got(repo), got(branch), c.env, c.repo, c.branch)
+		}
+	}
+	if err := e.checkStored("SELECT * FROM all_records"); err != nil {
+		t.Errorf("checkStored on the written rows: %v", err)
+	}
+	if _, err := e.DB().Exec("UPDATE " + e.mem.ref() + " SET _env = NULL WHERE _id = (SELECT min(_id) FROM " + e.mem.ref() + ")"); err != nil {
+		t.Fatal(err)
+	}
+	err = e.checkStored("SELECT * FROM all_records")
+	if err == nil || !strings.Contains(err.Error(), "rows with _env NULL") {
+		t.Errorf("checkStored after _env NULL: %v", err)
+	}
+}
+
+// TestEnvOfMatchesSQL: for each env case, envOf(fields) equals envSQL over
+// the same attributes.
+func TestEnvOfMatchesSQL(t *testing.T) {
+	e := rawEngine(t)
+	for _, c := range envCases() {
+		attrs, err := json.Marshal(c.fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := e.wc.QueryRowContext(bg, "SELECT "+envSQL+" FROM (SELECT CAST(? AS JSON) AS attributes)", string(attrs)).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if want := envOf(c.fields); got != want || got != c.env {
+			t.Errorf("%s: SQL %q, envOf %q, want %q", c.name, got, want, c.env)
+		}
+	}
 }

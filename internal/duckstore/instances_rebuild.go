@@ -192,7 +192,7 @@ func (e *Engine) rebuildSQL(src string) string {
 	SELECT _id, _time, coalesce(_app_key, '') AS app, "service.instance.id" AS inst, "process.pid" AS pid,
 		"service.name" AS service, "deployment.environment.name" AS env,
 		json_extract(attributes, [` + strings.Join(paths, ", ") + `]) AS j,
-		coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.'))) > 0, false) AS test
+		` + testKeysSQL + ` AS test
 	FROM (` + src + `)
 ), f AS (
 	SELECT _id, _time, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,

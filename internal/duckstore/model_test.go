@@ -58,7 +58,7 @@ func TestModelViews(t *testing.T) {
 			rows.Scan(&n, &ty)
 			got = append(got, n+" "+ty)
 		}
-		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|raw VARCHAR|service.instance.id VARCHAR|process.pid BIGINT|service.name VARCHAR|deployment.environment.name VARCHAR|host.name VARCHAR|vcs.repository.url.full VARCHAR|vcs.ref.head.name VARCHAR|vcs.ref.head.revision VARCHAR|loghorn.run.id VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR|attributes JSON"
+		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|env_key VARCHAR|raw VARCHAR|service.instance.id VARCHAR|process.pid BIGINT|service.name VARCHAR|deployment.environment.name VARCHAR|host.name VARCHAR|vcs.repository.url.full VARCHAR|vcs.ref.head.name VARCHAR|vcs.ref.head.revision VARCHAR|loghorn.run.id VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR|attributes JSON"
 		if strings.Join(got, "|") != want {
 			t.Fatalf("logs columns\n got %s\nwant %s", strings.Join(got, "|"), want)
 		}
@@ -147,8 +147,8 @@ func TestModelTablesView(t *testing.T) {
 			got = append(got, n+" | "+c)
 		}
 		want := []string{
-			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR, attributes JSON`,
-			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, duration_ms DOUBLE, name VARCHAR, attributes JSON`,
+			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, env_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR, attributes JSON`,
+			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, env_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, duration_ms DOUBLE, name VARCHAR, attributes JSON`,
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -388,4 +388,22 @@ func TestFavoriteViewBindFailure(t *testing.T) {
 	if len(warned) != 1 || !strings.Contains(warned[0], `favorites."bad"`) {
 		t.Fatalf("warnings %q, want one naming favorites.\"bad\"", warned)
 	}
+}
+
+// TestModelViewsEnvKey: env_key is the record's _env, from logs and spans.
+func TestModelViewsEnvKey(t *testing.T) {
+	g := newRig(t)
+	g.add(
+		logRec(t, "api", "app", `,"test.case.name":"TestX"`),
+		logRec(t, "api", "app", `,"n":1`),
+	)
+	withModel(t, g, func() {
+		var tests, apps int
+		if err := g.e.DB().QueryRow(`SELECT count(*) FILTER (WHERE env_key = 'dev/test'), count(*) FILTER (WHERE env_key = 'dev/app') FROM logs`).Scan(&tests, &apps); err != nil {
+			t.Fatal(err)
+		}
+		if tests != 1 || apps != 1 {
+			t.Errorf("dev/test %d, dev/app %d, want 1 and 1", tests, apps)
+		}
+	}, appTable())
 }

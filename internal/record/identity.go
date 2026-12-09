@@ -14,6 +14,13 @@ const (
 	AttrCommit = "vcs.ref.head.revision"
 )
 
+// Environment keys: the _env value is "<where>/<what>". Today where is always
+// dev, and what is test for a record that carries a test.* key itself.
+const (
+	EnvDevApp  = "dev/app"
+	EnvDevTest = "dev/test"
+)
+
 // IdentityColumns are the identity attributes the table model (logs, spans)
 // has a column for, in column order: promoted ones from their own columns,
 // the others from the attributes, all read resource first. process.pid is a

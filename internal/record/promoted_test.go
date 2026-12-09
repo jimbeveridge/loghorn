@@ -31,6 +31,12 @@ func TestPromotedOf(t *testing.T) {
 			func(p Promoted) bool { return p.OtelScopeName == "lib" }},
 		{"span kind", Record{Source: SourceOtel, Fields: map[string]any{"kind": "SERVER"}},
 			func(p Promoted) bool { return p.SpanKind == "server" }},
+		{"vcs resource first", Record{Fields: map[string]any{"otel.resource.vcs.ref.head.name": "main", "vcs.ref.head.name": "other", "vcs.repository.url.full": "https://example.com/shop"}},
+			func(p Promoted) bool {
+				return p.VCSRefHeadName == "main" && p.VCSRepositoryURLFull == "https://example.com/shop"
+			}},
+		{"vcs not a string", Record{Fields: map[string]any{"vcs.ref.head.name": num("7")}},
+			func(p Promoted) bool { return p.VCSRefHeadName == "" }},
 		{"log kind", Record{Source: SourceLog, Fields: map[string]any{"kind": "SERVER"}},
 			func(p Promoted) bool { return p.SpanKind == "" }},
 	}
@@ -39,7 +45,7 @@ func TestPromotedOf(t *testing.T) {
 			t.Errorf("%s: got %+v", c.name, p)
 		}
 	}
-	want := []string{"service.name", "service.namespace", "service.instance.id", "deployment.environment.name", "process.pid", "otel.scope.name", "span.kind"}
+	want := []string{"service.name", "service.namespace", "service.instance.id", "deployment.environment.name", "process.pid", "otel.scope.name", "span.kind", "vcs.repository.url.full", "vcs.ref.head.name"}
 	if !reflect.DeepEqual(PromotedColumns, want) {
 		t.Errorf("PromotedColumns = %v", PromotedColumns)
 	}
