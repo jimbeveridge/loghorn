@@ -107,10 +107,14 @@
 - Number values in test records must be `json.Number`: `schema.Convert`
   rejects plain `float64`/`int64` as the wrong type.
 - Apply (`#run-query`) is the sidebar's default button: `wireSubmit` runs
-  it on Enter in any sidebar input, after the field's own handlers. It does
-  not cancel the key, because Enter is what fires `change` on Rows, a
-  relative From or a field name; a field that commits on Enter itself must
-  `preventDefault` it (as the filter value does) or it validates twice.
+  it on Enter in any sidebar input (and the search box's Enter calls it),
+  after the field's own handlers. It does not cancel the key, because Enter
+  is what fires `change` on LIMIT, a relative From or a field name. Query
+  pane controls (all but Mode and View) never run the query themselves:
+  they update state and call `markPending()`, which turns Apply green until
+  the next `runQuery` (any run takes every pending change; `pendingRange`
+  makes it reload the lists and an open aggregate). A filter row reaches
+  `state.filters` only when Apply commits it (`submitQuery`).
 - A button inside a control that redraws on its input's blur/change must
   `preventDefault` on `mousedown`, or the redraw swallows the click.
 - The server requires `plot` and `order` to be count or one of `aggregates`,

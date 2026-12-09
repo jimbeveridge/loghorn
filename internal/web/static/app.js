@@ -641,7 +641,7 @@ function rangeChanged(which) {
   if (sel.value !== "custom") {
     custom.hidden = true;
     state.range[which] = sel.value;
-    rangeApplied();
+    markPending(true);
     return;
   }
   custom.hidden = false;
@@ -663,7 +663,7 @@ function agoChanged(which) {
   if (!ok || state.range[which] === v) return;
   box.value = v;
   state.range[which] = v;
-  rangeApplied();
+  markPending(true);
 }
 
 function customChanged(which) {
@@ -672,15 +672,13 @@ function customChanged(which) {
   const d = new Date(v); // datetime-local is local time
   if (isNaN(d.getTime())) return;
   state.range[which] = d.toISOString();
-  rangeApplied();
+  markPending(true);
 }
 
-// rangeApplied runs what follows a new range: the lists, the results and an
-// open aggregate, which follows From and To. The aggregate goes after the
-// results, so the results' clearError doesn't wipe its error.
+// rangeApplied runs a new range at once; runQuery reloads what follows it.
 function rangeApplied() {
-  reloadLists();
-  Promise.resolve(runQuery()).finally(aggRangeChanged);
+  pendingRange = true;
+  return runQuery();
 }
 
 function wireBar() {
@@ -708,8 +706,12 @@ function wireBar() {
   $("to").addEventListener("change", () => rangeChanged("to"));
   $("from-custom").addEventListener("change", () => customChanged("from"));
   $("from-ago").addEventListener("change", () => agoChanged("from"));
-  $("from-ago").addEventListener("input", () => $("from-ago").classList.toggle("bad-input", !!$("from-ago").value.trim() && !isAgo($("from-ago").value)));
+  $("from-ago").addEventListener("input", () => {
+    $("from-ago").classList.toggle("bad-input", !!$("from-ago").value.trim() && !isAgo($("from-ago").value));
+    markPending();
+  });
   $("to-custom").addEventListener("change", () => customChanged("to"));
+  for (const id of ["from-custom", "to-custom"]) $(id).addEventListener("input", () => markPending());
   $("search").addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       // Esc clears the box and the search at once; only Chrome and Safari
@@ -720,16 +722,11 @@ function wireBar() {
     }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    state.search = $("search").value;
-    runQuery();
+    flashSubmit();
+    submitQuery();
   });
-  // The box's own clear (×) button empties it without a key press.
-  $("search").addEventListener("input", () => {
-    if ($("search").value === "" && state.search) {
-      state.search = "";
-      runQuery();
-    }
-  });
+  // Typing (or the box's own clear button) waits for Apply.
+  $("search").addEventListener("input", () => markPending());
   $("refresh").addEventListener("click", () => refresh());
   $("sb-view").addEventListener("change", () => {
     setView($("sb-view").value);
@@ -2232,8 +2229,9 @@ function wireLimit() {
       return;
     }
     state.limit = n === DEFAULT_LIMIT ? 0 : n;
-    runQuery();
+    markPending();
   });
+  input.addEventListener("input", () => markPending());
   $("more-btn").addEventListener("click", () => loadBatch(true));
   $("more-first").addEventListener("click", () => loadBatch(false));
 }
@@ -2712,7 +2710,37 @@ async function fillContext(container, sec, body, seq, before, after) {
 let querySeq = 0;
 let shownRequest = ""; // the request (JSON) of the results on screen
 
+// A change in the Query pane's controls (all but Mode and View) or the
+// search box doesn't run the query: it goes into state (a filter row, when
+// Apply commits it) and turns Apply green (markPending). Apply, Enter in a
+// text box, or any other run of the query takes every pending change.
+// pendingRange: From or To changed, so the lists and an open aggregate
+// must follow too.
+let pendingRange = false;
+
+function markPending(ranged = false) {
+  if (ranged) pendingRange = true;
+  $("run-query").classList.add("pending");
+}
+
+// runQuery runs the query with the state as it is, which takes any pending
+// change. After a new range the lists and an open aggregate follow it; the
+// aggregate goes after the results, so the results' clearError doesn't
+// wipe its error.
 export async function runQuery() {
+  const ranged = pendingRange;
+  pendingRange = false;
+  $("run-query").classList.remove("pending");
+  if (!ranged) return runResults();
+  reloadLists();
+  try {
+    await runResults();
+  } finally {
+    aggRangeChanged();
+  }
+}
+
+async function runResults() {
   dropClearedFav();
   syncFavHead();
   saveURL();
@@ -3214,19 +3242,17 @@ function setTripleError(t, msg) {
   t.row.classList.toggle("rejected", !!msg);
 }
 
-// commitTriple brings t's filter in line with its inputs and runs the
-// query: a complete triple takes its place, an incomplete one is dropped.
-// The query validates it (filterRefused puts a refusal on the row). With
-// quiet, it leaves running the query to the caller (submitQuery).
-async function commitTriple(t, quiet = false) {
-  const run = () => (quiet ? undefined : runQuery());
+// commitTriple brings t's filter in line with its inputs, for Apply
+// (submitQuery), which then runs the query: a complete triple takes its
+// place, an incomplete one is dropped. The query validates it
+// (filterRefused puts a refusal on the row).
+function commitTriple(t) {
   const f = candidate(t);
   if (!f) {
     setTripleError(t, "");
     if (t.filter) {
       t.filter = null;
       syncFilters();
-      run();
     }
     return;
   }
@@ -3234,7 +3260,6 @@ async function commitTriple(t, quiet = false) {
   t.filter = f;
   setTripleError(t, "");
   syncFilters();
-  run();
 }
 
 // submitQuery is the sidebar's default button (Apply): it takes every filter
@@ -3247,7 +3272,7 @@ async function submitQuery(e) {
     if (v && !isMulti(t.op)) t.value = v.value;
   }
   state.search = $("search").value;
-  await Promise.all(rows.map((t) => commitTriple(t, true)));
+  for (const t of rows) commitTriple(t);
   runQuery();
 }
 
@@ -3348,7 +3373,7 @@ function removeTriple(t) {
     t.row.remove();
     if (t.filter && t.parent.filter) {
       syncFilters();
-      runQuery();
+      markPending();
     }
     return;
   }
@@ -3368,7 +3393,7 @@ function removeTriple(t) {
   ensureEmptyTriple();
   if (changed) {
     syncFilters();
-    runQuery();
+    markPending();
   }
 }
 
@@ -3401,7 +3426,7 @@ function pickTripleField(t, path) {
   t.row.querySelector(".t-or").hidden = !path || !!t.parent;
   if (had) {
     syncFilters();
-    runQuery();
+    markPending();
   }
   if (field) t.row.querySelector(".t-op").focus();
 }
@@ -3409,6 +3434,9 @@ function pickTripleField(t, path) {
 function tripleRow(t) {
   const row = el("div", "triple" + (t.parent ? " t-alt" : ""));
   t.row = row;
+  // Any keystroke or choice in the row (field, operator, value, tags)
+  // turns Apply green at once.
+  row.addEventListener("input", () => markPending());
   const x = el("button", "chip-x t-x", "×");
   x.type = "button";
   x.title = "remove this filter";
@@ -3422,7 +3450,7 @@ function tripleRow(t) {
     if (isMulti(t.op) && !isMulti(was)) t.tags = t.value ? [t.value] : [];
     else if (!isMulti(t.op) && isMulti(was)) t.value = t.tags[0] || "";
     drawValue(t);
-    commitTriple(t);
+    markPending(); // Apply commits the row
   });
   const err = el("span", "inline-error t-error");
   err.setAttribute("role", "alert");
@@ -3469,7 +3497,7 @@ function drawValue(t) {
   if (!t.op || noValue(t.op)) return;
   const field = fieldByPath(t.path) || { path: t.path, type: "string" };
   if (isMulti(t.op)) {
-    tagInput(box, t.tags, t.path, () => commitTriple(t));
+    tagInput(box, t.tags, t.path, () => markPending());
     return;
   }
   let input;
@@ -3493,8 +3521,7 @@ function drawValue(t) {
   input.value = t.value;
   input.setAttribute("aria-label", "value");
   input.addEventListener("change", () => {
-    t.value = input.value;
-    commitTriple(t);
+    t.value = input.value; // Apply commits the row
   });
   // Enter runs the Apply button (wireSubmit), which commits this row; no
   // change event besides, which would validate the row a second time.
@@ -3557,7 +3584,7 @@ function drawGroupBy() {
     x.addEventListener("click", () => {
       state.groupBy.splice(i, 1);
       drawGroupBy();
-      runQuery();
+      markPending();
     });
     tag.append(x);
     tags.append(tag);
@@ -3566,7 +3593,7 @@ function drawGroupBy() {
     if (p && fieldByPath(p) && !state.groupBy.includes(p)) {
       state.groupBy.push(p);
       drawGroupBy();
-      runQuery();
+      markPending();
       return;
     }
     drawGroupBy();
@@ -3615,7 +3642,7 @@ function drawPlot() {
     const a = state.aggregates.find((x) => plotKey(x) === sel.value);
     state.plot = a ? { ...a } : { op: "count" };
     drawChart();
-    runQuery();
+    markPending();
   });
   box.replaceChildren(sel);
   drawChart();
@@ -3641,7 +3668,7 @@ function drawChart() {
   sel.value = ok ? state.chart : "line";
   sel.addEventListener("change", () => {
     state.chart = sel.value;
-    runQuery();
+    markPending();
   });
   box.replaceChildren(sel);
 }
@@ -3662,7 +3689,7 @@ function drawTop() {
   sel.value = String(state.top);
   sel.addEventListener("change", () => {
     state.top = Number(sel.value);
-    runQuery();
+    markPending();
   });
   box.replaceChildren(sel);
 }
@@ -3687,7 +3714,7 @@ function drawOrder() {
     const o = a ? { ...a } : { op: "count" };
     if (asc) o.asc = true;
     state.order = o;
-    runQuery();
+    markPending();
   });
   const dir = el("button", "order-dir", asc ? "↑ asc" : "↓ desc");
   dir.type = "button";
@@ -3699,7 +3726,7 @@ function drawOrder() {
     else o.asc = true;
     state.order = o;
     drawOrder();
-    runQuery();
+    markPending();
   });
   row.append(sel, dir);
   box.replaceChildren(row);
@@ -3738,7 +3765,7 @@ function drawSort() {
   // in flight must not put back the field this control was drawn with.
   sel.addEventListener("change", () => {
     state.sort = { field: sel.value, desc: listSort().desc };
-    runQuery();
+    markPending();
   });
   const dir = el("button", "order-dir", s.desc ? "↓ desc" : "↑ asc");
   dir.type = "button";
@@ -3747,7 +3774,8 @@ function drawSort() {
   dir.addEventListener("click", () => {
     const now = listSort();
     state.sort = { field: now.field, desc: !now.desc };
-    runQuery();
+    drawSort();
+    markPending();
   });
   const row = el("div", "metric");
   row.append(sel, dir);
@@ -3770,7 +3798,7 @@ function drawBucket() {
     state.bucket = sel.value;
     autoBucket = "";
     drawBucket();
-    runQuery();
+    markPending();
   });
   box.replaceChildren(sel);
 }
@@ -3800,7 +3828,7 @@ function drawMetrics() {
       r.op = op.value;
       syncAggregates();
       drawMetrics();
-      if (had || metricReady(r)) runQuery();
+      if (had || metricReady(r)) markPending();
     });
     const fsel = el("select", "m-field");
     fsel.setAttribute("aria-label", "number field");
@@ -3820,7 +3848,7 @@ function drawMetrics() {
     fsel.addEventListener("change", () => {
       r.field = fsel.value;
       syncAggregates();
-      runQuery();
+      markPending();
     });
     const x = el("button", "chip-x", "×");
     x.type = "button";
@@ -3830,7 +3858,7 @@ function drawMetrics() {
       const had = metricReady(r);
       syncAggregates();
       drawMetrics();
-      if (had) runQuery();
+      if (had) markPending();
     });
     row.append(op, fsel, x);
     box.append(row);

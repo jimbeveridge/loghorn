@@ -10,6 +10,7 @@
   --rail-head: #e4e8ee; /* a section title inside the rail */
   --input-bg: #ffffff;
   --accent: #2f6fdb;
+  --apply: #1f9a4b; /* Apply with a change waiting: green at the accent's saturation */
   --bad-fg: #9a4b00;
   --bad-bg: #fff3e0;
   --err-fg: #8a1414;
@@ -73,6 +74,7 @@
     --rail-head: #252a32;
     --input-bg: #1e232a;
     --accent: #6fa0f0;
+    --apply: #2a9d55;
     --bad-fg: #f0b060;
     --bad-bg: #3a2a12;
     --err-fg: #ffb4b4;
@@ -299,10 +301,13 @@ body.in-view .fav-head, body.in-view .fav-reset { display: none; }
 /* Reset and Apply, at the top right of the Query pane. */
 .sb-apply { display: flex; justify-content: flex-end; gap: 6px; }
 .sb-cols-note { margin: 0; font-size: 12.5px; }
-button.primary { color: #fff; background: var(--accent); border-color: var(--accent); font-weight: 600; padding: 3px 14px; }
-button.primary:hover { filter: brightness(1.1); }
+/* Apply: a plain button until a change waits for it, then green (the
+   accent's saturation), so an edit that hasn't run yet shows. */
+button.apply { font-weight: 600; padding: 3px 14px; }
+button.apply.pending { color: #fff; background: var(--apply); border-color: var(--apply); }
+button.apply.pending:hover { filter: brightness(1.1); }
 .kbd { font-weight: 400; opacity: 0.8; margin-left: 2px; }
-button.primary.flash { animation: submit-flash 0.35s ease-out; }
+button.apply.flash { animation: submit-flash 0.35s ease-out; }
 @keyframes submit-flash {
   0% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
   30% { transform: scale(0.92); filter: brightness(1.35); }
