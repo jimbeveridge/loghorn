@@ -35,12 +35,44 @@ const runsEnvColumn = "_env"
 // the app). A runs query (record.SourceRuns) keeps only q.Focus's env
 // (Focus.RunsCond).
 func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time) (Result, error) {
-	if err := q.Validate(s); err != nil {
+	x, res, err := newSQLRun(ctx, b, s, q, now)
+	if err != nil {
 		return Result{}, err
+	}
+	from, to, view := res.From, x.to, res.View
+	var total, matched int64
+	if err := x.row("SELECT (SELECT count(*) FROM r), (SELECT count(*) FROM m)", nil, &total, &matched); err != nil {
+		return Result{}, err
+	}
+	res.StreamTotal, res.Matched = int(total), int(matched)
+
+	switch view {
+	case "table":
+		err = x.table(&res)
+	case "graph":
+		res.Graph, err = x.graph(from, to, time.Local)
+		res.Columns, res.Rows = []Column{}, []Row{}
+	case "heatmap":
+		res.Heatmap, err = x.heatmap(from, to, time.Local)
+		res.Columns, res.Rows = []Column{}, []Row{}
+	default:
+		err = x.samples(&res)
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	return res, nil
+}
+
+// newSQLRun validates q and builds its run: the WITH clause (relation and
+// matches) and the result's range and view, which RunSQL and Edges share.
+func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time) (*sqlRun, Result, error) {
+	if err := q.Validate(s); err != nil {
+		return nil, Result{}, err
 	}
 	from, to, err := q.Range.Resolve(now)
 	if err != nil {
-		return Result{}, err
+		return nil, Result{}, err
 	}
 	src := q.Source
 	if src == "" {
@@ -83,31 +115,12 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 	if to.IsZero() {
 		res.To = now
 	}
-	var total, matched int64
-	if err := x.row("SELECT (SELECT count(*) FROM r), (SELECT count(*) FROM m)", nil, &total, &matched); err != nil {
-		return Result{}, err
-	}
-	res.StreamTotal, res.Matched = int(total), int(matched)
-
-	switch view {
-	case "table":
-		err = x.table(&res)
-	case "graph":
-		res.Graph, err = x.graph(from, to, time.Local)
-		res.Columns, res.Rows = []Column{}, []Row{}
-	case "heatmap":
-		res.Heatmap, err = x.heatmap(from, to, time.Local)
-		res.Columns, res.Rows = []Column{}, []Row{}
-	default:
-		err = x.samples(&res)
-	}
-	if err != nil {
-		return Result{}, err
-	}
-	return res, nil
+	x.to = to
+	return x, res, nil
 }
 
 type sqlRun struct {
+	to   time.Time // the resolved range end (zero when open)
 	ctx  context.Context
 	b    Backend
 	s    schema.Schema
@@ -862,28 +875,36 @@ func groupArg(v any, f schema.Field) any {
 	return v
 }
 
-func (x *sqlRun) heatmap(from, to time.Time, loc *time.Location) (*Heatmap, error) {
+// heatBounds is the heatmap's one bounds statement: the records without a
+// usable duration or time, the lowest positive and highest duration (lo 1
+// and hi -Inf when none), and the earliest and latest time of the rest.
+func (x *sqlRun) heatBounds() (skipped int64, lo, hi float64, first, last time.Time, n int64, err error) {
 	d := v(x.dur)
-	h := &Heatmap{}
-	var skipped int64
 	var minPos, maxD sql.NullFloat64
-	var first, last sql.NullTime
-	var n int64
+	var f, l sql.NullTime
 	ok := d + " IS NOT NULL AND _time IS NOT NULL"
-	err := x.row("SELECT count(*) FILTER (WHERE NOT ("+ok+")), min("+d+") FILTER (WHERE "+ok+" AND "+d+" > 0), max("+d+") FILTER (WHERE "+ok+"), min(_time) FILTER (WHERE "+ok+"), max(_time) FILTER (WHERE "+ok+"), count(*) FILTER (WHERE "+ok+") FROM m",
-		nil, &skipped, &minPos, &maxD, &first, &last, &n)
-	if err != nil {
-		return nil, err
-	}
-	h.Skipped = int(skipped)
-	lo, hi := 1.0, math.Inf(-1)
+	err = x.row("SELECT count(*) FILTER (WHERE NOT ("+ok+")), min("+d+") FILTER (WHERE "+ok+" AND "+d+" > 0), max("+d+") FILTER (WHERE "+ok+"), min(_time) FILTER (WHERE "+ok+"), max(_time) FILTER (WHERE "+ok+"), count(*) FILTER (WHERE "+ok+") FROM m",
+		nil, &skipped, &minPos, &maxD, &f, &l, &n)
+	lo, hi = 1.0, math.Inf(-1)
 	if minPos.Valid {
 		lo = minPos.Float64
 	}
 	if maxD.Valid {
 		hi = maxD.Float64
 	}
-	starts, size, name, _, err := axis(first.Time, last.Time, n > 0, x.q.Bucket, from, to, loc)
+	return skipped, lo, hi, f.Time, l.Time, n, err
+}
+
+func (x *sqlRun) heatmap(from, to time.Time, loc *time.Location) (*Heatmap, error) {
+	d := v(x.dur)
+	skipped, lo, hi, first, last, n, err := x.heatBounds()
+	if err != nil {
+		return nil, err
+	}
+	h := &Heatmap{}
+	ok := d + " IS NOT NULL AND _time IS NOT NULL"
+	h.Skipped = int(skipped)
+	starts, size, name, _, err := axis(first, last, n > 0, x.q.Bucket, from, to, loc)
 	if err != nil {
 		return nil, err
 	}

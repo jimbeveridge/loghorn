@@ -428,6 +428,23 @@ func (s *Store) Schema(app, source string) (schema.Schema, error) {
 // (record.SourceRuns) lists every run of its app: only its focus's env
 // narrows it (Focus.OnlyEnv).
 func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now time.Time) (res query.Result, err error) {
+	return s.run(ctx, q, func(b query.Backend, q query.Query) (query.Result, error) {
+		return query.RunSQL(ctx, b, sch, q, now)
+	})
+}
+
+// Edges is Query for the SQL export: query.Edges, which resolves only the
+// range and the graph's or heatmap's edges and reads none of the rows. It
+// takes the same read lock, read-only transaction and focus as Query.
+func (s *Store) Edges(ctx context.Context, sch schema.Schema, q query.Query, now time.Time) (query.Result, error) {
+	return s.run(ctx, q, func(b query.Backend, q query.Query) (query.Result, error) {
+		return query.Edges(ctx, b, sch, q, now)
+	})
+}
+
+// run is Query's and Edges' shared frame: the read lock, a read-only
+// transaction and q's focus as Store.Query documents it.
+func (s *Store) run(ctx context.Context, q query.Query, fn func(query.Backend, query.Query) (query.Result, error)) (res query.Result, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 		if q.Source == record.SourceRuns {
@@ -441,7 +458,7 @@ func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now
 		} else {
 			q.Focus = nil
 		}
-		res, err = query.RunSQL(ctx, queryBackend(onConn{s.e, conn}), sch, q, now)
+		res, err = fn(queryBackend(onConn{s.e, conn}), q)
 		return err
 	})
 	return res, err

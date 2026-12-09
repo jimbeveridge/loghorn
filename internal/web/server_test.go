@@ -1083,6 +1083,10 @@ func TestQueryFormatSQL(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, "time_bucket(") && !strings.Contains(body, "date_trunc('day'") {
 		t.Errorf("graph sql = %d %s", resp.StatusCode, body)
 	}
+	resp, body = post(`{"stream":"app","range":{"from":"all"},"view":"graph","bucket":"1h","format":"sql"}`)
+	if resp.StatusCode != 200 || !strings.Contains(body, "WITH matched AS") {
+		t.Errorf("graph sql = %d %s", resp.StatusCode, body)
+	}
 	resp, body = post(`{"stream":"app","range":{"from":"all"},"view":"table","groupBy":["method"],"format":"sql"}`)
 	if resp.StatusCode != 200 || !strings.Contains(body, `GROUP BY "method"`) {
 		t.Errorf("table sql = %d %s", resp.StatusCode, body)

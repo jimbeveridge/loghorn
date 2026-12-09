@@ -51,6 +51,12 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 	devApp := record.EnvDevApp
 	focus := &query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: &devApp, query.FacetBranch: sp("main")}}
 	lo := 0.0
+	type pushCase struct {
+		name   string
+		source string
+		q      query.Query
+		edges  bool // the SQL export's Edges, not Query
+	}
 	cases := []struct {
 		name   string
 		source string
@@ -71,8 +77,15 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		{"heatmap cell", record.SourceOtel, query.Query{Range: rng, View: "heatmap", Cell: &query.HeatCell{
 			From: from.Add(24 * time.Hour), To: to.Add(-24 * time.Hour), Lo: &lo, Hi: 100}}},
 	}
-	now := to.Add(time.Hour)
+	var all []pushCase
 	for _, c := range cases {
+		all = append(all, pushCase{c.name, c.source, c.q, false})
+	}
+	all = append(all,
+		pushCase{"edges graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h", Focus: focus}, true},
+		pushCase{"edges heatmap", record.SourceOtel, query.Query{Range: rng, View: "heatmap", Focus: focus}, true})
+	now := to.Add(time.Hour)
+	for _, c := range all {
 		t.Run(c.name, func(t *testing.T) {
 			sch, err := s.Schema("shop", c.source)
 			if err != nil {
@@ -82,7 +95,11 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 			mu.Lock()
 			stmts = nil
 			mu.Unlock()
-			if _, err := s.Query(context.Background(), sch, c.q, now); err != nil {
+			run := s.Query
+			if c.edges {
+				run = s.Edges
+			}
+			if _, err := run(context.Background(), sch, c.q, now); err != nil {
 				t.Fatal(err)
 			}
 			mu.Lock()
@@ -90,6 +107,9 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 			mu.Unlock()
 			checked := 0
 			for _, r := range got {
+				if c.edges && strings.Contains(r.q, "count(*) FROM r") {
+					t.Errorf("Edges sent a count statement: %s", r.q)
+				}
 				if strings.HasSuffix(strings.TrimSpace(r.q), "SELECT (SELECT count(*) FROM r), (SELECT count(*) FROM m)") {
 					continue
 				}

@@ -649,7 +649,12 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	res, err := s.o.Store.Query(r.Context(), sch, q, s.o.Now())
+	run := s.o.Store.Query
+	if format == export.SQL {
+		// The SQL freezes only the range and the bucket and band edges.
+		run = s.o.Store.Edges
+	}
+	res, err := run(r.Context(), sch, q, s.o.Now())
 	if err != nil {
 		// Validate has refused what the request got wrong; what fails
 		// here is the engine.

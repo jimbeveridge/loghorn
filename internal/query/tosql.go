@@ -92,9 +92,10 @@ var modelColumns = []string{"seq", "time", "app_key", "env_key", "raw", "attribu
 var sqlZone = localZoneName
 
 // ToSQL translates q into a DuckDB statement over the table model in
-// SQLHeader that selects the same rows RunSQL does. r is the result of running
-// q; it supplies what exists only after a run (the samples column list when
-// q names none, the graph and heatmap bucket, the heatmap bands). Anything
+// SQLHeader that selects the same rows RunSQL does. r is the result of RunSQL
+// or of Edges (which reads no rows); it supplies what exists only after
+// resolving (the samples column list, the graph and heatmap bucket, the
+// heatmap bands). Anything
 // that cannot be expressed exactly is an error. The layout is written here by
 // hand, not by internal/sqlfmt, which drops quotes around names.
 func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
