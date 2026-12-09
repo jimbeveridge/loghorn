@@ -29,7 +29,7 @@ const CURRENT = "current"; // the select's value for a focus no listed workspace
 export const focus = { constraints: {}, run: "all", at: "" };
 
 let present = false; // the page has a focus; without one, none is sent
-let fresh = false; // adoptEnv made the focus: adoptDefault still names its workspace
+let pendingEnv = ""; // with no focus yet, the env adoptEnv chose; adoptDefault makes the focus
 let latestEnvs = 0; // the newest loadEnvs call; an older answer is dropped
 let envs = []; // the app's environments the box lists, newest first
 let owner = null; // the app the focus belongs to; null before the first app
@@ -53,7 +53,7 @@ export function hasFocus() {
 
 function setFocus(f) {
   present = !!f;
-  fresh = false;
+  pendingEnv = "";
   focus.constraints = f ? Object.assign({}, f.constraints) : {};
   focus.run = f && f.run ? f.run : "all";
   focus.at = f && f.at ? f.at : "";
@@ -172,6 +172,7 @@ export function useFocusFor(app, fromURL) {
   shown = [];
   lanes = [];
   envs = [];
+  pendingEnv = "";
   if (!remembers(app)) {
     setFocus(null);
     return true;
@@ -186,10 +187,10 @@ export function useFocusFor(app, fromURL) {
 }
 
 // otherConstraints are the focus's constraints besides the workspace's, as
-// requests carry them.
+// requests carry them; with no focus yet, the env adoptEnv chose.
 function otherConstraints() {
   const o = {};
-  const c = sent(focus.constraints);
+  const c = sent(present ? focus.constraints : { env: pendingEnv });
   for (const fc of FACETS) if (!WORKSPACE.includes(fc) && has(c, fc)) o[fc] = c[fc];
   return o;
 }
@@ -221,22 +222,27 @@ export async function loadWorkspaces(app, mine) {
   return pairs.sort((a, b) => lastMs(b) - lastMs(a));
 }
 
-// adoptDefault names the default workspace when app has no focus yet, or
-// only the one adoptEnv just made: the most recently active of pairs
-// (loadWorkspaces' order, loaded in the adopted environment), all runs, the
-// environment kept. It reports whether it did; the caller writes the URL.
+// adoptDefault makes the page's focus when app has none yet: the env
+// adoptEnv chose and the most recently active of pairs (loadWorkspaces'
+// order, loaded in that env), all runs; with no pairs, the env alone. Until
+// then requests carry no focus, so the server's default (dev/app, the latest
+// workspace) applies. It reports whether it made one; the caller writes the
+// URL.
 export function adoptDefault(app, pairs) {
-  if ((present && !fresh) || !remembers(app) || app !== owner || !pairs || !pairs.length) return false;
-  const constraints = present ? Object.assign({}, focus.constraints) : {};
-  for (const fc of WORKSPACE) constraints[fc] = pairs[0].values[fc] ?? null;
+  if (present || !remembers(app) || app !== owner) return false;
+  const named = !!(pairs && pairs.length);
+  if (!named && !pendingEnv) return false;
+  const constraints = {};
+  if (pendingEnv) constraints.env = pendingEnv;
+  if (named) for (const fc of WORKSPACE) constraints[fc] = pairs[0].values[fc] ?? null;
   setFocus({ constraints, run: "all", at: "" });
   rememberFocus(app);
   return true;
 }
 
-// needsDefault reports whether app's focus still waits for adoptDefault.
+// needsDefault reports whether app has no focus yet: adoptDefault makes it.
 export function needsDefault(app) {
-  return remembers(app) && app === owner && (!present || fresh);
+  return remembers(app) && app === owner && !present;
 }
 
 // ---- the environment box ----
@@ -257,29 +263,22 @@ export async function loadEnvs(app, mine) {
   return envList(data && data.facets ? data.facets.env : null);
 }
 
-// adoptEnv makes the focus's environment one app has (pickEnv): the focus's,
-// or the remembered one, when it is All or listed, else the default. With no
-// focus yet it makes one, {env}, all runs, whose workspace adoptDefault then
-// names. It reports whether the env requests carry changed: a focus made
-// with dev/app is what the server's default already applied. An app with no
-// environments yet keeps its focus as it is.
+// adoptEnv makes the focus's environment one app has (pickEnv): the
+// focus's when it is All or listed, else the default. With no focus yet it
+// only notes the default (pendingEnv) for adoptDefault, so nothing is sent
+// before the workspace is named. It reports whether the env requests carry
+// changed: with no focus, the server's default env is dev/app. An app with
+// no environments yet keeps its focus as it is.
 export function adoptEnv(app, list) {
   if (!remembers(app) || app !== owner || !list || !list.length) return false;
-  const was = present ? sent(focus.constraints).env ?? null : DEV_APP;
-  let cur = present ? focus.constraints.env : undefined;
-  if (cur === undefined) {
-    const r = recalledFocus(app);
-    cur = r ? r.constraints.env : undefined;
-  }
-  const env = pickEnv(cur ?? null, list);
   if (!present) {
-    setFocus({ constraints: { env }, run: "all", at: "" });
-    fresh = true;
-  } else if (focus.constraints.env !== env) {
-    focus.constraints.env = env;
-  } else {
-    return false;
+    pendingEnv = pickEnv(null, list);
+    return pendingEnv !== DEV_APP;
   }
+  const was = sent(focus.constraints).env ?? null;
+  const env = pickEnv(focus.constraints.env ?? null, list);
+  if (focus.constraints.env === env) return false;
+  focus.constraints.env = env;
   rememberFocus(app);
   return (env === ALL_ENVS ? null : env) !== was;
 }
@@ -306,7 +305,7 @@ export function renderEnvs(app, list) {
   sel.disabled = false;
   filter.hidden = envs.length < ENV_FILTER_MIN;
   if (filter.hidden) filter.value = "";
-  const cur = present && focus.constraints.env ? focus.constraints.env : ALL_ENVS;
+  const cur = present ? focus.constraints.env || ALL_ENVS : pendingEnv || ALL_ENVS;
   sel.append(option("All environments", ALL_ENVS, "every environment: no env condition"));
   const listed = filterEnvs(envs, filter.value);
   if (cur !== ALL_ENVS && !listed.includes(cur)) listed.unshift(cur);

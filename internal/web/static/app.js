@@ -1068,8 +1068,10 @@ async function runHeatmapQuery(mine, owners) {
   moreSeq++;
   try {
     const sent = JSON.stringify(request(state));
+    const focusKey = resultKey();
     const r = await api("POST", "/api/query", request(state));
     if (!live()) return;
+    if (focusKey !== resultKey()) return runResults(); // the focus changed meanwhile
     renderHeatmapResult(r, key, keep);
     shownRequest = sent;
   } catch (err) {
@@ -1209,7 +1211,9 @@ async function loadLists() {
     if (!envChanged && lastResultKey === before) lastResultKey = resultKey();
     saveURL();
   }
-  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey();
+  // A query still on its way reruns itself (runResults); an openDefault in
+  // progress runs its own.
+  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !(pendingDefault !== 0 && pendingDefault === defaultSeq);
   renderApps();
   renderEnvs(app, e);
   renderWorkspaces(app, w);
@@ -2776,9 +2780,11 @@ async function runResults() {
   if (state.view === "heatmap") return runHeatmapQuery(mine, owners);
   try {
     const sent = JSON.stringify(request(state));
+    const key = resultKey();
     const [body, extra] = withPick(request(state));
     const result = await api("POST", "/api/query", body);
     if (mine !== querySeq) return; // a newer query superseded this one
+    if (key !== resultKey()) return runResults(); // the focus changed meanwhile (loadLists adopted one)
     result.pick = extra;
     clearError();
     renderResult(result);
