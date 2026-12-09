@@ -10,7 +10,7 @@ import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, sta
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
 import { dropLegacyFocus, envFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, focusFromParams, focusJSON, focusParams, fullTitle, initFocus, loadEnvs, loadWorkspaces, needsDefault, renderEnvs, renderWorkspaces, setFocusFromURL, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -562,7 +562,8 @@ let urlHadQuery = false;
 // loadURL reads the query (q), the open favorite and the focus from the
 // page URL. A top-level app= (the URL ui and locate open, which has no q)
 // names the app when q names none. An older page's focus keys (run, at,
-// tests) are dropped from the URL (dropLegacyFocus), tests=only as env.
+// tests, host, commit, service beside app) are dropped from the URL
+// (dropLegacyFocus), tests=only as env.
 function loadURL() {
   const p = new URLSearchParams(location.search);
   urlFocus = focusFromParams(p);
@@ -1044,7 +1045,7 @@ function listSort() {
 // refresh, a sort or column change); otherwise the new result clears it.
 function renderHeatmapResult(result, key, keep) {
   const h = result.heatmap || {};
-  syncNoRecords(!h.total && !h.skipped);
+  syncNoRecords(!h.total && !h.skipped, result);
   autoBucket = state.bucket === "auto" ? h.bucket || "" : "";
   drawBucket();
   const carry = (keep || key === heatKeyDrawn) && heatSelCell;
@@ -1147,7 +1148,7 @@ let listsSeq = 0;
 
 // loadLists fetches the app's environments first and adopts one (so the
 // rest load in it), then the apps of the mode and range, the favorites of
-// the mode, app and range with their counts and the workspaces, and redraws the header and the favorites list. It returns false when a
+// the mode, app and range with their counts and the worktrees, and redraws the header and the favorites list. It returns false when a
 // newer call superseded this one (its answer is dropped).
 async function loadLists() {
   const mine = ++listsSeq;
@@ -1156,23 +1157,23 @@ async function loadLists() {
   const e = await loadEnvs(app, mine);
   if (mine !== listsSeq || e === null) return false;
   // The key a result drawn so far belongs to; with no focus yet, the
-  // server's default (dev/app, the latest workspace).
+  // server's default (dev/app, the latest worktree).
   const before = resultKey();
   const envChanged = adoptEnv(app, e);
   let w0 = null;
   let adopted = false;
   if (needsDefault(app)) {
     // No focus yet, or only the env adoptEnv just made: name the latest
-    // workspace of that env before the favorites load, so they
+    // worktree of that env before the favorites load, so they
     // count the focus the page shows.
-    w0 = await loadWorkspaces(app, mine);
+    w0 = await loadWorktrees(app, mine);
     if (mine !== listsSeq || w0 === null) return false;
     adopted = adoptDefault(app, w0);
   }
   const [a, f, w] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery()),
     api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery()),
-    w0 || loadWorkspaces(app, mine),
+    w0 || loadWorktrees(app, mine),
   ]);
   if (mine !== listsSeq || w === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
@@ -1186,7 +1187,7 @@ async function loadLists() {
     restoredFav = null;
   }
   // With no focus the server applied its default, dev/app and the most
-  // recently active workspace; the page now names it, and a result already
+  // recently active worktree; the page now names it, and a result already
   // drawn for the default belongs to the adopted focus too. An env the
   // requests did not carry (an old or retired one, or an app without
   // dev/app) means a result drawn so far is of another focus: run again.
@@ -1199,7 +1200,7 @@ async function loadLists() {
   const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !(pendingDefault !== 0 && pendingDefault === defaultSeq);
   renderApps();
   renderEnvs(app, e);
-  renderWorkspaces(app, w);
+  renderWorktrees(app, w);
   renderFavList();
   if (rerun) runQuery();
   return true;
@@ -1207,7 +1208,7 @@ async function loadLists() {
 
 // syncFocusApp gives the focus to the selected app when it belongs to
 // another: the URL's focus for the first app, else the app's remembered one,
-// else none (the server's default, adopted when the workspaces load).
+// else none (the server's default, adopted when the worktrees load).
 function syncFocusApp() {
   if (!state.app) return;
   useFocusFor(state.app, urlFocus);
@@ -1222,12 +1223,18 @@ function focusChanged() {
   runQuery();
 }
 
-// syncNoRecords shows, when a result is empty, a note with one way out: clear
-// the search when there is one, else switch to the other mode.
-function syncNoRecords(empty) {
+// syncNoRecords shows, when a result is empty, a note: when the focus has
+// no records at all (result.streamTotal 0), what it looks at (emptyText);
+// else one way out: clear the search when there is one, else switch to the
+// other mode.
+function syncNoRecords(empty, result) {
   const note = $("no-records");
   note.hidden = !empty;
   if (!empty) return;
+  if (hasFocus() && result && result.streamTotal === 0) {
+    note.replaceChildren(emptyText());
+    return;
+  }
   const link = el("button", "link inline-link");
   link.type = "button";
   if (state.search) {
@@ -1857,7 +1864,7 @@ function renderResult(result) {
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
-  syncNoRecords(!result.rows || result.rows.length === 0);
+  syncNoRecords(!result.rows || result.rows.length === 0, result);
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);
   else render(result);

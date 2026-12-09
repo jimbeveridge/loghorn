@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, envList, filterEnvs, defaultEnv, pickEnv, envFromParams, dropLegacyFocus } from "../static/envs.js";
+import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, FOCUS_FACETS, envList, filterEnvs, defaultEnv, pickEnv, envFromParams, dropLegacyFocus, isWorktree, nextFocus, worktreeLabels } from "../static/envs.js";
 
 test("constants", () => {
   assert.equal(ALL_ENVS, "*");
@@ -52,4 +52,43 @@ test("dropLegacyFocus drops tests after envFromParams read it", () => {
   assert.equal(envFromParams(p), "dev/test");
   assert.equal(dropLegacyFocus(p), true);
   assert.equal(p.toString(), "app=shop");
+});
+test("dropLegacyFocus drops host, commit, and service beside app", () => {
+  const p = new URLSearchParams("app=shop&host=h&service=s&commit=c&branch=main");
+  assert.equal(dropLegacyFocus(p), true);
+  assert.equal(p.toString(), "app=shop&branch=main");
+  const q = new URLSearchParams("service=shop"); // the app alias
+  assert.equal(dropLegacyFocus(q), false);
+  assert.equal(q.toString(), "service=shop");
+});
+test("FOCUS_FACETS are env, repo, branch", () => {
+  assert.deepEqual(FOCUS_FACETS, ["env", "repo", "branch"]);
+});
+const wt = { env: "dev/app", repo: "r", branch: "main" };
+test("nextFocus: All environments clears the worktree", () => {
+  assert.deepEqual(nextFocus(wt, "env", ALL_ENVS, []), { env: "*" });
+});
+test("nextFocus: a new env keeps a worktree it lists, drops one it lacks", () => {
+  assert.deepEqual(nextFocus(wt, "env", "dev/test", [{ values: { repo: "r", branch: "main" } }]), { env: "dev/test", repo: "r", branch: "main" });
+  assert.deepEqual(nextFocus(wt, "env", "dev/test", []), { env: "dev/test" });
+  assert.deepEqual(nextFocus(wt, "env", "dev/test", [{ values: { repo: "r2", branch: "main" } }]), { env: "dev/test" });
+  assert.deepEqual(nextFocus({ env: "dev/app", repo: null, branch: "x" }, "env", "dev/test", [{ values: { repo: null, branch: "x" } }]), { env: "dev/test", repo: null, branch: "x" });
+  assert.deepEqual(nextFocus({ env: "*" }, "env", "dev/test", [{ values: { repo: "r", branch: "main" } }]), { env: "dev/test" });
+});
+test("nextFocus: a worktree sets repo and branch, All worktrees clears them", () => {
+  assert.deepEqual(nextFocus(wt, "worktree", { repo: null, branch: "x" }, []), { env: "dev/app", repo: null, branch: "x" });
+  assert.deepEqual(nextFocus(wt, "worktree", { branch: "x" }, []), { env: "dev/app", repo: null, branch: "x" });
+  assert.deepEqual(nextFocus(wt, "worktree", null, []), { env: "dev/app" });
+});
+test("worktreeLabels adds the repo where branches repeat", () => {
+  const pairs = [{ values: { repo: "https://h/x/r1.git", branch: "main" } }, { values: { repo: "git@h:x/r2", branch: "main" } }, { values: { repo: "r1", branch: null } }];
+  assert.deepEqual(worktreeLabels(pairs), ["main · r1", "main · r2", "(no branch)"]);
+  assert.deepEqual(worktreeLabels([{ values: { repo: "r1", branch: "main" } }]), ["main"]);
+});
+test("isWorktree needs a repo or a branch", () => {
+  assert.equal(isWorktree({ repo: null, branch: null }), false);
+  assert.equal(isWorktree({}), false);
+  assert.equal(isWorktree({ repo: "r", branch: null }), true);
+  assert.equal(isWorktree({ repo: null, branch: "b" }), true);
+  assert.equal(isWorktree(null), false);
 });

@@ -163,12 +163,15 @@
   write them for `state.app` only. Under All (`*`) the favorites list shows
   every app's favorites, but writes to app favorites (and field settings)
   stay refused; global favorites can be written under any app.
-- The page's focus is not in `q`: it is URL parameters (`host`, `repo`,
-  `branch`, `env`, `service`, `commit`; empty = NULL), remembered per app
+- The page's focus is not in `q`: it is URL parameters (`app`, `env`,
+  `repo`, `branch`; empty = NULL), remembered per app
   (`loghorn.focus.<app>`), and sent with each record request (`focus.js`).
   A new request that selects records must send `focusJSON()`. An older
-  page's `run`, `at` and `tests` are dropped as they are read
-  (`dropLegacyFocus` in `envs.js`, after `envFromParams` reads `tests`).
+  page's `run`, `at`, `tests`, `host`, `commit` (and `service` beside
+  `app`) are dropped as they are read (`dropLegacyFocus` in `envs.js`,
+  after `envFromParams` reads `tests`). The header's group is ordered,
+  app › environment › worktree: a pick keeps only what still holds below
+  it (`nextFocus` in `envs.js`).
 - The page state (query and open favorite) is remembered per app and mode
   in `localStorage` under `loghorn.state.<app>.<source>` (`*` for All),
   written by `saveURL`. A load with no `q`, a mode switch
