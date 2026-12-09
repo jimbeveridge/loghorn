@@ -9,7 +9,7 @@ import { copyButton, copyTableBar } from "./copy.js";
 import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, stableAdaptive, stateKey, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { back as navBack, currentCrumbs, goTo as navGoTo, initNav, navState, runsCrumb } from "./nav.js";
-import { adoptDefault, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadRuns, loadWorkspaces, noteSince, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadEnvs, loadRuns, loadWorkspaces, needsDefault, noteSince, renderEnvs, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -46,7 +46,7 @@ const RUNS_COLUMNS = ["service", "env", "branch", "commit", "first_time", "durat
 const runsColumns = (app) => (app === "*" ? ["app_key"].concat(RUNS_COLUMNS) : RUNS_COLUMNS.slice());
 // PICK_FIELDS are what picking a run needs from its row; a Samples query in
 // Runs mode asks for the ones not shown too, and render takes them off.
-const PICK_FIELDS = ["key", "app_key", "host", "repo", "branch", "is_test"];
+const PICK_FIELDS = ["key", "app_key", "env_key", "host", "repo", "branch"];
 const CHARTS = ["line", "stacked"];
 const DEFAULT_TOP = 10;
 const TOPS = [5, 10, 20, 50, 100, 500, 1000];
@@ -1158,18 +1158,35 @@ async function chooseApp() {
 
 let listsSeq = 0;
 
-// loadLists fetches the apps of the mode and range and the favorites of the
-// mode, app and range with their counts, and redraws the app selector and
-// the favorites list. It returns false when a newer call superseded this
-// one (its answer is dropped).
+// loadLists fetches the app's environments first and adopts one (so the
+// rest load in it), then the apps of the mode and range, the favorites of
+// the mode, app and range with their counts, the workspaces and the runs,
+// and redraws the header and the favorites list. It returns false when a
+// newer call superseded this one (its answer is dropped).
 async function loadLists() {
   const mine = ++listsSeq;
   syncFocusApp();
   const app = state.app;
+  const e = await loadEnvs(app, mine);
+  if (mine !== listsSeq || e === null) return false;
+  // The key a result drawn so far belongs to; with no focus yet, the
+  // server's default (dev/app, the latest workspace).
+  const before = resultKey();
+  const envChanged = adoptEnv(app, e);
+  let w0 = null;
+  let adopted = false;
+  if (needsDefault(app)) {
+    // No focus yet, or only the env adoptEnv just made: name the latest
+    // workspace of that env before the favorites and runs load, so they
+    // count the focus the page shows.
+    w0 = await loadWorkspaces(app, mine);
+    if (mine !== listsSeq || w0 === null) return false;
+    adopted = adoptDefault(app, w0);
+  }
   const [a, f, w, r] = await Promise.all([
     api("GET", "/api/apps?" + appsQuery()),
     api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery()),
-    loadWorkspaces(app, mine),
+    w0 || loadWorkspaces(app, mine),
     loadRuns(app, mine),
   ]);
   if (mine !== listsSeq || w === null || r === null) return false;
@@ -1183,19 +1200,23 @@ async function loadLists() {
     }
     restoredFav = null;
   }
-  // With no focus the server applied its default, the most recently active
-  // workspace; the page now names it. A result already drawn for the
-  // default belongs to the adopted focus too.
-  const before = resultKey();
-  if (adoptDefault(app, w)) {
-    if (lastResultKey === before) lastResultKey = resultKey();
+  // With no focus the server applied its default, dev/app and the most
+  // recently active workspace; the page now names it, and a result already
+  // drawn for the default belongs to the adopted focus too. An env the
+  // requests did not carry (an old or retired one, or an app without
+  // dev/app) means a result drawn so far is of another focus: run again.
+  if (before !== resultKey()) {
+    if (!envChanged && lastResultKey === before) lastResultKey = resultKey();
     saveURL();
   }
+  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey();
   renderApps();
+  renderEnvs(app, e);
   renderWorkspaces(app, w);
   renderRuns(app, r);
   renderFavList();
   syncFilterWorkspace();
+  if (rerun) runQuery();
   return true;
 }
 
