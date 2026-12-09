@@ -42,8 +42,12 @@ func focusApp(w http.ResponseWriter, r *http.Request) (string, bool) {
 // name. A legacy focus key (query.LegacyFocusKeys: host, service, commit)
 // is skipped for one release; any other name that is not a facet writes a
 // 400 and returns false.
+//
+// A list that named only legacy names is a non-nil empty list, so callers
+// answer nothing rather than the default facets or a 400.
 func facetList(w http.ResponseWriter, r *http.Request, name string) ([]query.Facet, bool) {
 	var out []query.Facet
+	legacy := false
 	for _, p := range strings.Split(r.URL.Query().Get(name), ",") {
 		p = strings.TrimSpace(p)
 		if p == "" {
@@ -55,6 +59,7 @@ func facetList(w http.ResponseWriter, r *http.Request, name string) ([]query.Fac
 			known = known || k == fc
 		}
 		if !known && slices.Contains(query.LegacyFocusKeys, p) {
+			legacy = true
 			continue
 		}
 		if !known {
@@ -62,6 +67,9 @@ func facetList(w http.ResponseWriter, r *http.Request, name string) ([]query.Fac
 			return nil, false
 		}
 		out = append(out, fc)
+	}
+	if out == nil && legacy {
+		out = []query.Facet{}
 	}
 	return out, true
 }
@@ -88,6 +96,10 @@ func (s *server) focusFacets(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if pairs != nil && len(pairs) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"pairs": []store.FacetPair{}})
+			return
+		}
 		if len(pairs) == 0 {
 			writeError(w, http.StatusBadRequest, "pairs: name at least one facet")
 			return
@@ -104,7 +116,7 @@ func (s *server) focusFacets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if len(facets) == 0 {
+	if facets == nil {
 		for _, fc := range query.Facets {
 			if _, set := f.Constraints[fc]; !set {
 				facets = append(facets, fc)

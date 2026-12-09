@@ -280,13 +280,13 @@ func TestLocateFocusIsWorktree(t *testing.T) {
 	}
 	// Nothing on that branch: none, the branch's worktree.
 	if res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "brand-new", Host: "elsewhere", App: "shop"}); res.Step != "none" ||
-		strOf(res.Focus.Constraints[query.FacetBranch]) != "brand-new" {
+		res.Focus.Key() != devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), sp("brand-new"))).Key() {
 		t.Errorf("none with a branch: %+v (%s)", res, res.Focus.Key())
 	}
-	// Nothing at that commit, nor on the host: none, with the repo only.
+	// Nothing at that commit, nor on the host: none, r's worktree (the
+	// repo, no branch).
 	res = locate(t, s, LocateRequest{Repo: shopRepo, Commit: "abc", Host: "elsewhere", App: "shop"})
-	if _, has := res.Focus.Constraints[query.FacetBranch]; res.Step != "none" || has || !noHostOrCommit(res.Focus) ||
-		strOf(res.Focus.Constraints[query.FacetRepo]) != shopRepo {
+	if want := devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), nil)); res.Step != "none" || res.Focus.Key() != want.Key() || !noHostOrCommit(res.Focus) {
 		t.Errorf("none: %+v (%s)", res, res.Focus.Key())
 	}
 }

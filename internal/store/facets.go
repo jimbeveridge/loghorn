@@ -300,7 +300,7 @@ func eq(p *string, s string) bool { return p != nil && *p == s }
 // then the latest activity. Every step focuses on the matched row's
 // worktree (WorktreeFocus: its repo and branch). With no match the step is
 // "none": the app the checkout's records will most likely reach (noneApp)
-// and r's own repo and branch (each only when r has one). Every step's
+// and r's own worktree (an empty repo or branch is NULL; both empty, none). Every step's
 // focus takes an environment (locEnv): the matched worktree's (for none,
 // the app's), none when the app has no rows.
 func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, error) {
@@ -367,16 +367,17 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 	}
 	app := noneApp(all, r)
 	res := LocateResult{Step: StepNone, App: app}
-	f := query.Focus{App: app, Constraints: map[query.Facet]*string{}}
-	set := func(fc query.Facet, v string) {
-		if v != "" {
-			f.Constraints[fc] = &v
+	nonEmpty := func(s string) *string {
+		if s == "" {
+			return nil
 		}
+		return &s
 	}
-	set(query.FacetRepo, r.Repo)
-	set(query.FacetBranch, r.Branch)
-	setEnv(&f, locEnv(all, func(l locRow) bool { return l.app == app }))
-	res.Focus = f
+	var env *string
+	if e := locEnv(all, func(l locRow) bool { return l.app == app }); e != "" {
+		env = &e
+	}
+	res.Focus = query.WorktreeFocus(app, env, nonEmpty(r.Repo), nonEmpty(r.Branch))
 	res.Candidates = candidates(all, "", nil, now)
 	return res, nil
 }
@@ -409,17 +410,6 @@ func locEnv(all []locRow, match func(l locRow) bool) string {
 		return ""
 	}
 	return newest.env
-}
-
-// setEnv constrains f's env to env, unless env is "" (no constraint).
-func setEnv(f *query.Focus, env string) {
-	if env == "" {
-		return
-	}
-	if f.Constraints == nil {
-		f.Constraints = map[query.Facet]*string{}
-	}
-	f.Constraints[query.FacetEnv] = &env
 }
 
 // relatedApp reports whether l's app belongs to r's checkout: named r.App

@@ -41,11 +41,11 @@ func TestWhereSQL(t *testing.T) {
 		})
 	}
 	t.Run("no app range or focus", func(t *testing.T) {
-		host := "devbox-7"
+		branch := "devbox-7"
 		q := Query{
 			App:     "shop-api",
 			Range:   Range{From: "2026-01-02 03:04:05", To: "now"},
-			Focus:   &Focus{Constraints: map[Facet]*string{FacetBranch: &host}},
+			Focus:   &Focus{Constraints: map[Facet]*string{FacetBranch: &branch}},
 			Filters: []Filter{eq("span.kind", "server")},
 		}
 		got, err := WhereSQL(q, whereSchema)

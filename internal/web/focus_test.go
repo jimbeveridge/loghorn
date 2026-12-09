@@ -173,6 +173,17 @@ func TestFacetsSkipLegacy(t *testing.T) {
 	if _, ok := facets.Facets["branch"]; len(facets.Facets) != 1 || !ok {
 		t.Errorf("facets = %v; want branch only", facets.Facets)
 	}
+	// Only legacy names: an empty answer, not a 400 or every facet.
+	pairs.Pairs = nil
+	f.getJSON(t, "/api/focus/facets?app=shop-api&pairs=host", &pairs)
+	if len(pairs.Pairs) != 0 {
+		t.Errorf("pairs=host = %+v; want none", pairs)
+	}
+	facets.Facets = nil
+	f.getJSON(t, "/api/focus/facets?app=shop-api&facets=service,commit", &facets)
+	if len(facets.Facets) != 0 {
+		t.Errorf("facets=service,commit = %v; want none", facets.Facets)
+	}
 }
 
 func TestLocateNothing(t *testing.T) {
