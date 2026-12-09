@@ -302,3 +302,9 @@ float64 math.
 - A record added straight to an engine in a test needs
   `Seq = DayNumber(day)<<32 + n`: the archive reads the arrival day from
   `_id`'s high 32 bits, so a small `Seq` is day 0 and expires at once.
+- Open drops and rebuilds any `_instances` table without `env_key`. A test
+  of an older index layout must create that table with the old DDL, not
+  `ALTER TABLE … DROP COLUMN` a current one.
+- A full-table scan over `attributes` (validation, a migration check) must
+  walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
+  memory.
