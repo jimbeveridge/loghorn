@@ -18,7 +18,7 @@ import (
 const instancesConfigKey = "instances_config"
 
 // instancesConfig names what the index's rows mean: "instances 5", then a
-// line "<app>=<attr>" per app with a run attribute, sorted. The 4 is bumped
+// line "<app>=<attr>" per app with a run attribute, sorted. The 5 is bumped
 // whenever the index's meaning changes, so every file is rebuilt once.
 func instancesConfig(runAttrs map[string]string) string {
 	var lines []string

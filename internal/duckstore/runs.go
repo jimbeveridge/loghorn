@@ -53,9 +53,9 @@ func runsFields(pt ...any) []schema.Field {
 	return fs
 }
 
-// runsSelect is the body of loghorn.runs: one row per app, run and lane
-// (the run's instance, pid and launch rows grouped by query.LaneFacets,
-// NULL a value of its own), as query.Lanes lists runs. A run whose rows lie
+// runsSelect is the body of loghorn.runs: one row per app, run, lane and
+// environment (the run's instance, pid and launch rows grouped by
+// query.LaneFacets, NULL a value of its own, and by env_key), as query.Lanes lists runs. A run whose rows lie
 // in several lanes (a run attribute shared by several services) has a row
 // in each, with that lane's bounds and counts. commit is the run's, over
 // all its lanes: of its rows with a commit, the one with the lowest

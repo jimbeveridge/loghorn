@@ -581,7 +581,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
   (built-ins included) is also a view, `favorites."<id>"`, holding those columns, with
   both names where OTel renamed an attribute. `loghorn.fields` lists field paths with their SQL names
   and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
-  `loghorn.runs` lists every run, one row per run and lane, with its commit, times and
+  `loghorn.runs` lists every run, one row per run, lane and environment, with its commit, times and
   record count; its `key` is what `-focus run=` takes, and `is_test` is true when one of
   its records has a `test.*` (or `otel.resource.test.*`) key. A test run's key is
   `test:<id>`; `test_run_key` is that on every row (else the row's key), so grouping by
