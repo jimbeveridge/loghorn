@@ -139,6 +139,9 @@ func repoFocus(client *http.Client, base string, sess sock.Session, cwd string) 
 	} else if g.Commit != "" {
 		v.Set("commit", g.Commit)
 	}
+	if sess.Host != "" {
+		v.Set("host", sess.Host)
+	}
 	v.Set("app", filepath.Base(g.Root))
 	ctx, cancel := context.WithTimeout(context.Background(), locateTimeout)
 	defer cancel()

@@ -264,7 +264,7 @@ func TestRepoFocusBranch(t *testing.T) {
 		t.Fatalf("locate requests: %v", got)
 	}
 	q := got[0]
-	if q.Get("repo") != "https://example.com/acme/shop.git" || q.Get("branch") != "fix-bids" || q.Has("host") || q.Get("app") != "shop" || q.Has("commit") {
+	if q.Get("repo") != "https://example.com/acme/shop.git" || q.Get("branch") != "fix-bids" || q.Get("host") != "laptop" || q.Get("app") != "shop" || q.Has("commit") {
 		t.Errorf("locate query %v", q)
 	}
 	if l.App != "shop" || l.Focus.App != "shop" || l.Step != "branch" || !strings.Contains(l.URL, "branch=fix-bids") {
