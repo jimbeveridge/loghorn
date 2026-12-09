@@ -138,15 +138,17 @@ const runsHelp = `loghorn help runs: read one run's or one worktree's records
 query (and ui) read the focus of the git checkout they run in: inside one, a
 URL with no focus (and -focus unset) reads the checkout's workspace, all
 runs, and a note on stderr names it; -focus run=all reads every workspace.
--focus host=…,branch=…,run=<key> narrows a URL's query; -focus tests=only
-reads only test processes' records (by default they are left out).
+-focus host=…,branch=…,run=<key> narrows a URL's query; -focus env=dev/test
+reads only test records (those with a test.* key), env=dev/app the others,
+env=* both.
 'loghorn here' shows the focus of the current directory.
 
-In SQL, loghorn.runs has one row per run and lane (key, app_key, service,
-env, host, repo, branch, "commit", pid, first_time, last_time, duration_ms,
-records, instances, is_test, test_run, test_run_key), as the page's Runs mode
-lists them; key is what -focus run= takes, and is_test is true when one of
-the run's records has a test.* (or otel.resource.test.*) key. A run's key is
+In SQL, loghorn.runs has one row per run, lane and environment (key, app_key,
+env_key, service, env, host, repo, branch, "commit", pid, first_time,
+last_time, duration_ms, records, instances, is_test, test_run, test_run_key),
+as the page's Runs mode lists them; key is what -focus run= takes, and
+is_test is true when one of the run's records has a test.* (or
+otel.resource.test.*) key. A run's key is
 run:<value> for an app's run attribute, else test:<test_run> for a test
 process with a test run (the first of cicd.pipeline.run.id, test.run.id,
 test.run_id and the id of the loghorn run it ran under), else the instance's

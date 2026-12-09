@@ -452,7 +452,7 @@ func duckFocusLoad(t *testing.T, recs []record.Record) string {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString("SET TimeZone='UTC';\nCREATE SCHEMA loghorn;\n")
-	cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "raw VARCHAR"}
+	cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "env_key VARCHAR", "raw VARCHAR"}
 	for _, a := range record.IdentityColumns {
 		typ := "VARCHAR"
 		if a == "process.pid" {
@@ -467,7 +467,13 @@ func duckFocusLoad(t *testing.T, recs []record.Record) string {
 		if !r.Time.IsZero() {
 			tm, _ = timestampLit(r.Time)
 		}
-		vals := []string{strconv.Itoa(r.Seq), tm, "'" + r.AppKey + "'", "'m'"}
+		env := record.EnvDevApp // as duckstore's envOf
+		for k := range r.Fields {
+			if strings.HasPrefix(k, "test.") || strings.HasPrefix(k, "otel.resource.test.") {
+				env = record.EnvDevTest
+			}
+		}
+		vals := []string{strconv.Itoa(r.Seq), tm, "'" + r.AppKey + "'", "'" + env + "'", "'m'"}
 		for _, a := range record.IdentityColumns {
 			v := "NULL"
 			if a == "process.pid" {
@@ -519,7 +525,7 @@ func TestToSQLFocusDuckDB(t *testing.T) {
 		{"instance", Focus{Run: "I1"}},
 		{"pid", Focus{Run: keyOf(record.IndexPid, "laptop")}},
 		{"launch", Focus{Run: record.LaunchKey("L1", "shop", "shop-api")}},
-		{"group", Focus{Constraints: map[Facet]*string{FacetEnv: sp("staging")}, Run: RunAll}},
+		{"group", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}, Run: RunAll}},
 		{"workspace all", Focus{Constraints: ws, Run: RunAll}},
 		{"workspace this run", Focus{Constraints: ws}},
 		{"nothing", Focus{Constraints: map[Facet]*string{FacetHost: sp("no'where\n-- x")}, Run: RunAll}},

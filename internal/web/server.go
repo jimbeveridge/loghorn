@@ -637,13 +637,14 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 	}
 	if src == record.SourceRuns {
 		// Runs list every run of the app, whatever the focus but its
-		// Tests scope; with no focus, a single app's runs take the default
-		// scope (App), as its records do.
+		// env; with no focus, a single app's runs are every run.
 		switch {
 		case q.Focus != nil:
-			q.Focus = &query.Focus{App: q.App, Tests: q.Focus.Tests}
+			f := q.Focus.OnlyEnv()
+			f.App = q.App
+			q.Focus = &f
 		case q.App != allApps:
-			q.Focus = &query.Focus{App: q.App}
+			q.Focus = &query.Focus{App: q.App, Run: query.RunAll}
 		}
 	} else if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1033,13 +1034,14 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		key := ""
 		switch {
 		case src == record.SourceRuns:
-			// Runs take only the Tests scope of the focus sent (none: a
-			// single app's default, App).
-			switch {
-			case focus != nil:
-				eff, key = &query.Focus{App: app, Tests: focus.Tests}, "tests="+focus.Tests
-			case app != allApps:
-				eff, key = &query.Focus{App: app}, "tests="
+			// Runs take only the env of the focus sent (none: every run).
+			f := query.Focus{App: app, Run: query.RunAll}
+			if focus != nil {
+				f = focus.OnlyEnv()
+				f.App = app
+			}
+			if focus != nil || app != allApps {
+				eff, key = &f, "env="+f.Env()
 			}
 		case page != nil:
 			// Favorites have no rule yet: the zero rule follows the page.

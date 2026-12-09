@@ -30,7 +30,7 @@ type CountResult struct {
 // fields, the range in the WHERE and one count(*) FILTER per spec. A non-nil
 // rf narrows the relation, and so every spec, to its focus (whose App is a
 // single app). For runs no focus is resolved: a non-nil rf carries only
-// its Focus's Tests scope (Focus.RunsCond). The error return is for engine
+// its Focus's env (Focus.RunsCond). The error return is for engine
 // failures only.
 func Counts(ctx context.Context, b Backend, s schema.Schema, source string, specs []CountSpec, from, to time.Time, rf *Resolved) ([]CountResult, error) {
 	out := make([]CountResult, len(specs))
@@ -84,7 +84,7 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 	switch {
 	case x.runs:
 		if rf != nil {
-			cond = rf.Focus.RunsCond(runsTestColumn)
+			cond = rf.Focus.RunsCond(runsEnvColumn)
 		}
 	case rf != nil:
 		app = rf.Focus.App

@@ -103,7 +103,7 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	}
 	var b sqlBuilder
 	if src, _ := ParseQuerySource(orSource(q.Source, s.Source)); src == record.SourceRuns {
-		// loghorn.runs: no focus but its Tests scope (where), its own
+		// loghorn.runs: no focus but its env (where), its own
 		// columns (identOf, runsOrder).
 		s.Source, b.runs = record.SourceRuns, true
 	} else if r != nil {
@@ -646,7 +646,7 @@ func (b *sqlBuilder) source(q Query, s schema.Schema) (string, error) {
 }
 
 // where is the list of conditions (ANDed) for app, focus (for runs, its
-// Tests scope), range, search, filters (filterConds) and cell, in RunSQL's
+// env), range, search, filters (filterConds) and cell, in RunSQL's
 // order.
 func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 	var conds []string
@@ -658,7 +658,7 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 		conds = append(conds, "app_key = "+lit)
 	}
 	if b.runs {
-		if c := q.Focus.RunsCond("is_test"); c != "" {
+		if c := q.Focus.RunsCond("env_key"); c != "" {
 			conds = append(conds, c)
 		}
 	}

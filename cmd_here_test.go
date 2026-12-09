@@ -47,7 +47,7 @@ func TestHereText(t *testing.T) {
 	for _, s := range []string{
 		"match    repo + branch  →  app shop, host laptop\n",
 		"host     laptop (serve's)\n",
-		"this run web · dev  since ",
+		"this run web  since ",
 		"abcdef1  12 records\n",
 		"this run worker  since ",
 		"others   main @ desktop (active 5m ago)\n",
@@ -85,7 +85,7 @@ func TestHereJSON(t *testing.T) {
 	if err := json.Unmarshal(got["thisRun"], &runs); err != nil || len(runs) != 2 {
 		t.Fatalf("thisRun = %s (%v)", got["thisRun"], err)
 	}
-	for _, k := range []string{"key", "service", "env", "since", "commit", "n"} {
+	for _, k := range []string{"key", "service", "since", "commit", "n"} {
 		if _, ok := runs[0][k]; !ok {
 			t.Errorf("thisRun key %q missing", k)
 		}

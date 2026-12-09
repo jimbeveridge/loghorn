@@ -419,14 +419,16 @@ a path after the title, `<app> › <workspace> › <run>`, and each segment pick
 part. The run segment picks which runs of the app to read: all runs (the default; the
 time range does the narrowing), This run (the latest run of each service, and any run
 overlapping it, shown with its start: "This run · since 18:39"), or one run or commit;
-✕ beside a picked run goes back to all runs. The **App | Tests** switch after the path
-picks the scope: App (the default) hides the records of test processes (any process
-with a `test.*` attribute, such as `test.case.name`), in Spans, Logs and Runs alike;
-Tests shows only theirs. A test process's run is its test run when it names one: the
-first of `cicd.pipeline.run.id`, `test.run.id`, `test.run_id` and `loghorn.run.id`
-it carries, so every process of one `go test ./...` is one run, `test:<id>`. The
-switch is part of the focus (`tests=only` in the URL, `-focus tests=only` for
-`query`).
+✕ beside a picked run goes back to all runs. The **environment** box after the path
+picks which records to read, in Spans, Logs and Runs alike: `dev/test` is the records
+with a `test.*` attribute (such as `test.case.name`, or `otel.resource.test.*`),
+`dev/app` (the default when the app has any) every other record, and All environments
+both. A process with records of each kind is in both. A test process's run is its
+test run when it names one: the first of `cicd.pipeline.run.id`, `test.run.id`,
+`test.run_id` and `loghorn.run.id` it carries, so every process of one
+`go test ./...` is one run, `test:<id>`. The environment is part of the focus
+(`env=dev/test` in the URL, `-focus env=dev/test` for `query`; `env=*` for every
+environment).
 Together they make the **focus**. The first time the page opens it picks the most
 recently active workspace; after that it remembers each app's focus.
 

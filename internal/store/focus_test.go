@@ -128,22 +128,31 @@ func TestQueryFocusGroups(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	base := focusBase()
+	test := identRec(base.Add(4*time.Minute), "e")
+	test.Fields["test.case.name"] = "TestE"
 	ids := addAll(s, []record.Record{
 		identRec(base, "a", "deployment.environment.name", "staging"),
 		identRec(base.Add(time.Minute), "b", "deployment.environment.name", "dev"),
 		identRec(base.Add(2*time.Minute), "c", "deployment.environment.name", "staging"),
 		identRec(base.Add(3*time.Minute), "d"),
+		test,
 	})
+	// Groups of each deployment environment, and of none, are dev/app; the
+	// record with a test key is dev/test.
 	for _, run := range []string{query.RunAll, query.RunThis} {
-		f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetEnv: sp("staging")}, Run: run}
-		if got, want := rowSeqs(focusQuery(t, s, "shop", f)), []int{ids[0], ids[2]}; !reflect.DeepEqual(got, want) {
-			t.Errorf("run %s: %v; want %v", run, got, want)
+		for env, want := range map[string][]int{record.EnvDevApp: ids[:4], record.EnvDevTest: ids[4:]} {
+			f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetEnv: sp(env)}, Run: run}
+			if run == query.RunThis && env == record.EnvDevApp {
+				want = ids[:4] // This run with no instances keeps every group
+			}
+			if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, want) {
+				t.Errorf("run %s env %s: %v; want %v", run, env, got, want)
+			}
 		}
 	}
-	// A NULL constraint selects the records with no env.
-	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetEnv: nil}, Run: query.RunAll}
-	if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, ids[3:]) {
-		t.Errorf("no env: %v; want %v", got, ids[3:])
+	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetService: nil}, Run: query.RunAll}
+	if got := rowSeqs(focusQuery(t, s, "shop", f)); !reflect.DeepEqual(got, ids) {
+		t.Errorf("no env: %v; want %v", got, ids)
 	}
 }
 

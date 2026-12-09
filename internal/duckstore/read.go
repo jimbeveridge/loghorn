@@ -51,7 +51,7 @@ func relation(source, app string, cols []schema.Field, cond string, extra []stri
 	if source == record.SourceRuns {
 		// The runs rows (runsRelation), with _first for the range's
 		// overlap test. Runs resolve no focus: a runs cond is only a
-		// focus's Tests scope over _test (query.Focus.RunsCond).
+		// focus's env over _env (query.Focus.RunsCond).
 		base += ", _first"
 		from = "(" + runsRelation + ")"
 	}

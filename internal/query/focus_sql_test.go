@@ -100,7 +100,7 @@ func condRec(seq, h, m int, kv ...any) record.Record {
 // instanceRows reads all_instances.
 func instanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 	t.Helper()
-	rows, err := db.Query(`SELECT kind, key, app_key, host, repo, branch, env, service, "commit", pid, run_value, day,
+	rows, err := db.Query(`SELECT kind, key, app_key, env_key, host, repo, branch, env, service, "commit", pid, run_value, day,
 		first_time, last_time, first_id, last_id, n FROM memory.main.all_instances`)
 	if err != nil {
 		t.Fatal(err)
@@ -115,15 +115,15 @@ func instanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 	var out []InstanceRow
 	for rows.Next() {
 		var r InstanceRow
-		var app, host, repo, branch, env, service, commit, run sql.NullString
+		var app, envKey, host, repo, branch, env, service, commit, run sql.NullString
 		var pid sql.NullInt64
 		var day sql.NullInt32
 		var first, last sql.NullTime
-		if err := rows.Scan(&r.Kind, &r.Key, &app, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
+		if err := rows.Scan(&r.Kind, &r.Key, &app, &envKey, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
 			&first, &last, &r.FirstID, &r.LastID, &r.N); err != nil {
 			t.Fatal(err)
 		}
-		r.App = app.String
+		r.App, r.EnvKey = app.String, envKey.String
 		r.Host, r.Repo, r.Branch, r.Env, r.Service, r.Commit, r.RunValue = str(host), str(repo), str(branch), str(env), str(service), str(commit), str(run)
 		if pid.Valid {
 			r.PID = &pid.Int64
@@ -210,8 +210,10 @@ func TestCondSelects(t *testing.T) {
 		{"pid", Focus{Run: keyOf(record.IndexPid, "laptop")}, []int64{3, 4}},
 		{"pid other host", Focus{Run: keyOf(record.IndexPid, "other")}, []int64{5}},
 		{"launch", Focus{Run: record.LaunchKey("L1", "shop", "shop-api")}, []int64{6}},
-		{"group staging", Focus{Constraints: map[Facet]*string{FacetEnv: sp("staging")}, Run: RunAll}, []int64{7, 9, 10}},
-		{"group dev", Focus{Constraints: map[Facet]*string{FacetEnv: sp("dev")}, Run: RunAll}, []int64{8}},
+		// Groups (no service): staging 7 and 9, dev 8, and the next day's 10.
+		{"groups", Focus{Constraints: map[Facet]*string{FacetService: nil}, Run: RunAll}, []int64{7, 8, 9, 10}},
+		{"groups dev/app", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevApp)}, Run: RunAll}, []int64{7, 8, 9, 10}},
+		{"groups dev/test", Focus{Constraints: map[Facet]*string{FacetService: nil, FacetEnv: sp(record.EnvDevTest)}, Run: RunAll}, []int64{}},
 		{"workspace all", Focus{Constraints: map[Facet]*string{FacetHost: sp("laptop"), FacetBranch: sp("main")}, Run: RunAll},
 			[]int64{1, 2, 3, 4, 6, 7, 8, 9, 10}},
 		{"nothing", Focus{Constraints: map[Facet]*string{FacetHost: sp("nowhere")}, Run: RunAll}, []int64{}},

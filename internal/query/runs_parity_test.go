@@ -115,10 +115,8 @@ func TestRunsMatchLanes(t *testing.T) {
 	if !hasKind(rows, record.IndexGroup) || !hasKind(rows, record.IndexPid) || !hasKind(rows, record.IndexLaunch) {
 		t.Fatalf("the fixture lacks a group, pid or launch row: %+v", rows)
 	}
-	// The view lists every run, test or not: Lanes lists the app's runs
-	// in the App scope and the test runs in the Tests scope.
+	// The view lists every run, test or not, as Lanes does with no env.
 	lanes := Lanes(Focus{App: "shop", Run: RunAll}, rows, t0.Add(time.Hour))
-	lanes = append(lanes, Lanes(Focus{App: "shop", Run: RunAll, Tests: TestsOnly}, rows, t0.Add(time.Hour))...)
 
 	var got map[string]viewRun
 	core, views := duckstore.ModelDDL(duckstore.Model{})
@@ -234,7 +232,7 @@ func nullS(s sql.NullString) *string {
 // readInstanceRows reads every row of the instance index.
 func readInstanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 	t.Helper()
-	rows, err := db.Query(`SELECT kind, key, app_key, host, repo, branch, env, service, "commit", pid, run_value, day,
+	rows, err := db.Query(`SELECT kind, key, app_key, env_key, host, repo, branch, env, service, "commit", pid, run_value, day,
 		first_time, last_time, first_id, last_id, n, test, test_run FROM memory.main.all_instances`)
 	if err != nil {
 		t.Fatal(err)
@@ -243,16 +241,16 @@ func readInstanceRows(t *testing.T, db *sql.DB) []InstanceRow {
 	var out []InstanceRow
 	for rows.Next() {
 		var r InstanceRow
-		var app, host, repo, branch, env, service, commit, run, testRun sql.NullString
+		var app, envKey, host, repo, branch, env, service, commit, run, testRun sql.NullString
 		var pid sql.NullInt64
 		var day sql.NullInt32
 		var first, last sql.NullTime
-		if err := rows.Scan(&r.Kind, &r.Key, &app, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
+		if err := rows.Scan(&r.Kind, &r.Key, &app, &envKey, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
 			&first, &last, &r.FirstID, &r.LastID, &r.N, &r.Test, &testRun); err != nil {
 			t.Fatal(err)
 		}
 		r.TestRun = nullS(testRun)
-		r.App = app.String
+		r.App, r.EnvKey = app.String, envKey.String
 		r.Host, r.Repo, r.Branch, r.Env, r.Service, r.Commit, r.RunValue = nullS(host), nullS(repo), nullS(branch), nullS(env), nullS(service), nullS(commit), nullS(run)
 		if pid.Valid {
 			r.PID = &pid.Int64

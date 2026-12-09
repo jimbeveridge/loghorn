@@ -15,7 +15,9 @@ const maxInList = 1000
 // condition reads, and how it writes a value: Cond's binds parameters over
 // all_records, ModelCond's writes literals over the model views.
 type focusCols struct {
-	inst, pid, service, env, app, id, time string
+	// env is deployment.environment.name (a group row's facet); envKey is
+	// the record's environment (_env), which an env focus cuts by.
+	inst, pid, service, env, envKey, app, id, time string
 	// ident is the expression of an identity attribute read resource
 	// first, strings only, "" as NULL (record.Identity).
 	ident func(attr string) string
@@ -45,7 +47,8 @@ func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "
 // Cond is the condition selecting r's records from all_records (and any
 // relation with its columns), its values bound through bind, which records
 // a parameter and returns its placeholder. It cuts by the overall time
-// window first, then by each row's kind:
+// window first, then by the focus's environment when it has one (_env = ?),
+// then by each row's kind:
 //   - instance: "service.instance.id" IN (…);
 //   - pid: the app, the _id bounds, the pid, service and host;
 //   - launch: the app, the _id bounds, the service and the launch id;
@@ -61,7 +64,7 @@ func (r *Resolved) Cond(bind func(v any) string) string {
 	ns := func(t time.Time) string { return "make_timestamp_ns(CAST(" + bind(t.UnixNano()) + " AS BIGINT))" }
 	c := focusCols{
 		inst: `"service.instance.id"`, pid: `"process.pid"`, service: `"service.name"`,
-		env: `"deployment.environment.name"`, app: "_app_key", id: "_id", time: "_time",
+		env: `"deployment.environment.name"`, envKey: "_env", app: "_app_key", id: "_id", time: "_time",
 		ident: recordsIdent,
 		str:   func(s string) (string, error) { return bind(s), nil },
 		num:   func(n int64) string { return bind(n) },
@@ -91,7 +94,7 @@ func (r *Resolved) bound() (string, []any) {
 func (r *Resolved) ModelCond() (string, error) {
 	c := focusCols{
 		inst: `"service.instance.id"`, pid: `"process.pid"`, service: `"service.name"`,
-		env: `"deployment.environment.name"`, app: "app_key", id: "seq", time: `"time"`,
+		env: `"deployment.environment.name"`, envKey: "env_key", app: "app_key", id: "seq", time: `"time"`,
 		ident: func(attr string) string { return `"` + strings.ReplaceAll(attr, `"`, `""`) + `"` },
 		str:   quoteString,
 		num:   func(n int64) string { return strconv.FormatInt(n, 10) },
@@ -122,6 +125,14 @@ func (r *Resolved) cond(c focusCols) (string, error) {
 		return "", err
 	}
 	window := c.time + " BETWEEN " + from + " AND " + to
+	// The env cut binds right after the window, as the text reads.
+	if e := r.Focus.Env(); e != "" {
+		lit, err := c.str(e)
+		if err != nil {
+			return "", err
+		}
+		window += " AND " + c.envKey + " = " + lit
+	}
 
 	var ors []string
 	var ids []string
@@ -142,11 +153,14 @@ func (r *Resolved) cond(c focusCols) (string, error) {
 		return col + " IS NOT DISTINCT FROM " + s, nil
 	}
 	// Instance ids first, so the IN lists' parameters come before the
-	// other rows' in bind order as in the text.
+	// other rows' in bind order as in the text. A process split between
+	// environments has a row per environment: its id is listed once.
+	seen := map[string]bool{}
 	for _, row := range r.Rows {
-		if row.Kind != record.IndexInstance {
+		if row.Kind != record.IndexInstance || seen[row.Key] {
 			continue
 		}
+		seen[row.Key] = true
 		s, err := c.str(row.Key)
 		if err != nil {
 			return "", err

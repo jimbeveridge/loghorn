@@ -10,9 +10,12 @@ import (
 
 // InstanceRow is one row of the instance index (duckstore's all_instances):
 // an instance, a pid session, a launch or a per-day group of records with
-// no identity. A nil pointer is NULL, as is a zero First or Last.
+// no identity. A nil pointer is NULL, as is a zero First or Last. EnvKey
+// is the row's environment (_env; FacetEnv), Env its
+// deployment.environment.name. A process whose records split between
+// environments has one row per environment, with the same Key.
 type InstanceRow struct {
-	Kind, Key, App                                     string
+	Kind, Key, App, EnvKey                             string
 	Host, Repo, Branch, Env, Service, Commit, RunValue *string
 	PID                                                *int64
 	Day                                                *int
@@ -40,14 +43,6 @@ func (r InstanceRow) RunKey() string {
 	return r.Key
 }
 
-// inScope reports whether the row belongs to tests, a Focus's Tests: under
-// TestsOnly only test rows of a process or launch; otherwise every other
-// row, a group counting as an app row whatever its records.
-func (r InstanceRow) inScope(tests string) bool {
-	test := r.Test && r.Kind != record.IndexGroup
-	return test == (tests == TestsOnly)
-}
-
 // Facet is the row's value of f.
 func (r InstanceRow) Facet(f Facet) *string {
 	switch f {
@@ -58,7 +53,7 @@ func (r InstanceRow) Facet(f Facet) *string {
 	case FacetBranch:
 		return r.Branch
 	case FacetEnv:
-		return r.Env
+		return &r.EnvKey
 	case FacetService:
 		return r.Service
 	case FacetCommit:
@@ -131,13 +126,13 @@ func (f Focus) at(now time.Time) time.Time {
 	return f.At
 }
 
-// matching is the rows of f's app in f's Tests scope (inScope) whose facets
-// equal every constraint (NULL equals NULL) and that started at or before
-// at (or have no time).
+// matching is the rows of f's app whose facets equal every constraint (NULL
+// equals NULL; env is the row's EnvKey) and that started at or before at
+// (or have no time).
 func matching(f Focus, rows []InstanceRow, at time.Time) []InstanceRow {
 	var out []InstanceRow
 	for _, r := range rows {
-		if r.App != f.App || !r.inScope(f.Tests) || (!r.First.IsZero() && r.First.After(at)) {
+		if r.App != f.App || (!r.First.IsZero() && r.First.After(at)) {
 			continue
 		}
 		ok := true
@@ -174,6 +169,9 @@ func pickThis(insts []InstanceRow, at time.Time) laneRuns {
 	type runAcc struct {
 		Run
 		commitID int64 // first_id of the row Commit came from
+		// keys are the run's row keys: a process split between
+		// environments has a row per environment, and is one instance.
+		keys map[string]bool
 	}
 	runs := map[string]*runAcc{}
 	laneOf := map[string]map[Facet]*string{}
@@ -183,11 +181,14 @@ func pickThis(insts []InstanceRow, at time.Time) laneRuns {
 		k := r.RunKey()
 		a := runs[k]
 		if a == nil {
-			a = &runAcc{Run: Run{Key: k}}
+			a = &runAcc{Run: Run{Key: k}, keys: map[string]bool{}}
 			runs[k] = a
 		}
 		a.N += r.N
-		a.Instances++
+		if !a.keys[r.Key] {
+			a.keys[r.Key] = true
+			a.Instances++
+		}
 		if !r.First.IsZero() && (a.First.IsZero() || r.First.Before(a.First)) {
 			a.First = r.First
 		}

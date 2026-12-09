@@ -225,14 +225,14 @@ func (s *Store) Runs(ctx context.Context, f query.Focus) ([]query.Lane, error) {
 	return query.Lanes(f, rows, now), nil
 }
 
-// DefaultFocus is the workspace preset (all runs, the app's own scope) of
-// the index row of app with the latest last_time, preferring rows that are
-// not test instances (the scope's): the focus of a request that names none.
-// It is nil when app has no rows.
+// DefaultFocus is the workspace preset (all runs) of the index row of app
+// with the latest last_time, preferring rows in record.EnvDevApp, with that
+// row's environment: the focus of a request that names none. It is nil
+// when app has no rows.
 func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, error) {
 	defer s.read()()
-	rows, err := s.e.QueryContext(ctx, `SELECT host, repo, branch FROM `+sessionInstances+
-		` WHERE app_key = ? ORDER BY (coalesce(test, false) AND kind <> '`+record.IndexGroup+`'), last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
+	rows, err := s.e.QueryContext(ctx, `SELECT env_key, host, repo, branch FROM `+sessionInstances+
+		` WHERE app_key = ? ORDER BY env_key IS DISTINCT FROM '`+record.EnvDevApp+`', last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
 	if err != nil {
 		return nil, err
 	}
@@ -240,11 +240,14 @@ func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, err
 	if !rows.Next() {
 		return nil, rows.Err()
 	}
-	var host, repo, branch sql.NullString
-	if err := rows.Scan(&host, &repo, &branch); err != nil {
+	var env, host, repo, branch sql.NullString
+	if err := rows.Scan(&env, &host, &repo, &branch); err != nil {
 		return nil, err
 	}
 	f := query.WorkspaceFocus(app, nullStr(host), nullStr(repo), nullStr(branch))
+	if env.String != "" {
+		f.Constraints[query.FacetEnv] = &env.String
+	}
 	return &f, nil
 }
 
@@ -288,10 +291,10 @@ type Candidate struct {
 // maxCandidates caps LocateResult.Candidates.
 const maxCandidates = 10
 
-// locRow is one (app, host, repo, branch, commit) of the index and its
+// locRow is one (app, env, host, repo, branch, commit) of the index and its
 // latest activity.
 type locRow struct {
-	app                        string
+	app, env                   string
 	host, repo, branch, commit *string
 	last                       time.Time
 }
@@ -310,7 +313,8 @@ func eq(p *string, s string) bool { return p != nil && *p == s }
 // workspace (host, repo, branch) with all runs; the commit steps on {host,
 // repo, commit} with run all. With no match the step is "none": the app
 // the checkout's records will most likely reach (noneApp) and r's own
-// values.
+// values. Every step's focus takes an environment (locEnv): the matched
+// workspace's (for none, the app's), none when the app has no rows.
 func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, error) {
 	now := s.now()
 	all, err := s.locRows(ctx)
@@ -368,6 +372,10 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 		} else {
 			res.Focus = query.WorkspaceFocus(best.app, best.host, best.repo, best.branch)
 		}
+		b := *best
+		setEnv(&res.Focus, locEnv(all, func(l locRow) bool {
+			return l.app == b.app && eqp(l.host, b.host) && eqp(l.repo, b.repo) && eqp(l.branch, b.branch)
+		}))
 		res.Candidates = candidates(all, best.app, best, now)
 		return res, nil
 	}
@@ -386,9 +394,51 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 	} else if r.Commit != "" {
 		set(query.FacetCommit, r.Commit)
 	}
+	setEnv(&f, locEnv(all, func(l locRow) bool { return l.app == app }))
 	res.Focus = f
 	res.Candidates = candidates(all, "", nil, now)
 	return res, nil
+}
+
+// eqp reports whether a and b are equal, NULL equal to NULL.
+func eqp(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// locEnv is the environment of the index rows match keeps: record.EnvDevApp
+// when one of them has it, else the newest one's; "" when it keeps none.
+func locEnv(all []locRow, match func(l locRow) bool) string {
+	var newest *locRow
+	for i := range all {
+		l := &all[i]
+		if !match(*l) {
+			continue
+		}
+		if l.env == record.EnvDevApp {
+			return l.env
+		}
+		if newest == nil || laterFirst(l.last, newest.last, []*string{&l.env}, []*string{&newest.env}) {
+			newest = l
+		}
+	}
+	if newest == nil {
+		return ""
+	}
+	return newest.env
+}
+
+// setEnv constrains f's env to env, unless env is "" (no constraint).
+func setEnv(f *query.Focus, env string) {
+	if env == "" {
+		return
+	}
+	if f.Constraints == nil {
+		f.Constraints = map[query.Facet]*string{}
+	}
+	f.Constraints[query.FacetEnv] = &env
 }
 
 // relatedApp reports whether l's app belongs to r's checkout: named r.App
@@ -500,24 +550,24 @@ func candidates(all []locRow, app string, skip *locRow, now time.Time) []Candida
 	return out
 }
 
-// locRows is every (app, host, repo, branch, commit) of the index with its
-// latest activity.
+// locRows is every (app, env, host, repo, branch, commit) of the index with
+// its latest activity.
 func (s *Store) locRows(ctx context.Context) ([]locRow, error) {
 	defer s.read()()
-	rows, err := s.e.QueryContext(ctx, `SELECT app_key, host, repo, branch, "commit", max(last_time) FROM `+sessionInstances+
-		` GROUP BY app_key, host, repo, branch, "commit"`)
+	rows, err := s.e.QueryContext(ctx, `SELECT app_key, env_key, host, repo, branch, "commit", max(last_time) FROM `+sessionInstances+
+		` GROUP BY app_key, env_key, host, repo, branch, "commit"`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []locRow
 	for rows.Next() {
-		var app, host, repo, branch, commit sql.NullString
+		var app, env, host, repo, branch, commit sql.NullString
 		var last sql.NullTime
-		if err := rows.Scan(&app, &host, &repo, &branch, &commit, &last); err != nil {
+		if err := rows.Scan(&app, &env, &host, &repo, &branch, &commit, &last); err != nil {
 			return nil, err
 		}
-		out = append(out, locRow{app: app.String, host: nullStr(host), repo: nullStr(repo), branch: nullStr(branch),
+		out = append(out, locRow{app: app.String, env: env.String, host: nullStr(host), repo: nullStr(repo), branch: nullStr(branch),
 			commit: nullStr(commit), last: nullTime(last)})
 	}
 	return out, rows.Err()

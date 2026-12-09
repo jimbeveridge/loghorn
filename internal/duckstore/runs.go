@@ -91,12 +91,12 @@ FROM (
 // order (last_time NULLS FIRST, key, app_key, then the lane's facets NULLS
 // FIRST), stable within one statement; _time is last_time and _first
 // first_time (TIMESTAMP_NS, UTC); _raw and attributes are the row as its
-// JSON object (record.RunsJSONSQL). _test is is_test and _env env_key (the model's environment), for the cond of a
-// focus's Tests scope (query.Focus.RunsCond).
+// JSON object (record.RunsJSONSQL). _env is env_key (the model's
+// environment), for the cond of a focus's env (query.Focus.RunsCond).
 const runsRelation = `SELECT row_number() OVER (ORDER BY last_time ASC NULLS FIRST, key ASC, app_key ASC, env_key ASC, service ASC NULLS FIRST, env ASC NULLS FIRST, host ASC NULLS FIRST, repo ASC NULLS FIRST, branch ASC NULLS FIRST) AS _id,
   CAST(timezone('UTC', last_time) AS TIMESTAMP_NS) AS _time, false AS _time_inherited, app_key AS _app_key, '` + record.SourceRuns + `' AS _source,
   encode(_j) AS _raw, CAST(_j AS JSON) AS attributes, CAST(timezone('UTC', first_time) AS TIMESTAMP_NS) AS _first,
-  is_test AS _test, env_key AS _env
+  env_key AS _env
 FROM (SELECT *, ` + record.RunsJSONSQL + ` AS _j FROM (` + runsSelect + `))`
 
 // runsRecord is the record a runs row (its JSON object, raw) stands for:

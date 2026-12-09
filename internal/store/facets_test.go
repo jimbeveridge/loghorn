@@ -108,7 +108,7 @@ func TestFacetValuesUnconstrained(t *testing.T) {
 	if r := vals[query.FacetRepo]; len(r) != 1 || strOf(r[0].Value) != shopRepo || r[0].N != 4 {
 		t.Errorf("repo = %+v", r)
 	}
-	if e := vals[query.FacetEnv]; len(e) != 1 || e[0].Value != nil || e[0].N != 4 {
+	if e := vals[query.FacetEnv]; len(e) != 1 || strOf(e[0].Value) != record.EnvDevApp || e[0].N != 4 {
 		t.Errorf("env = %+v", e)
 	}
 	if len(vals) != 3 {
@@ -142,7 +142,7 @@ func TestDefaultFocusStore(t *testing.T) {
 	if err != nil || f == nil {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if got := f.Key(); got != query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main")).Key() || f.Run != query.RunAll {
+	if got := f.Key(); got != devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("main"))).Key() || f.Run != query.RunAll {
 		t.Errorf("default = %s; want main's workspace, all runs", got)
 	}
 	f, err = s.DefaultFocus(context.Background(), "nope")
@@ -166,7 +166,7 @@ func TestLocateRepoBranch(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "x"})
-	want := query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("fix-bids"))
+	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("fix-bids")))
 	if res.Step != "repo+branch" || res.App != "shop" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -186,7 +186,7 @@ func TestLocateBranchOnly(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, []record.Record{wsRec("shop", "laptop", "", "fix-bids", "A", now.Add(-time.Minute))})
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop"})
-	want := query.WorkspaceFocus("shop", sp("laptop"), nil, sp("fix-bids"))
+	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), nil, sp("fix-bids")))
 	if res.Step != "branch" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -217,7 +217,7 @@ func TestLocateNoBranch(t *testing.T) {
 		wsRec("shop", "laptop", "", "", "A", now.Add(-time.Minute)),
 	})
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"})
-	want := query.WorkspaceFocus("shop", sp("laptop"), nil, nil)
+	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), nil, nil))
 	if res.Step != "no-branch" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -243,7 +243,7 @@ func TestLocateNoBranchUnrelated(t *testing.T) {
 		wsRec("shop-npm", "laptop", "", "", "N", now.Add(-time.Minute)),
 	})
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "shop"})
-	want := query.WorkspaceFocus("shop-npm", sp("laptop"), sp(shopRepo), sp("new"))
+	want := devApp(query.WorkspaceFocus("shop-npm", sp("laptop"), sp(shopRepo), sp("new")))
 	if res.Step != "none" || res.App != "shop-npm" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -310,7 +310,7 @@ func TestLocateNothingStore(t *testing.T) {
 	addAll(s, threeWorkspaces(time.Now().UTC()))
 	// The app named like the checkout, when the index has it.
 	res := locate(t, s, LocateRequest{Repo: shopRepo, Branch: "new", Host: "laptop", App: "shop"})
-	want := query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("new"))
+	want := devApp(query.WorkspaceFocus("shop", sp("laptop"), sp(shopRepo), sp("new")))
 	if res.Step != "none" || res.App != "shop" || res.Focus.Key() != want.Key() {
 		t.Errorf("located %+v (%s)", res, res.Focus.Key())
 	}
@@ -328,3 +328,85 @@ func TestLocateNothingStore(t *testing.T) {
 		}
 	}
 }
+
+// envWorkspaces: shop's main@laptop has dev/app (M1, an hour ago) and a
+// newer dev/test (M2); its fix-bids@laptop only dev/test (F1); cart has
+// only dev/test.
+func envWorkspaces(now time.Time) []record.Record {
+	test := []string{"test.case.name", "TestX"}
+	return []record.Record{
+		wsRec("shop", "laptop", shopRepo, "main", "M1", now.Add(-time.Hour)),
+		wsRec("shop", "laptop", shopRepo, "main", "M2", now.Add(-2*time.Minute), test...),
+		wsRec("shop", "laptop", shopRepo, "fix-bids", "F1", now.Add(-time.Minute), test...),
+		wsRec("cart", "laptop", "git@github.com:me/cart.git", "main", "C1", now.Add(-time.Minute), test...),
+	}
+}
+
+// TestDefaultFocusPrefersDevApp: the default focus takes the newest dev/app
+// row's workspace and env over a newer dev/test row; an app with only
+// dev/test rows gets dev/test.
+func TestDefaultFocusPrefersDevApp(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	addAll(s, envWorkspaces(time.Now().UTC().Truncate(time.Second)))
+	f, err := s.DefaultFocus(context.Background(), "shop")
+	if err != nil || f == nil || f.Env() != record.EnvDevApp || strOf(f.Constraints[query.FacetBranch]) != "main" {
+		t.Errorf("shop default %+v, %v; want main, dev/app", f, err)
+	}
+	f, err = s.DefaultFocus(context.Background(), "cart")
+	if err != nil || f == nil || f.Env() != record.EnvDevTest {
+		t.Errorf("cart default %+v, %v; want dev/test", f, err)
+	}
+}
+
+// TestLocateEnv: Locate's focus takes the matched workspace's dev/app when
+// it has one, else its newest env; step none takes the app's, and none when
+// the app has no rows.
+func TestLocateEnv(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	addAll(s, envWorkspaces(time.Now().UTC().Truncate(time.Second)))
+	for _, c := range []struct {
+		r         LocateRequest
+		step, env string
+	}{
+		{LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"}, StepRepoBranch, record.EnvDevApp},
+		{LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"}, StepRepoBranch, record.EnvDevTest},
+		{LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: "shop"}, StepNone, record.EnvDevApp},
+		{LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: "zzz"}, StepNone, ""},
+	} {
+		res := locate(t, s, c.r)
+		if res.Step != c.step || res.Focus.Env() != c.env {
+			t.Errorf("%+v: step %s env %q; want %s %q", c.r, res.Step, res.Focus.Env(), c.step, c.env)
+		}
+		if _, has := res.Focus.Constraints[query.FacetEnv]; has != (c.env != "") {
+			t.Errorf("%+v: constraints %v", c.r, res.Focus.Constraints)
+		}
+	}
+}
+
+// TestFacetValuesEnv: the app's environments list newest first, and an env
+// narrows the workspaces to those seen in it.
+func TestFacetValuesEnv(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	addAll(s, envWorkspaces(time.Now().UTC().Truncate(time.Second)))
+	ctx := context.Background()
+	vals, err := s.FacetValues(ctx, query.Focus{App: "shop"}, []query.Facet{query.FacetEnv})
+	var envs []string
+	for _, v := range vals[query.FacetEnv] {
+		envs = append(envs, strOf(v.Value))
+	}
+	if err != nil || !reflect.DeepEqual(envs, []string{record.EnvDevTest, record.EnvDevApp}) {
+		t.Errorf("envs %v, %v", envs, err)
+	}
+	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: sp(record.EnvDevApp)}}
+	pairs, err := s.FacetPairs(ctx, f, query.WorkspaceFacets)
+	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetBranch]) != "main" {
+		t.Errorf("dev/app workspaces %+v, %v", pairs, err)
+	}
+}
+
+// devApp is f with env dev/app, as Locate and DefaultFocus set it for an
+// app whose records carry no test key.
+func devApp(f query.Focus) query.Focus { return envFocus(f, record.EnvDevApp) }

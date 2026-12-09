@@ -44,7 +44,6 @@ func cmdHere(args []string, env cliEnv) int {
 type hereRun struct {
 	Key     string  `json:"key"`
 	Service *string `json:"service"`
-	Env     *string `json:"env"`
 	Since   string  `json:"since"`
 	Commit  *string `json:"commit"`
 	N       int64   `json:"n"`
@@ -140,7 +139,7 @@ func thisRuns(client *http.Client, base string, l located) ([]hereRun, error) {
 				continue
 			}
 			runs = append(runs, hereRun{
-				Key: r.Key, Service: ln.Facets[query.FacetService], Env: ln.Facets[query.FacetEnv],
+				Key: r.Key, Service: ln.Facets[query.FacetService],
 				Since: r.First.UTC().Format(time.RFC3339), Commit: r.Commit, N: r.N,
 			})
 		}
@@ -224,9 +223,6 @@ func hereText(env cliEnv, sess sock.Session, g gitInfo, inGit bool, l located, r
 	line("focus", "%s", l.Focus.String())
 	for _, r := range runs {
 		name := ptrOr(r.Service, "(no service)")
-		if r.Env != nil {
-			name += " · " + *r.Env
-		}
 		since, _ := time.Parse(time.RFC3339, r.Since)
 		commit := "-"
 		if r.Commit != nil {

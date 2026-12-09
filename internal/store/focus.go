@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/query"
-	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // rowQuerier runs a read query: the engine, or one read-only connection.
@@ -47,21 +46,12 @@ func resolveFocus(ctx context.Context, db rowQuerier, f query.Focus, now time.Ti
 }
 
 // focusWhere is the WHERE clause (and its arguments) on all_instances that
-// keeps f's app, its Tests scope (as query's matching: test rows of a
-// process or launch under TestsOnly, every other row otherwise), its
-// constraints (NULL as IS NULL) and the rows that started at or before at
-// (or have no time). Values are always bound. It must agree with query's Go
-// matching (InstanceRow.inScope, Resolve, Lanes): the scope is applied in
-// both.
+// keeps f's app, its constraints (NULL as IS NULL; env is env_key, never
+// NULL) and the rows that started at or before at (or have no time). Values
+// are always bound. It must agree with query's Go matching (Resolve, Lanes).
 func focusWhere(f query.Focus, at time.Time) (string, []any) {
 	where := []string{"app_key = ?"}
 	args := []any{f.App}
-	testRow := "(coalesce(test, false) AND kind <> '" + record.IndexGroup + "')"
-	if f.Tests == query.TestsOnly {
-		where = append(where, testRow)
-	} else {
-		where = append(where, "NOT "+testRow)
-	}
 	for _, fc := range query.Facets {
 		v, ok := f.Constraints[fc]
 		if !ok {
@@ -90,7 +80,7 @@ func asOf(f query.Focus, now time.Time) time.Time {
 // focusRows is the index rows focusWhere keeps for f.
 func focusRows(ctx context.Context, db rowQuerier, f query.Focus, now time.Time) ([]query.InstanceRow, error) {
 	where, args := focusWhere(f, asOf(f, now))
-	rows, err := db.QueryContext(ctx, `SELECT kind, key, app_key, host, repo, branch, env, service, "commit", pid, run_value, day,
+	rows, err := db.QueryContext(ctx, `SELECT kind, key, app_key, env_key, host, repo, branch, env, service, "commit", pid, run_value, day,
 		first_time, last_time, first_id, last_id, n, coalesce(test, false), test_run FROM `+sessionInstances+` WHERE `+where, args...)
 	if err != nil {
 		return nil, err
@@ -99,15 +89,15 @@ func focusRows(ctx context.Context, db rowQuerier, f query.Focus, now time.Time)
 	var out []query.InstanceRow
 	for rows.Next() {
 		var r query.InstanceRow
-		var app, host, repo, branch, env, service, commit, run, testRun sql.NullString
+		var app, envKey, host, repo, branch, env, service, commit, run, testRun sql.NullString
 		var pid sql.NullInt64
 		var day sql.NullInt32
 		var first, last sql.NullTime
-		if err := rows.Scan(&r.Kind, &r.Key, &app, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
+		if err := rows.Scan(&r.Kind, &r.Key, &app, &envKey, &host, &repo, &branch, &env, &service, &commit, &pid, &run, &day,
 			&first, &last, &r.FirstID, &r.LastID, &r.N, &r.Test, &testRun); err != nil {
 			return nil, err
 		}
-		r.App = app.String
+		r.App, r.EnvKey = app.String, envKey.String
 		r.Host, r.Repo, r.Branch, r.Env, r.Service, r.Commit, r.RunValue = nullStr(host), nullStr(repo), nullStr(branch), nullStr(env), nullStr(service), nullStr(commit), nullStr(run)
 		if pid.Valid {
 			r.PID = &pid.Int64

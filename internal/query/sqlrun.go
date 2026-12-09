@@ -21,16 +21,16 @@ type Backend interface {
 	Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record
 }
 
-// runsTestColumn is the runs relation's is_test column (duckstore's
-// runsRelation), which a runs query's Tests scope tests.
-const runsTestColumn = "_test"
+// runsEnvColumn is the runs relation's environment column (duckstore's
+// runsRelation), which a runs query's focus env cuts by.
+const runsEnvColumn = "_env"
 
 // RunSQL answers q, with SQL deciding which records match, their order,
 // groups and metrics; what is shown is built from the records rebuilt from
 // their raw lines. A non-nil rf narrows every statement to its records (its
 // Cond inside the relation); the caller resolved it for q.App, a single app.
 // A runs query (record.SourceRuns) never resolves a focus: rf is ignored,
-// and only q.Focus's Tests scope narrows it (Focus.RunsCond).
+// and only q.Focus's env narrows it (Focus.RunsCond).
 func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time, rf *Resolved) (Result, error) {
 	if err := q.Validate(s); err != nil {
 		return Result{}, err
@@ -69,7 +69,7 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 	}
 	cond, condArgs := rf.bound()
 	if x.runs {
-		cond, condArgs = q.Focus.RunsCond(runsTestColumn), nil // no placeholders
+		cond, condArgs = q.Focus.RunsCond(runsEnvColumn), nil // no placeholders
 	}
 	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "

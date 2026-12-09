@@ -121,7 +121,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 			"SELECT app_key, count(*) AS n FROM logs", "loghorn.attr(attributes,",
 			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
 		},
-		"runs":      {"loghorn.runs", "loghorn.instances", "-focus run=", "tests=only", "-to-sql URL"},
+		"runs":      {"loghorn.runs", "loghorn.instances", "-focus run=", "env=dev/test", "-to-sql URL"},
 		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields"},
 		"incident":  {"favorites.slow_cart", "baseline"},
 	} {

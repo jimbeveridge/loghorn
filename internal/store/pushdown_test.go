@@ -49,6 +49,7 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 	from, to := duckstoretest.PushdownFrom, duckstoretest.PushdownTo
 	rng := query.Range{From: from.Format(time.RFC3339), To: to.Format(time.RFC3339)}
 	focus := &query.Focus{App: "shop", Run: "I-mid"}
+	devApp := record.EnvDevApp
 	lo := 0.0
 	cases := []struct {
 		name   string
@@ -59,6 +60,8 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		{"samples to only", record.SourceLog, query.Query{Range: query.Range{From: "all", To: to.Format(time.RFC3339)}, Limit: 20}},
 		{"focus", record.SourceLog, query.Query{Range: query.Range{From: "all"}, Focus: focus, Limit: 20}},
 		{"focus and range", record.SourceLog, query.Query{Range: rng, Focus: focus, Limit: 20}},
+		{"focus env", record.SourceLog, query.Query{Range: rng, Focus: &query.Focus{App: "shop", Run: query.RunAll,
+			Constraints: map[query.Facet]*string{query.FacetEnv: &devApp}}, Limit: 20}},
 		{"search", record.SourceLog, query.Query{Range: rng, Search: "m", Limit: 20}},
 		{"table", record.SourceLog, query.Query{Range: rng, View: "table", GroupBy: []string{"message"}}},
 		{"graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h"}},
