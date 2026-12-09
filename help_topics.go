@@ -14,7 +14,7 @@ type helpTopic struct {
 // helpTopics are the topics in the order topicList lists them.
 var helpTopics = []helpTopic{
 	{"sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
-	{"runs", "runs, instances and -focus: read one run's or worktree's records", runsHelp},
+	{"focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
 	{"favorites", "favorites and field statistics as SQL", favoritesHelp},
 	{"incident", "investigating an incident in SQL, step by step", incidentHelp},
 }
@@ -133,40 +133,41 @@ subtract from the day to reach back further:
 A "time" range skips older records unread too.
 `
 
-const runsHelp = `loghorn help runs: read one run's or one worktree's records
+const focusHelp = `loghorn help focus: the focus: app, environment, worktree; one process or one run as a filter
 
-query (and ui) read the focus of the git checkout they run in: inside one, a
-URL with no focus (and -focus unset) reads the checkout's workspace, all
-runs, and a note on stderr names it; -focus run=all reads every workspace.
--focus repo=…,branch=…,run=<key> narrows a URL's query; -focus env=dev/test
-reads only test records (those with a test.* key), env=dev/app the others,
-env=* both.
-'loghorn here' shows the focus of the current directory.
+A focus narrows a query to one app's records in one environment and, within
+it, one worktree (a repo and a branch). ui, query and here fill it from the
+git checkout they run in: the app whose records came from that checkout,
+environment dev/app, and the checkout's repo and branch; query notes it on
+stderr. 'loghorn here' shows the focus of the current directory.
 
-In SQL, loghorn.runs has one row per run, lane and environment (key, app_key,
-env_key, service, env, host, repo, branch, "commit", pid, first_time,
-last_time, duration_ms, records, instances, is_test, test_run, test_run_key),
-as the page's Runs mode lists them; key is what -focus run= takes, and
-is_test is true when one of the run's records has a test.* (or
-otel.resource.test.*) key. A run's key is
-run:<value> for an app's run attribute, else test:<test_run> for a test
-process with a test run (the first of cicd.pipeline.run.id, test.run.id,
-test.run_id and the id of the loghorn run it ran under), else the instance's
-own key; test_run_key is test:<test_run> on every row that has one, else key.
-loghorn.instances indexes the identity columns: one row per instance,
-process, launch or group, with run_key, its first and last time and its
-record count.
+query's -focus sets the focus of a URL's query, winning over the URL's own:
+  -focus env=dev/test,repo=https://github.com/acme/shop,branch=main
+An empty value is NULL (branch= reads records with no branch), and env=* is
+every environment. -focus no longer takes run=, at=, host=, service= or
+commit=: filter on the columns below instead, or set the range.
 
-A worktree's runs other than test runs, a run's spans by its key, and the
-spans of the worktree's latest run:
-  loghorn query -sql 'SELECT key, service, "commit", first_time, records FROM loghorn.runs WHERE branch = '\''fix-bids'\'' AND NOT is_test ORDER BY last_time DESC LIMIT 10'
-  loghorn query -focus run=<key> '/?q={"app":"shop","source":"otel","range":{"from":"all"}}'
+Environments: a record is in dev/test when it carries a test.* key (it came
+from a test process), else in dev/app. logs and spans have its env_key, and
+loghorn.instances has one row per instance and environment, so a process
+that wrote both has a row in each:
+  loghorn query -sql 'SELECT app_key, env_key, count(*) AS n FROM spans GROUP BY ALL ORDER BY ALL'
+
+A worktree's records in SQL (-to-sql prints this condition for a focus):
   loghorn query -sql @- <<'SQL'
-  SELECT s.seq, s."time", s.message FROM spans s
-  WHERE s."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' AND run_key = (SELECT run_key FROM loghorn.instances WHERE branch = 'fix-bids' ORDER BY last_time DESC LIMIT 1))
+  SELECT "time", name, duration_ms FROM spans
+  WHERE app_key = 'shop' AND env_key = 'dev/app' AND "vcs.ref.head.name" = 'main'
+  ORDER BY "time" DESC LIMIT 20
   SQL
-The join covers instance rows only; 'loghorn query -focus … -to-sql URL'
-prints the exact filter for a focus.
+
+One process, or one 'loghorn run', is a filter rather than a focus: on
+"service.instance.id" = '…', or on "loghorn.run.id" = '…'. A run's id starts
+with its UTC start time, so this lists the latest runs first:
+  loghorn query -sql 'SELECT DISTINCT "loghorn.run.id" FROM spans WHERE "loghorn.run.id" IS NOT NULL ORDER BY "loghorn.run.id" DESC LIMIT 10'
+  loghorn query -sql @- <<'SQL'
+  SELECT "time", name, duration_ms FROM spans
+  WHERE "loghorn.run.id" = '20261119T204012Z-3fa2' ORDER BY "time"
+  SQL
 `
 
 const favoritesHelp = `loghorn help favorites: favorites and field statistics in SQL
@@ -217,13 +218,13 @@ then read samples. (loghorn help sql explains the tables.)
   SELECT "time", trace_id, "http.route", duration_ms, message FROM spans
   WHERE "time" >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
   SQL
-6. A favorite view (here favorites.slow_cart), narrowed to the latest run of a
-worktree by joining loghorn.instances on "service.instance.id" (the join
-covers instance rows only; loghorn help runs):
+6. A favorite view (here favorites.slow_cart), narrowed to one worktree's
+app records by joining spans on seq (loghorn help focus):
   loghorn query -sql @- <<'SQL'
   SELECT f."time", f."http.route", f.duration_ms FROM favorites.slow_cart f
-  WHERE f."time" >= now() - INTERVAL 1 DAY
-    AND f."service.instance.id" IN (SELECT key FROM loghorn.instances WHERE kind = 'instance' AND run_key = (SELECT run_key FROM loghorn.instances WHERE branch = 'fix-bids' ORDER BY last_time DESC LIMIT 1))
+  JOIN spans s ON s.seq = f.seq
+  WHERE f."time" >= now() - INTERVAL 1 DAY AND s."time" >= now() - INTERVAL 1 DAY
+    AND s.env_key = 'dev/app' AND s."vcs.ref.head.name" = 'fix-bids'
   ORDER BY f.duration_ms DESC
   SQL
 `

@@ -29,8 +29,7 @@ type CountResult struct {
 // in one statement over one relation: the union of every valid spec's
 // fields, the range in the WHERE and one count(*) FILTER per spec. A non-nil
 // f whose App is a single app narrows the relation, and so every spec, to
-// its focus (Focus.Bound). Runs keep only f's env (Focus.RunsCond), whatever
-// its app. The error return is for engine failures only.
+// its focus (Focus.Bound). The error return is for engine failures only.
 func Counts(ctx context.Context, b Backend, s schema.Schema, source string, specs []CountSpec, from, to time.Time, f *Focus) ([]CountResult, error) {
 	out := make([]CountResult, len(specs))
 	if len(specs) == 0 {
@@ -40,8 +39,8 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 	if src == "" {
 		src = s.Source
 	}
-	src, _ = ParseQuerySource(src)
-	x := &sqlRun{ctx: ctx, b: b, s: s, runs: src == record.SourceRuns}
+	src, _ = record.ParseSource(src)
+	x := &sqlRun{ctx: ctx, b: b, s: s}
 	var sel []string
 	var at []int // out index of each select column
 	for i, sp := range specs {
@@ -80,10 +79,7 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 	app := "*"
 	var cond string
 	var condArgs []any
-	switch {
-	case x.runs:
-		cond = f.RunsCond(runsEnvColumn)
-	case f != nil && singleApp(f.App):
+	if f != nil && singleApp(f.App) {
 		app = f.App
 		cond, condArgs = f.Bound()
 	}

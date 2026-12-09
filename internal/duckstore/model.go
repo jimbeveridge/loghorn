@@ -68,7 +68,7 @@ func WithFixed(s schema.Schema) schema.Schema {
 // schema favorites, empty; views memory.main.logs and memory.main.spans over
 // the records and their archives (one per table of m.Tables); and the schema
 // loghorn with the macro loghorn.attr and the views loghorn.tables,
-// loghorn.fields, loghorn.instances, loghorn.runs and loghorn.favorites (m.Favorites). Everything is dropped and made again, so
+// loghorn.fields, loghorn.instances and loghorn.favorites (m.Favorites). Everything is dropped and made again, so
 // a table that is gone loses its view. views makes favorites."<id>" for each
 // favorite with a View body; WithModel applies them after core, one by one.
 //
@@ -84,7 +84,6 @@ func ModelDDL(m Model) (core, views []string) {
 		"DROP SCHEMA IF EXISTS memory.loghorn CASCADE",
 		"CREATE SCHEMA memory.loghorn",
 		instancesView,
-		runsView,
 		attrMacro,
 	}
 	seen := map[string]bool{}

@@ -113,7 +113,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		"query": {
 			`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
 			"a note on stderr says when rows or values were cut", "-max-cell", "-max-bytes", "-timeout",
-			"loghorn help <topic>", "sql ", "runs ", "favorites ", "incident ",
+			"loghorn help <topic>", "sql ", "focus ", "favorites ", "incident ",
 		},
 		"sql": {
 			`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes
@@ -121,7 +121,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 			"SELECT app_key, count(*) AS n FROM logs", "loghorn.attr(attributes,",
 			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
 		},
-		"runs":      {"loghorn.runs", "loghorn.instances", "-focus run=", "env=dev/test", "-to-sql URL"},
+		"focus":     {"env_key", "loghorn.instances", "-focus env=", "env=*", `"vcs.ref.head.name" = 'main'`, `"service.instance.id"`, `"loghorn.run.id"`, "run=, at=, host=, service= or\ncommit="},
 		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields"},
 		"incident":  {"favorites.slow_cart", "baseline"},
 	} {
@@ -139,8 +139,8 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		t.Errorf("query's help is %d lines; keep it short and move detail to a topic", n)
 	}
 	for _, text := range helpTexts() {
-		if strings.Contains(text, "this_run") || strings.Contains(text, "loghorn.run.id") {
-			t.Error("help still teaches the retired run macros or loghorn.run.id")
+		if strings.Contains(text, "this_run") || strings.Contains(text, "-focus run=") {
+			t.Error("help still teaches the retired run macros or -focus run=")
 		}
 		if strings.Contains(text, `logs."`) || strings.Contains(text, `spans."`) {
 			t.Error(`help still names per-stream tables (logs."<stream>"), gone since schema v2`)

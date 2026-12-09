@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -390,12 +389,8 @@ func sortedCounts(m map[string]int) []Count {
 
 // Schema is the inferred schema of source's records (every kind) within
 // app ("" or "*": every app), exactly as FromTallies gives it for DuckDB's
-// tallies, cached until the data changes. The runs source's schema is
-// fixed: loghorn.runs' columns (duckstore.RunsFields), with no tallies.
+// tallies, cached until the data changes.
 func (s *Store) Schema(app, source string) (schema.Schema, error) {
-	if source == record.SourceRuns {
-		return schema.Schema{Source: record.SourceRuns, Fields: slices.Clone(duckstore.RunsFields)}, nil
-	}
 	defer s.read()()
 	k := [2]string{app, source}
 	v := s.e.Version()
@@ -424,9 +419,7 @@ func (s *Store) Schema(app, source string) (schema.Schema, error) {
 // Its statements (counts, then the page or groups) run in one read-only
 // transaction, so records written meanwhile don't make them disagree.
 // q.Focus narrows them when q.App is a single app (see focusOf): its
-// column conditions (Focus.Bound) go in the relation. A runs query
-// (record.SourceRuns) lists every run of its app: only its focus's env
-// narrows it (Focus.OnlyEnv).
+// column conditions (Focus.Bound) go in the relation.
 func (s *Store) Query(ctx context.Context, sch schema.Schema, q query.Query, now time.Time) (res query.Result, err error) {
 	return s.run(ctx, q, func(b query.Backend, q query.Query) (query.Result, error) {
 		return query.RunSQL(ctx, b, sch, q, now)
@@ -447,13 +440,7 @@ func (s *Store) Edges(ctx context.Context, sch schema.Schema, q query.Query, now
 func (s *Store) run(ctx context.Context, q query.Query, fn func(query.Backend, query.Query) (query.Result, error)) (res query.Result, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
-		if q.Source == record.SourceRuns {
-			if q.Focus != nil {
-				f := q.Focus.OnlyEnv()
-				f.App = q.App
-				q.Focus = &f
-			}
-		} else if f, ok := focusOf(q.Focus, q.App); ok {
+		if f, ok := focusOf(q.Focus, q.App); ok {
 			q.Focus = &f
 		} else {
 			q.Focus = nil
@@ -466,16 +453,12 @@ func (s *Store) run(ctx context.Context, q query.Query, fn func(query.Backend, q
 
 // Counts answers query.Counts over the store with the effective schema sch:
 // one statement, in a read-only transaction like Query's. f, when its App
-// is a single app, narrows every spec to its focus; runs take only its
-// env, whatever the app.
+// is a single app, narrows every spec to its focus.
 func (s *Store) Counts(ctx context.Context, sch schema.Schema, source string, specs []query.CountSpec, from, to time.Time, f *query.Focus) (res []query.CountResult, err error) {
 	defer s.read()()
 	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 		var ff *query.Focus
-		if f != nil && source == record.SourceRuns {
-			o := f.OnlyEnv()
-			ff = &o
-		} else if f != nil {
+		if f != nil {
 			if o, ok := focusOf(f, f.App); ok {
 				ff = &o
 			}

@@ -451,7 +451,7 @@ func TestTablesListsModel(t *testing.T) {
 		{ID: "select", Name: "s", Scope: "global", Query: query.Query{Columns: []string{"message"}}},
 	}
 	res := favSQL(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, favs)
-	want := `[[favorites."select"] [favorites.slow_cart] [loghorn.favorites] [loghorn.fields] [loghorn.instances] [loghorn.runs] [logs] [spans]]`
+	want := `[[favorites."select"] [favorites.slow_cart] [loghorn.favorites] [loghorn.fields] [loghorn.instances] [logs] [spans]]`
 	if got := fmt.Sprint(res.Rows); got != want {
 		t.Fatalf("names %s\nwant  %s", got, want)
 	}
@@ -487,5 +487,24 @@ func TestBuiltinFavoriteViews(t *testing.T) {
 	}
 	if err := sqlErr(t, s, `SELECT * FROM favorites.kind_server`, favs); !strings.Contains(err.Error(), "kind_server") {
 		t.Errorf("favorites.kind_server: %v", err)
+	}
+}
+
+// TestRunsFavoriteSkipped: a global favorite of the old runs source with
+// saved columns gets no row in loghorn.favorites and no view; the others
+// keep theirs.
+func TestRunsFavoriteSkipped(t *testing.T) {
+	s := sqlStore(t, 2)
+	favs := []SQLFavorite{
+		{ID: "main-runs", Name: "Main runs", Scope: "global",
+			Query: query.Query{Source: "runs", Columns: []string{"key", "branch"}, Filters: []query.Filter{eqFilter("branch", "main")}}},
+		{ID: "errs", Name: "Errors", Scope: "global",
+			Query: query.Query{Source: record.SourceLog, Columns: []string{"message"}, Filters: []query.Filter{eqFilter("severity", "ERROR")}}},
+	}
+	if got := fmt.Sprint(favSQL(t, s, `SELECT id FROM loghorn.favorites`, favs).Rows); got != "[[errs]]" {
+		t.Errorf("loghorn.favorites %s", got)
+	}
+	if got := fmt.Sprint(favSQL(t, s, `SELECT name FROM loghorn.tables WHERE name LIKE 'favorites.%' ORDER BY name`, favs).Rows); got != "[[favorites.errs]]" {
+		t.Errorf("views %s", got)
 	}
 }

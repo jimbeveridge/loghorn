@@ -52,11 +52,7 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   records by their identity; run_key is run:<value> for an app's run
 --   attribute, else test:<test_run> for a test row with a test run (the
 --   first of cicd.pipeline.run.id, test.run.id, test.run_id,
---   loghorn.run.id), else the row's key. Table loghorn.runs has one row per
---   run and lane (key, with its bounds and counts);
---   is_test is true when a record of it has a test.* (or
---   otel.resource.test.*) key, and test_run_key is test:<test_run> on every
---   row with one, else key: SELECT key FROM loghorn.runs WHERE NOT is_test.
+--   loghorn.run.id), else the row's key.
 --   Table loghorn.favorites lists the favorites (id, name, source, where_sql,
 --   columns, url); favorites."<id>" is a view of each global favorite with
 --   saved columns, with no range and no focus. Table loghorn.fields counts
@@ -103,11 +99,6 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 		return "", err
 	}
 	var b sqlBuilder
-	if src, _ := ParseQuerySource(orSource(q.Source, s.Source)); src == record.SourceRuns {
-		// loghorn.runs: no focus but its env (where), its own
-		// columns (identOf, runsOrder).
-		s.Source, b.runs = record.SourceRuns, true
-	}
 	from, err := b.source(q, s)
 	if err != nil {
 		return "", err
@@ -151,7 +142,7 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 	}
 	cols := make([]string, len(paths))
 	for i, p := range paths {
-		if cols[i], err = identOf(s, p); err != nil {
+		if cols[i], err = fieldIdent(p); err != nil {
 			return "", err
 		}
 	}
@@ -186,18 +177,6 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 // sqlBuilder collects the comment lines a translation adds.
 type sqlBuilder struct {
 	notes []string
-	// runs is true over loghorn.runs (record.SourceRuns): its time is
-	// last_time, and a range is an overlap test.
-	runs bool
-}
-
-// timeCol is the column RunSQL's _time is: the effective time, or a run's
-// last_time.
-func (b *sqlBuilder) timeCol() string {
-	if b.runs {
-		return "last_time"
-	}
-	return `"time"`
 }
 
 // note adds comment lines once.
@@ -223,7 +202,7 @@ type sqlGroup struct {
 func groupCols(paths []string, s schema.Schema) ([]sqlGroup, error) {
 	out := make([]sqlGroup, len(paths))
 	for i, p := range paths {
-		id, err := identOf(s, p)
+		id, err := fieldIdent(p)
 		if err != nil {
 			return nil, err
 		}
@@ -250,10 +229,10 @@ func aggInput(a Aggregate, s schema.Schema) (string, schema.Type, error) {
 		if f, ok := s.Field("severity"); !ok || (f.Type != "" && f.Type != schema.TString) {
 			return "", schema.TString, nil
 		}
-		id, err := identOf(s, "severity")
+		id, err := fieldIdent("severity")
 		return id, schema.TString, err
 	}
-	id, err := identOf(s, a.Field)
+	id, err := fieldIdent(a.Field)
 	return id, fieldType(s, a.Field), err
 }
 
@@ -386,7 +365,7 @@ func (b *sqlBuilder) graphSQL(q Query, s schema.Schema, r *Result, from string, 
 	if r == nil || r.Graph == nil {
 		return "", errors.New("sql: a graph needs its run result")
 	}
-	bucket, err := b.bucketExpr(r.Graph.Bucket, r.Graph.Starts, "m."+b.timeCol())
+	bucket, err := b.bucketExpr(r.Graph.Bucket, r.Graph.Starts, `m."time"`)
 	if err != nil {
 		return "", err
 	}
@@ -411,7 +390,7 @@ func (b *sqlBuilder) graphSQL(q Query, s schema.Schema, r *Result, from string, 
 
 	var out strings.Builder
 	out.WriteString("WITH matched AS (\n")
-	out.WriteString(indent("SELECT *\nFROM " + from + "\n" + whereClause(append(where, b.timeCol()+" IS NOT NULL"))))
+	out.WriteString(indent("SELECT *\nFROM " + from + "\n" + whereClause(append(where, `"time" IS NOT NULL`))))
 	out.WriteString("),\n")
 	tagged := []string{bucket + " AS bucket"}
 	join := ""
@@ -630,11 +609,8 @@ func orSource(q, s string) string {
 	return q
 }
 
-// source is the table of q's source: logs, spans or loghorn.runs.
+// source is the table of q's source: logs or spans.
 func (b *sqlBuilder) source(q Query, s schema.Schema) (string, error) {
-	if b.runs {
-		return "loghorn.runs", nil
-	}
 	src, _ := record.ParseSource(orSource(q.Source, s.Source)) // Validate checked q.Source
 	if src == record.SourceOtel {
 		return "spans", nil
@@ -642,8 +618,7 @@ func (b *sqlBuilder) source(q Query, s schema.Schema) (string, error) {
 	return "logs", nil
 }
 
-// where is the list of conditions (ANDed) for app, focus (for runs, its
-// env), range, search, filters (filterConds) and cell, in RunSQL's
+// where is the list of conditions (ANDed) for app, focus, range, search, filters (filterConds) and cell, in RunSQL's
 // order.
 func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 	var conds []string
@@ -654,12 +629,7 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 		}
 		conds = append(conds, "app_key = "+lit)
 	}
-	if b.runs {
-		if c := q.Focus.RunsCond("env_key"); c != "" {
-			conds = append(conds, c)
-		}
-	}
-	if !b.runs && singleApp(q.App) {
+	if singleApp(q.App) {
 		fc, err := q.Focus.ModelCond()
 		if err != nil {
 			return nil, err
@@ -699,11 +669,7 @@ func (b *sqlBuilder) filterConds(q Query, s schema.Schema) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		text := "raw"
-		if s.Source == record.SourceRuns {
-			text = record.RunsJSONSQL // what RunSQL's _text holds for a run
-		}
-		conds = append(conds, text+" ILIKE "+pat+` ESCAPE '\'`)
+		conds = append(conds, "raw ILIKE "+pat+` ESCAPE '\'`)
 	}
 	for _, f := range q.Filters {
 		c, err := filterCond(f, s)
@@ -715,8 +681,7 @@ func (b *sqlBuilder) filterConds(q Query, s schema.Schema) ([]string, error) {
 	return conds, nil
 }
 
-// WhereSQL is the condition, over the table model's logs or spans (or
-// loghorn.runs, for s of record.SourceRuns), for q's
+// WhereSQL is the condition, over the table model's logs or spans, for q's
 // search and filters, ANDed; TRUE when there are none. It never includes the
 // app, range, focus or cell. The filters are validated as Validate does.
 func WhereSQL(q Query, s schema.Schema) (string, error) {
@@ -737,8 +702,7 @@ func WhereSQL(q Query, s schema.Schema) (string, error) {
 // rangeConds translates the range as stated: relative stays relative,
 // absolute stays absolute (a retired this-run reads as all). A record with
 // no time is outside any range with a from, as in RunSQL, and inside one
-// with only a to. A run is in a range it overlaps (last_time from,
-// first_time to), as in RunSQL.
+// with only a to.
 func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 	var conds []string
 	hasFrom := false
@@ -753,7 +717,7 @@ func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("range from %q: %w", rg.From, err)
 			}
-			conds = append(conds, b.timeCol()+" >= now() - "+iv)
+			conds = append(conds, `"time" >= now() - `+iv)
 		} else {
 			t, err := time.Parse(time.RFC3339Nano, f)
 			if err != nil {
@@ -763,7 +727,7 @@ func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("range from %q: %w", rg.From, err)
 			}
-			conds = append(conds, b.timeCol()+" >= "+lit)
+			conds = append(conds, `"time" >= `+lit)
 		}
 	}
 	switch t := strings.TrimSpace(rg.To); t {
@@ -777,13 +741,9 @@ func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("range to %q: %w", rg.To, err)
 		}
-		col := b.timeCol()
-		if b.runs {
-			col = "first_time" // a run overlaps the range
-		}
-		c := col + " <= " + lit
+		c := `"time" <= ` + lit
 		if !hasFrom {
-			c = "(" + col + " IS NULL OR " + c + ")"
+			c = `("time" IS NULL OR ` + c + ")"
 		}
 		conds = append(conds, c)
 	}
@@ -836,7 +796,7 @@ func filterCond(f Filter, s schema.Schema) (string, error) {
 }
 
 func filterCondOne(f Filter, s schema.Schema) (string, error) {
-	id, err := identOf(s, f.Field)
+	id, err := fieldIdent(f.Field)
 	if err != nil {
 		return "", err
 	}
@@ -971,9 +931,6 @@ func sqlOrder(so Sort, s schema.Schema) (string, error) {
 	if desc {
 		dir = " DESC"
 	}
-	if s.Source == record.SourceRuns {
-		return runsOrder(field, dir, s)
-	}
 	if field == "timestamp" {
 		// RunSQL sorts a record with no time as the zero time: first ascending.
 		if desc {
@@ -988,42 +945,6 @@ func sqlOrder(so Sort, s schema.Schema) (string, error) {
 	// RunSQL sorts a missing or bad value last in either direction. Explicit,
 	// so a changed default_null_order can't reorder the rows.
 	return id + dir + " NULLS LAST, seq" + dir, nil
-}
-
-// runsTie is RunSQL's _id order over loghorn.runs (duckstore's
-// runsRelation) in direction dir: every sort of runs breaks ties on it.
-func runsTie(dir string) string {
-	nulls := " NULLS FIRST"
-	if dir == " DESC" {
-		nulls = " NULLS LAST"
-	}
-	parts := []string{"last_time" + dir + nulls, "key" + dir, "app_key" + dir}
-	for _, c := range []string{"service", "env", "host", "repo", "branch"} {
-		parts = append(parts, c+dir+nulls)
-	}
-	return strings.Join(parts, ", ")
-}
-
-// runsOrder is sqlOrder over loghorn.runs: by last_time (the run's
-// _time), or a column with missing values last, ties on runsTie.
-func runsOrder(field, dir string, s schema.Schema) (string, error) {
-	if field == "timestamp" {
-		return runsTie(dir), nil
-	}
-	id, err := identOf(s, field)
-	if err != nil {
-		return "", err
-	}
-	return id + dir + " NULLS LAST, " + runsTie(dir), nil
-}
-
-// identOf is the column of field path in s's table: loghorn.runs' columns
-// are its field paths as they are; otherwise fieldIdent.
-func identOf(s schema.Schema, path string) (string, error) {
-	if s.Source == record.SourceRuns {
-		return quoteIdent(path)
-	}
-	return fieldIdent(path)
 }
 
 // FieldIdent is the model column of field path, quoted, or an error when

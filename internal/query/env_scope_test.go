@@ -93,26 +93,9 @@ func TestFocusOldKeys(t *testing.T) {
 	}
 }
 
-// TestRunsCondEnv: a runs query keeps its focus's env as a literal; no
-// focus or no env keeps every run. OnlyEnv keeps the app and the env.
-func TestRunsCondEnv(t *testing.T) {
-	if c := (*Focus)(nil).RunsCond("env_key"); c != "" {
-		t.Errorf("nil focus %q", c)
-	}
-	if c := (&Focus{App: "shop"}).RunsCond("env_key"); c != "" {
-		t.Errorf("no env %q", c)
-	}
-	f := envFocus(Focus{App: "shop"}, "it's")
-	if c := f.RunsCond("env_key"); c != `env_key = 'it''s'` {
-		t.Errorf("env %q", c)
-	}
-	full := envFocus(WorktreeFocus("shop", nil, nil, sp("b")), record.EnvDevTest)
-	if o := full.OnlyEnv(); o.App != "shop" || len(o.Constraints) != 1 || o.Env() != record.EnvDevTest {
-		t.Errorf("OnlyEnv %+v", o)
-	}
-	if o := (Focus{App: "shop"}).OnlyEnv(); o.Constraints != nil {
-		t.Errorf("OnlyEnv without env %+v", o)
-	}
+// TestFacetEnvColumn: the env facet is the env_key column, never an
+// attribute.
+func TestFacetEnvColumn(t *testing.T) {
 	if FacetEnv.Column() != "env_key" || FacetEnv.Attr() != "" {
 		t.Errorf("FacetEnv column %q attr %q", FacetEnv.Column(), FacetEnv.Attr())
 	}

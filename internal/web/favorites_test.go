@@ -420,3 +420,76 @@ func TestFavoritesCountedInFocus(t *testing.T) {
 		t.Errorf("fix-bids: %d; want 1", n)
 	}
 }
+
+// TestRunsFavoriteSkipped: a stored global favorite of the old runs source
+// (with saved columns) is not listed, has no row in loghorn.favorites and no
+// view, and is never an error; saving another favorite of the same book keeps
+// it on disk.
+func TestRunsFavoriteSkipped(t *testing.T) {
+	f := newFavFixture(t)
+	file := `format = 2
+
+[[favorite]]
+id = "main-runs"
+name = "Main runs"
+[favorite.query]
+source = "runs"
+columns = ["key", "branch"]
+[[favorite.query.filters]]
+field = "branch"
+op = "="
+values = ["main"]
+
+[[favorite]]
+id = "servers"
+name = "Servers"
+[favorite.query]
+source = "otel"
+columns = ["name"]
+[[favorite.query.filters]]
+field = "span.kind"
+op = "="
+values = ["server"]
+`
+	path := filepath.Join(f.base, "queries.toml")
+	if err := os.WriteFile(path, []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{"otel", "log"} {
+		ls := f.favorites(t, "shop-api", src)
+		if _, ok := find(ls, "global", "", "main-runs"); ok {
+			t.Errorf("%s list has the runs favorite", src)
+		}
+		for _, l := range ls {
+			if l.CountError != "" {
+				t.Errorf("%s: %s count error %q", src, l.ID, l.CountError)
+			}
+		}
+	}
+	if _, ok := find(f.favorites(t, "shop-api", "otel"), "global", "", "servers"); !ok {
+		t.Error("servers not listed")
+	}
+	c, _ := sqlServerBase(t, 1, f.base)
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT (SELECT count(*) FROM loghorn.favorites WHERE id = 'main-runs') AS runs, (SELECT count(*) FROM loghorn.favorites WHERE id = 'servers') AS servers, (SELECT count(*) FROM loghorn.tables WHERE name LIKE '%main-runs%') AS views"}`)
+	if resp.StatusCode != 200 || body != "runs\tservers\tviews\n0\t1\t0\n" {
+		t.Fatalf("/api/sql = %d %q", resp.StatusCode, body)
+	}
+	code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"otel","app":"shop-api","range":{"from":"all"}}`, "")
+	if code != 200 {
+		t.Fatalf("/api/query = %d %s", code, b)
+	}
+	f.send(t, http.MethodPatch, "/api/favorites/global/servers?app=shop-api", `{"pinned":true}`, nil)
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), `id = "main-runs"`) || !strings.Contains(string(data), `source = "runs"`) {
+		t.Fatalf("runs favorite not kept on disk: %v\n%s", err, data)
+	}
+}
+
+// TestRunsSourceRefused: the runs source is gone; /api/query refuses it.
+func TestRunsSourceRefused(t *testing.T) {
+	f := newFavFixture(t)
+	code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"runs","app":"shop-api","range":{"from":"all"}}`, "")
+	if code != 400 || !strings.Contains(strings.ReplaceAll(string(b), `\"`, `"`), `unknown source "runs"`) {
+		t.Fatalf("/api/query runs = %d %s", code, b)
+	}
+}

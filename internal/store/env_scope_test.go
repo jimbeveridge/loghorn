@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 
@@ -68,56 +66,5 @@ func TestQueryFocusEnvSplitProcess(t *testing.T) {
 	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop"}, record.EnvDevApp), []query.Facet{query.FacetBranch})
 	if err != nil || len(vals[query.FacetBranch]) != 1 || vals[query.FacetBranch][0].N != 1 {
 		t.Errorf("dev/app branch values %+v, %v", vals, err)
-	}
-}
-
-// TestRunsEnvScope: a runs query keeps its focus's env (a split process is
-// a run in each), and ToSQL and Counts agree; with no env every run is
-// listed.
-func TestRunsEnvScope(t *testing.T) {
-	s := New(ModeHistorical)
-	defer s.Close()
-	addAll(s, envRecs(focusBase()))
-	sch, _ := s.Schema("shop", record.SourceRuns)
-	devTest := envFocus(query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("other")}}, record.EnvDevTest)
-	devApp := envFocus(query.Focus{}, record.EnvDevApp)
-	for _, c := range []struct {
-		focus *query.Focus
-		want  []string
-	}{
-		{&devTest, []string{"test:T1", "I1"}},
-		{&devApp, []string{"I1"}},
-		{&query.Focus{}, []string{"test:T1", "I1", "I1"}},
-		{nil, []string{"test:T1", "I1", "I1"}},
-	} {
-		q := query.Query{Range: query.Range{From: "all"}, Columns: []string{"key", "env_key"}, Focus: c.focus}
-		res, keys := runsQuery(t, s, q)
-		if !slices.Equal(keys, c.want) {
-			t.Errorf("focus %+v: %v; want %v", c.focus, keys, c.want)
-		}
-		q.Source, q.App = record.SourceRuns, "shop"
-		text, err := query.ToSQL(q, sch, &res)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := s.SQL(context.Background(), text, 1000, nil)
-		if err != nil {
-			t.Fatalf("%v\n%s", err, text)
-		}
-		var got []string
-		for _, r := range out.Rows {
-			got = append(got, fmt.Sprint(r[0]))
-		}
-		if !slices.Equal(got, keys) {
-			t.Errorf("focus %+v: ToSQL %v, RunSQL %v\n%s", c.focus, got, keys, text)
-		}
-		n, err := s.Counts(context.Background(), sch, record.SourceRuns, []query.CountSpec{{App: "shop"}}, time.Time{}, time.Time{}, c.focus)
-		if err != nil || len(n) != 1 || n[0].N != len(c.want) {
-			t.Errorf("focus %+v: counts %+v, %v; want %d", c.focus, n, err, len(c.want))
-		}
-	}
-	got := favSQL(t, s, `SELECT key, env_key, test_run, test_run_key FROM loghorn.runs ORDER BY key, env_key`, nil)
-	if fmt.Sprint(got.Rows) != "[[I1 dev/app <nil> I1] [I1 dev/test <nil> I1] [test:T1 dev/test T1 test:T1]]" {
-		t.Errorf("loghorn.runs %v", got.Rows)
 	}
 }

@@ -93,9 +93,11 @@ func TestHelpExit0(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "-shutdown-grace") || !strings.Contains(out, "loghorn run") {
 		t.Fatalf("help run: code %d stdout %q", code, out)
 	}
-	_, stderr, code := dispatchIn(t, devNull(t), "help", "nope")
-	if code != 2 || !strings.Contains(stderr, `unknown command or topic "nope"`) || !strings.Contains(stderr, "sql, runs") {
-		t.Fatalf("help nope: code %d stderr %q", code, stderr)
+	for _, name := range []string{"nope", "runs"} {
+		_, stderr, code := dispatchIn(t, devNull(t), "help", name)
+		if code != 2 || !strings.Contains(stderr, `unknown command or topic "`+name+`"`) || !strings.Contains(stderr, "sql, focus, favorites") {
+			t.Fatalf("help %s: code %d stderr %q", name, code, stderr)
+		}
 	}
 }
 
@@ -109,7 +111,7 @@ func TestHelpOnStdout(t *testing.T) {
 			t.Fatalf("%q: code %d stdout %q stderr %q", args, code, out, stderr)
 		}
 	}
-	for _, name := range []string{"sql", "runs", "favorites", "incident"} {
+	for _, name := range []string{"sql", "focus", "favorites", "incident"} {
 		out, stderr, code := dispatchIn(t, devNull(t), "help", name)
 		if code != 0 || stderr != "" || !strings.HasPrefix(out, "loghorn help "+name+":") {
 			t.Fatalf("help %s: code %d stdout %q stderr %q", name, code, out, stderr)

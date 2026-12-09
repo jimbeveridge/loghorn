@@ -47,15 +47,19 @@ type SQLFavorite struct {
 
 // SQL runs a read-only query over the table model of query.SQLHeader:
 // logs and spans, built from the stored records and the schema inferred now,
-// and loghorn.favorites, one row per favorite of favs. Anything but one
+// and loghorn.favorites, one row per favorite of favs (of logs or spans). Anything but one
 // query over those tables is refused. At most max rows are read: the row cap
 // is part of the query, and a query it cannot wrap is refused.
 func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) (SQLResult, error) {
 	q = strings.TrimRight(q, "; \t\r\n\f\v")
 	// A favorite whose text no literal can hold is left out before its
-	// paths can reach the tables' DDL.
+	// paths can reach the tables' DDL. One of a source no table holds (the
+	// retired runs source) is left out without a word: it stays saved.
 	var valid []SQLFavorite
 	for _, f := range favs {
+		if _, ok := record.ParseSource(f.Query.Source); !ok {
+			continue
+		}
 		if favoriteTextOK(f) {
 			valid = append(valid, f)
 		} else {
@@ -76,9 +80,6 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) 
 	for _, f := range valid {
 		src := sourceOf(f.Query)
 		sch := schema.Schema{Source: src, Fields: fields[src]}
-		if src == record.SourceRuns {
-			sch.Fields = duckstore.RunsFields // loghorn.runs' columns
-		}
 		row, ok := favoriteRow(f, sch)
 		if !ok {
 			continue
@@ -191,10 +192,9 @@ func (s *Store) modelTables(favs []SQLFavorite) ([]duckstore.ModelTable, error) 
 	return out, nil
 }
 
-// sourceOf is q's source: record.SourceOtel, record.SourceRuns or
-// record.SourceLog.
+// sourceOf is q's source: record.SourceOtel or record.SourceLog.
 func sourceOf(q query.Query) string {
-	if src, ok := query.ParseQuerySource(q.Source); ok && src != record.SourceLog {
+	if src, ok := record.ParseSource(q.Source); ok && src != record.SourceLog {
 		return src
 	}
 	return record.SourceLog
@@ -214,11 +214,8 @@ func favoriteRow(f SQLFavorite, s schema.Schema) (duckstore.ModelFavorite, bool)
 		Table: "logs", RangeFrom: q.Range.From, RangeTo: q.Range.To, URL: f.URL,
 		Columns: q.Columns,
 	}
-	switch sourceOf(q) {
-	case record.SourceOtel:
+	if sourceOf(q) == record.SourceOtel {
 		row.Table = "spans"
-	case record.SourceRuns:
-		row.Table = "runs" // loghorn.runs; the source column reads runs
 	}
 	if row.RangeFrom == "" || row.RangeFrom == "this-run" {
 		row.RangeFrom = "all"
@@ -278,10 +275,8 @@ func (s *Store) warnOnce(key, msg string) {
 // column that is one of the first four (in any case), repeats one, or has no
 // column of its own (query.FieldIdent) is left out. Only a global favorite
 // with saved columns and a where_sql has a view; for any other it is "".
-// A runs favorite has none: its where_sql after FROM loghorn.runs WHERE
-// does the same.
 func favoriteView(f SQLFavorite, row duckstore.ModelFavorite) string {
-	if f.Scope != "global" || len(f.Query.Columns) == 0 || row.WhereSQL == "" || sourceOf(f.Query) == record.SourceRuns {
+	if f.Scope != "global" || len(f.Query.Columns) == 0 || row.WhereSQL == "" {
 		return ""
 	}
 	cols := []string{"seq", `"time"`, "app_key", `"service.instance.id"`}

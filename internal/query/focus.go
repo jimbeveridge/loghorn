@@ -123,29 +123,6 @@ func (f Focus) Env() string {
 	return ""
 }
 
-// OnlyEnv is what runs and their counts keep of f: its app and its env
-// constraint when it has one.
-func (f Focus) OnlyEnv() Focus {
-	out := Focus{App: f.App}
-	if e := f.Env(); e != "" {
-		out.Constraints = map[Facet]*string{FacetEnv: &e}
-	}
-	return out
-}
-
-// RunsCond is the condition a runs query keeps for f's environment, over
-// the runs relation's environment column envCol, its value a literal (no
-// placeholders): "" for a nil f (no focus) or no env (every run).
-func (f *Focus) RunsCond(envCol string) string {
-	if f == nil || f.Env() == "" {
-		return ""
-	}
-	return envCol + " = " + sqlLit(f.Env())
-}
-
-// sqlLit is s as a SQL string literal.
-func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-
 // Bound is the condition selecting f's records from all_records (and any
 // relation with its columns) and its arguments: f's constraints in Facets
 // order, "col = ?" or "col IS NULL", joined by AND. It is "" with no

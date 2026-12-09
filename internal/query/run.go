@@ -121,21 +121,6 @@ type pickedColumn struct {
 // holds the same value there.
 type constantFunc func(paths []string) (map[string]bool, error)
 
-// legacyColumns are a Runs query's samples columns: the query's own, or
-// with none, those inferred from counts, with no pins dropped and no fill.
-func legacyColumns(counts map[string]int, s schema.Schema, q Query) []pickedColumn {
-	paths := q.Columns
-	if len(paths) == 0 {
-		paths = intervalColumns(counts, s)
-	}
-	if len(paths) == 0 {
-		// Nothing matched, so no field is present in the interval: keep the
-		// schema's own default columns, or the table loses its headings.
-		paths = s.Columns
-	}
-	return asPicked(paths, false)
-}
-
 func asPicked(paths []string, adaptive bool) []pickedColumn {
 	out := make([]pickedColumn, len(paths))
 	for i, p := range paths {
@@ -258,12 +243,6 @@ func samplesRows(matched []*record.Record, picked []pickedColumn, s schema.Schem
 		}
 		res.Rows = append(res.Rows, row)
 	}
-}
-
-// intervalColumns is the default column list inferred from the matched
-// records (intervalFields). Types come from s.
-func intervalColumns(counts map[string]int, s schema.Schema) []string {
-	return schema.DefaultColumns(s.Source, intervalFields(counts, s))
 }
 
 // intervalFields is s's fields as the matched records hold them: each

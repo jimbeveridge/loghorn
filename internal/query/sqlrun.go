@@ -24,16 +24,11 @@ type Backend interface {
 // singleApp reports whether app names one app: not "" or "*".
 func singleApp(app string) bool { return app != "" && app != "*" }
 
-// runsEnvColumn is the runs relation's environment column (duckstore's
-// runsRelation), which a runs query's focus env cuts by.
-const runsEnvColumn = "_env"
-
 // RunSQL answers q, with SQL deciding which records match, their order,
 // groups and metrics; what is shown is built from the records rebuilt from
 // their raw lines. When q.App is a single app, q.Focus narrows every
 // statement to its records (Focus.Bound inside the relation, which keeps
-// the app). A runs query (record.SourceRuns) keeps only q.Focus's env
-// (Focus.RunsCond).
+// the app).
 func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time) (Result, error) {
 	x, res, err := newSQLRun(ctx, b, s, q, now)
 	if err != nil {
@@ -78,9 +73,9 @@ func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now tim
 	if src == "" {
 		src = s.Source
 	}
-	src, _ = ParseQuerySource(src)
+	src, _ = record.ParseSource(src)
 
-	x := &sqlRun{ctx: ctx, b: b, s: s, q: q, runs: src == record.SourceRuns}
+	x := &sqlRun{ctx: ctx, b: b, s: s, q: q}
 	conds := x.where(from, to)
 	view := q.view()
 	switch view {
@@ -101,10 +96,7 @@ func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now tim
 	}
 	var cond string
 	var condArgs []any
-	switch {
-	case x.runs:
-		cond = q.Focus.RunsCond(runsEnvColumn) // no placeholders
-	case singleApp(q.App):
+	if singleApp(q.App) {
 		cond, condArgs = q.Focus.Bound()
 	}
 	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
@@ -134,9 +126,6 @@ type sqlRun struct {
 	aggs           []int // per q.Aggregates, the value column (-1 for none)
 	order          int   // value column of the order metric (-1 for count/error_rate)
 	plot           int
-	// runs is true over loghorn.runs (record.SourceRuns): the range is an
-	// overlap test (rangeConds).
-	runs bool
 }
 
 // need adds a projected field and returns its index.
@@ -191,26 +180,8 @@ func (x *sqlRun) where(from, to time.Time) func() string {
 
 // rangeConds is the time range as conditions, its arguments added to x.args.
 // A record with no time is outside any range with a from, and inside one
-// with only a to. A run is in the range when it overlaps it: its last
-// time at or after from, its first at or before to; a run with no times is
-// in a range only when it has no from.
+// with only a to.
 func (x *sqlRun) rangeConds(from, to time.Time) []string {
-	if x.runs {
-		var conds []string
-		if !from.IsZero() {
-			conds = append(conds, "_time >= "+nsArg(from))
-			x.args = append(x.args, from.UnixNano())
-		}
-		if !to.IsZero() {
-			c := "_first <= " + nsArg(to)
-			if from.IsZero() {
-				c = "(_first IS NULL OR " + c + ")"
-			}
-			conds = append(conds, c)
-			x.args = append(x.args, to.UnixNano())
-		}
-		return conds
-	}
 	var conds []string
 	if from.IsZero() {
 		if !to.IsZero() {
@@ -377,26 +348,16 @@ func (x *sqlRun) samples(res *Result) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	var picked []pickedColumn
-	if x.runs {
-		var counts map[string]int
-		if len(x.q.Columns) == 0 {
-			if counts, err = x.fieldCounts(); err != nil {
-				return err
-			}
-		}
-		picked = legacyColumns(counts, x.s, x.q)
-	} else {
-		// Counts for every query, pinned or not: they drop absent pins, rank
-		// fill's candidates and are the page's per-field percentages.
-		counts, err := x.fieldCounts()
-		if err != nil {
-			return err
-		}
-		res.FieldCounts = counts
-		if picked, err = samplesColumns(counts, res.Matched, x.s, x.q, x.constant); err != nil {
-			return err
-		}
+	// Counts for every query, pinned or not: they drop absent pins, rank
+	// fill's candidates and are the page's per-field percentages.
+	counts, err := x.fieldCounts()
+	if err != nil {
+		return err
+	}
+	res.FieldCounts = counts
+	picked, err := samplesColumns(counts, res.Matched, x.s, x.q, x.constant)
+	if err != nil {
+		return err
 	}
 	samplesRows(page, picked, x.s, res)
 	return nil

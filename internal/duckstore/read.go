@@ -28,10 +28,6 @@ var bg = context.Background()
 // columns) is ANDed into the innermost WHERE, beside the
 // source and app, before any field is read; its arguments condArgs follow
 // the source and app arguments.
-//
-// For record.SourceRuns the rows are loghorn.runs' (runsRelation): _time is
-// last_time, an extra _first column after attributes is first_time, and
-// every field is read from the row's JSON object. It needs no model.
 func (e *Engine) Relation(source, app string, cols []schema.Field, cond string, condArgs []any) (string, []any) {
 	var args []any
 	q := relation(source, app, cols, cond, nil, func(v string) string {
@@ -48,13 +44,6 @@ func (e *Engine) Relation(source, app string, cols []schema.Field, cond string, 
 func relation(source, app string, cols []schema.Field, cond string, extra []string, bind func(string) string) string {
 	base := "_id, _time, _time_inherited, _app_key, _source, _raw, attributes"
 	from := sessionSchema + "all_records"
-	if source == record.SourceRuns {
-		// The runs rows (runsRelation), with _first for the range's
-		// overlap test. Runs take no worktree: a runs cond is only a
-		// focus's env over _env (query.Focus.RunsCond).
-		base += ", _first"
-		from = "(" + runsRelation + ")"
-	}
 	text := base + ", coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
 	if len(extra) > 0 {
 		text += ", " + strings.Join(extra, ", ")
@@ -104,9 +93,6 @@ func relation(source, app string, cols []schema.Field, cond string, extra []stri
 // filled only for spans (record.PromotedOf), so a log's own span.kind field
 // is read from its attributes.
 func promoted(source, path string) bool {
-	if source == record.SourceRuns {
-		return false // a runs row's fields are all in its attributes
-	}
 	if path == "span.kind" && source != record.SourceOtel {
 		return false
 	}
@@ -245,13 +231,7 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 // config changed, or a record made by hand), keeps the row's source with no
 // fields but the run id.
 func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
-	var r record.Record
-	ok := true
-	if source == record.SourceRuns {
-		r = runsRecord(raw)
-	} else {
-		r, ok = e.rebuild(source, []byte(raw))
-	}
+	r, ok := e.rebuild(source, []byte(raw))
 	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}
