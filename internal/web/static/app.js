@@ -8,8 +8,9 @@ import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./tra
 import { copyButton, copyTableBar } from "./copy.js";
 import { DEFAULT_FAV, fillOn, isModified, normalizeFav, pinAt, removeColumn, stableAdaptive, stateKey, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
-import { back as navBack, currentCrumbs, goTo as navGoTo, initNav, navState, runsCrumb } from "./nav.js";
-import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, focusRun, focusWorkspace, fullTitle, initFocus, loadEnvs, loadRuns, loadWorkspaces, needsDefault, noteSince, renderEnvs, renderRuns, renderWorkspaces, repoName, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
+import { dropLegacyFocus, envFromParams } from "./envs.js";
+import { adoptDefault, adoptEnv, focusFromParams, focusJSON, focusParams, fullTitle, initFocus, loadEnvs, loadWorkspaces, needsDefault, renderEnvs, renderWorkspaces, setFocusFromURL, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -17,7 +18,7 @@ const DEFAULT_FROM = "all";
 
 // state is the query, in the server's Query JSON shape.
 export const state = {
-  source: "otel", // the mode: "otel" (Spans, the default), "log" (Logs) or "runs" (Runs)
+  source: "otel", // the mode: "otel" (Spans, the default) or "log" (Logs)
   app: "", // the app key, "*" for all; "" until loadSession chooses one
   range: { from: DEFAULT_FROM, to: "now" },
   filters: [],
@@ -37,16 +38,7 @@ export const state = {
 };
 
 const VIEWS = ["samples", "table", "graph", "heatmap"];
-const SOURCES = ["otel", "log", "runs"];
-// RUNS_COLUMNS are Runs mode's default columns (loghorn.runs has no saved
-// settings); key is last, as it is what an agent or a URL needs.
-const RUNS_COLUMNS = ["service", "env", "branch", "commit", "first_time", "duration_ms", "records", "key"];
-// runsColumns are the default columns for app: RUNS_COLUMNS, with app_key
-// first under All (*), where the rows come from every app.
-const runsColumns = (app) => (app === "*" ? ["app_key"].concat(RUNS_COLUMNS) : RUNS_COLUMNS.slice());
-// PICK_FIELDS are what picking a run needs from its row; a Samples query in
-// Runs mode asks for the ones not shown too, and render takes them off.
-const PICK_FIELDS = ["key", "app_key", "env_key", "host", "repo", "branch"];
+const SOURCES = ["otel", "log"];
 const CHARTS = ["line", "stacked"];
 const DEFAULT_TOP = 10;
 const TOPS = [5, 10, 20, 50, 100, 500, 1000];
@@ -76,7 +68,6 @@ const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the contro
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
 let urlFocus = null; // the page URL's focus, until the first app takes it (see syncFocusApp)
-let focusInfo = null; // the last result's focus: {since, empty}, or null
 let schemaData = null; // {schema, ops} of the mode and app
 
 // el builds an element; text, when given, is set with textContent.
@@ -454,7 +445,7 @@ function stateQ() {
   // Columns are written as they are: empty means "inferred over the
   // interval".
   const full = Object.assign({}, state);
-  // A missing source means otel (Spans), so only log and runs are written.
+  // A missing source means otel (Spans), so only log is written.
   if (full.source === "otel") delete full.source;
   if (!full.app) delete full.app;
   return JSON.stringify(full);
@@ -475,11 +466,11 @@ function saveURL() {
 let restoredFav = null;
 
 // rememberState writes the state under stateKey(app, mode), so that the
-// next load, mode or app switch can restore it (restoreState). Runs mode
-// keeps none, and nothing is written before the app is chosen or while
-// openDefault is replacing the state.
+// next load, mode or app switch can restore it (restoreState). Nothing is
+// written before the app is chosen or while openDefault is replacing the
+// state.
 function rememberState() {
-  if (!state.app || state.source === "runs" || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
+  if (!state.app || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
   try {
     localStorage.setItem(stateKey(state.app, state.source), JSON.stringify({ q: stateQ(), fav: favValue() }));
   } catch {
@@ -506,7 +497,7 @@ function readState(app, source) {
 // resolves false when nothing readable is remembered (nothing changed), else
 // true once the query ran or a newer selection took over.
 async function restoreState(app, source) {
-  if (!app || source === "runs") return false;
+  if (!app) return false;
   const e = readState(app, source);
   if (!e) return false;
   const loaded = switchMode(source, Object.assign({}, e.q, { source }));
@@ -525,10 +516,17 @@ function liveFrom(from) {
   return from === "this-run" ? "all" : from;
 }
 
+// OLD_RUNS is the source of an older page's Runs view (gone); fromRuns is
+// what such a q opens: Spans over its app and range, without its runs-only
+// columns, filters and settings.
+const OLD_RUNS = "runs";
+const fromRuns = (q) => ({ app: q.app, service: q.service, range: q.range });
+
 // applyQuery replaces state with q (from the URL or a favorite), filling in
 // defaults for anything missing.
 function applyQuery(q) {
   if (!q || typeof q !== "object") return;
+  if (q.source === OLD_RUNS) q = fromRuns(q);
   Object.assign(state, q);
   delete state.stream; // an old link's stream is ignored; the filters say what it held
   state.source = SOURCES.includes(q.source) ? q.source : "otel";
@@ -563,10 +561,17 @@ let urlHadQuery = false;
 
 // loadURL reads the query (q), the open favorite and the focus from the
 // page URL. A top-level app= (the URL ui and locate open, which has no q)
-// names the app when q names none.
+// names the app when q names none. An older page's focus keys (run, at,
+// tests) are dropped from the URL (dropLegacyFocus), tests=only as env.
 function loadURL() {
   const p = new URLSearchParams(location.search);
   urlFocus = focusFromParams(p);
+  const env = envFromParams(p);
+  if (dropLegacyFocus(p)) {
+    if (env !== null) p.set("env", env);
+    const s = p.toString();
+    history.replaceState(history.state, "", (s ? "?" + s : location.pathname) + location.hash);
+  }
   const raw = p.get("q");
   urlHadQuery = !!raw;
   if (raw) {
@@ -690,9 +695,8 @@ function rangeApplied() {
 function wireBar() {
   $("bar").addEventListener("submit", (e) => e.preventDefault());
   for (const b of document.querySelectorAll("#sb-mode [data-source]")) {
-    b.addEventListener("click", () => chooseMode(b.dataset.source));
+    b.addEventListener("click", () => setMode(b.dataset.source));
   }
-  $("filter-workspace").addEventListener("click", filterToWorkspace);
   $("app").addEventListener("change", () => {
     fullTitle($("app"));
     setApp($("app").value);
@@ -905,9 +909,6 @@ const GROUPED_BY = ["name", "service.name"];
 // metric's field, and over every record a field numeric in some but text in
 // others is text, so a leftover metric would fail the query.
 function request(q) {
-  // loghorn.runs has no saved settings, so Runs mode names its default
-  // columns.
-  if (q.source === "runs" && !(Array.isArray(q.columns) && q.columns.length)) q = Object.assign({}, q, { columns: runsColumns(q.app) });
   if (q.view !== "samples" && q.view !== "heatmap") return withFocus(q);
   const { groupBy, aggregates, plot, order, top, ...rest } = q;
   return withFocus(rest);
@@ -1043,7 +1044,6 @@ function listSort() {
 // refresh, a sort or column change); otherwise the new result clears it.
 function renderHeatmapResult(result, key, keep) {
   const h = result.heatmap || {};
-  noteFocus(result);
   syncNoRecords(!h.total && !h.skipped);
   autoBucket = state.bucket === "auto" ? h.bucket || "" : "";
   drawBucket();
@@ -1083,8 +1083,7 @@ async function runHeatmapQuery(mine, owners) {
 
 // ---- header ----
 
-// renderHeader names This run's start in the run segment ("This run · since
-// 18:39"), and titles the page "loghorn · <name>" when the session opened a
+// renderHeader titles the page "loghorn · <name>" when the session opened a
 // log (session.source: a file's name, stdin, a GitHub job); serve and run
 // show "loghorn" alone. The session's mode is never shown.
 function renderHeader() {
@@ -1092,14 +1091,6 @@ function renderHeader() {
   const title = session.source ? "loghorn · " + session.source : "loghorn";
   $("title").textContent = title;
   document.title = title;
-  noteSince(focusInfo && focusInfo.since ? shortLocal(focusInfo.since) : "");
-}
-
-// noteFocus keeps what result says about its focus, for the header and
-// the empty note.
-function noteFocus(result) {
-  focusInfo = result && result.focus ? result.focus : null;
-  renderHeader();
 }
 
 async function loadSession() {
@@ -1136,19 +1127,13 @@ function rangeQuery(source = state.source) {
     "&from=" + encodeURIComponent(state.range.from || DEFAULT_FROM) + "&to=" + encodeURIComponent(state.range.to || "now");
 }
 
-// appsQuery is rangeQuery for /api/apps: runs have no record counts, so
-// Runs mode lists the apps by their spans.
-function appsQuery() {
-  return rangeQuery(state.source === "runs" ? "otel" : state.source);
-}
-
 // chooseApp picks the app when the URL named none: with exactly one
 // app in the interval, that one; else the last one used in this browser;
 // else the one with the most records. With no records and nothing stored the
 // choice waits for the next refresh.
 async function chooseApp() {
   if (state.app) return;
-  const data = await api("GET", "/api/apps?" + appsQuery());
+  const data = await api("GET", "/api/apps?" + rangeQuery());
   const appList = Array.isArray(data.apps) ? data.apps : [];
   if (appList.length === 1) {
     state.app = appList[0].key;
@@ -1162,8 +1147,7 @@ let listsSeq = 0;
 
 // loadLists fetches the app's environments first and adopts one (so the
 // rest load in it), then the apps of the mode and range, the favorites of
-// the mode, app and range with their counts, the workspaces and the runs,
-// and redraws the header and the favorites list. It returns false when a
+// the mode, app and range with their counts and the workspaces, and redraws the header and the favorites list. It returns false when a
 // newer call superseded this one (its answer is dropped).
 async function loadLists() {
   const mine = ++listsSeq;
@@ -1179,19 +1163,18 @@ async function loadLists() {
   let adopted = false;
   if (needsDefault(app)) {
     // No focus yet, or only the env adoptEnv just made: name the latest
-    // workspace of that env before the favorites and runs load, so they
+    // workspace of that env before the favorites load, so they
     // count the focus the page shows.
     w0 = await loadWorkspaces(app, mine);
     if (mine !== listsSeq || w0 === null) return false;
     adopted = adoptDefault(app, w0);
   }
-  const [a, f, w, r] = await Promise.all([
-    api("GET", "/api/apps?" + appsQuery()),
+  const [a, f, w] = await Promise.all([
+    api("GET", "/api/apps?" + rangeQuery()),
     api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery()),
     w0 || loadWorkspaces(app, mine),
-    loadRuns(app, mine),
   ]);
-  if (mine !== listsSeq || w === null || r === null) return false;
+  if (mine !== listsSeq || w === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
   // A remembered favorite since deleted closes; its query stays.
@@ -1217,9 +1200,7 @@ async function loadLists() {
   renderApps();
   renderEnvs(app, e);
   renderWorkspaces(app, w);
-  renderRuns(app, r);
   renderFavList();
-  syncFilterWorkspace();
   if (rerun) runQuery();
   return true;
 }
@@ -1236,23 +1217,17 @@ function syncFocusApp() {
 // focusChanged follows a focus the user picked: the URL, the counts and
 // the results.
 function focusChanged() {
-  syncFilterWorkspace();
   saveURL();
   reloadLists();
   runQuery();
 }
 
 // syncNoRecords shows, when a result is empty, a note with one way out: clear
-// the search when there is one, else switch to the other mode. When the
-// focus matches nothing yet it says so instead; the next refresh asks again.
+// the search when there is one, else switch to the other mode.
 function syncNoRecords(empty) {
   const note = $("no-records");
   note.hidden = !empty;
   if (!empty) return;
-  if (focusInfo && focusInfo.empty) {
-    note.replaceChildren(emptyText());
-    return;
-  }
   const link = el("button", "link inline-link");
   link.type = "button";
   if (state.search) {
@@ -1287,10 +1262,6 @@ function syncMode() {
     b.classList.toggle("active", on);
     b.setAttribute("aria-pressed", String(on));
   }
-  // Runs mode ignores the focus: its workspace and run segments (and
-  // banner) hide, and the filters are the only narrowing (app.css).
-  document.body.classList.toggle("mode-runs", state.source === "runs");
-  syncFilterWorkspace();
   syncReadOnly();
 }
 
@@ -1332,12 +1303,9 @@ function syncReadOnly() {
   else b.removeAttribute("title");
 }
 
-const RUNS_FIXED = "the runs' fields are fixed";
-
-// noSaveWhy says why field settings can't be saved now (under All, or in
-// Runs mode, whose fields are fixed); "" when they can. Favorites read
-// readOnly() alone: a Runs query can be saved as one.
-const noSaveWhy = () => (readOnly() ? NEED_APP : state.source === "runs" ? RUNS_FIXED : "");
+// noSaveWhy says why field settings can't be saved now (under All); "" when
+// they can. Favorites read readOnly() alone.
+const noSaveWhy = () => (readOnly() ? NEED_APP : "");
 
 // readOnly is true under All: the union of apps is shown but nothing is
 // saved for one app, because that config is per app.
@@ -1568,9 +1536,7 @@ function closeViews() {
 // normalization, so a favorite just opened never reads as modified.
 async function openFavorite(f, { push = true } = {}) {
   defaultSeq++; // a Reset still waiting for its list must not replace this favorite
-  // Runs mode's entries carry its runs crumb (nav.js), which a pushed entry
-  // would lose: a Runs favorite opens in place.
-  if (push && state.source !== "runs") {
+  if (push) {
     await closeViews();
     if (document.body.classList.contains("in-view")) return; // the view didn't close: don't push over it
     history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
@@ -1633,7 +1599,7 @@ async function openDefaultIn(source, push, mine) {
     await openFavorite(f, { push });
     return true;
   }
-  if (push && state.source !== "runs") {
+  if (push) {
     await closeViews();
     if (document.body.classList.contains("in-view") || mine !== defaultSeq) return false;
     history.pushState(null, "", location.search);
@@ -1654,29 +1620,15 @@ async function openDefaultIn(source, push, mine) {
   return true;
 }
 
-// setMode switches between Spans, Logs and Runs. Spans and Logs keep their
-// state per app (rememberState): the new mode's remembered state returns,
-// or its default built-in opens. Entering Runs from another mode adds a
-// history entry with a runs crumb (nav.js), so Back returns to that mode
-// and its query; Runs itself starts from every run.
+// setMode switches between Spans and Logs. Each keeps its state per app
+// (rememberState): the new mode's remembered state returns, or its default
+// built-in opens.
 async function setMode(src) {
   if (src === state.source || !SOURCES.includes(src)) return;
   rememberState();
-  if (src === "runs") {
-    const crumb = { kind: "runs", from: state.source, q: new URLSearchParams(location.search).get("q") };
-    history.pushState(navState(crumb, true), "", location.search);
-  } else if (state.source === "runs") {
-    history.replaceState(null, "", location.search); // the runs crumb goes with the mode
-  }
-  if (src !== "runs") {
-    if (await restoreState(state.app, src)) return;
-    enterMode(src);
-    await openDefault(src);
-    return;
-  }
-  if (!(await switchMode(src))) return; // a newer selection took over
-  rebuildExplore();
-  runQuery();
+  if (await restoreState(state.app, src)) return;
+  enterMode(src);
+  await openDefault(src);
 }
 
 // enterMode is the page's change of mode before any load: src with q (a
@@ -1711,20 +1663,8 @@ function switchMode(src, q) {
   return loadSchema();
 }
 
-// chooseMode is a mode button's click. Leaving Runs for the mode it was
-// entered from is Back, so that mode's query returns as it was.
-function chooseMode(src) {
-  const c = runsCrumb();
-  if (c && c.pushed && c.from === src) {
-    navBack(); // popstate (followURL) restores the mode
-    return;
-  }
-  setMode(src);
-}
-
-// followURL follows Back or Forward to an entry in another mode (Runs and
-// the mode it was entered from, or the run picked there), or to an entry
-// of this mode with another query or favorite (a favorite opened): the
+// followURL follows Back or Forward to an entry in another mode, or to an
+// entry of this mode with another query or favorite (a favorite opened): the
 // URL's query, favorite and focus replace the page's. An entry with a
 // view's crumbs (a trace, an aggregate) is left to those views: they
 // follow the URL themselves, so Back from a trace closes the trace first.
@@ -1736,6 +1676,7 @@ async function followURL() {
   } catch {
     // an unreadable q reads as Spans
   }
+  if (q.source === OLD_RUNS) q = fromRuns(q); // an entry of an older page's Runs view
   const src = SOURCES.includes(q.source) ? q.source : "otel";
   if (src === state.source) {
     if (currentCrumbs().length) return;
@@ -1757,88 +1698,18 @@ async function followURL() {
   runQuery();
 }
 
-// pickRunRow focuses the run of a Runs row (pick: its PICK_FIELDS) and
-// returns to the mode Runs was entered from, with that mode's query (Spans
-// and an empty query when none). The pick is a new history entry, so Back
-// returns to the list with its filters. Under All the run's app is chosen.
-async function pickRunRow(pick) {
-  if (!pick || !pick.key) return;
-  const c = runsCrumb();
-  let q = null;
-  try {
-    q = c && c.q ? JSON.parse(c.q) : null;
-  } catch {
-    q = null;
-  }
-  const src = c && c.from && c.from !== "runs" ? c.from : "otel";
-  history.pushState(null, "", location.search);
-  if (state.app === ALL_APPS && pick.app_key) {
-    state.app = pick.app_key;
-    storeApp(state.app);
-    syncReadOnly();
-    syncFocusApp();
-  }
-  if (!(await switchMode(src, q ? Object.assign({}, q, { source: src }) : null))) return;
-  rebuildExplore();
-  if (!focusRun(pick)) runQuery(); // focusRun runs the query (focusChanged)
-}
-
-// filterToWorkspace adds filter rows for the focus's workspace (host, repo,
-// branch; empty for NULL), each unless the same filter is there, and runs
-// the query.
-function filterToWorkspace() {
-  const ws = focusWorkspace();
-  if (!ws || state.source !== "runs") return;
-  syncFilters();
-  for (const fc of ["host", "repo", "branch"]) {
-    if (!(fc in ws)) continue;
-    const f = ws[fc] === null ? { field: fc, op: "empty", values: [] } : { field: fc, op: "=", values: [String(ws[fc])] };
-    if (!state.filters.some((g) => sameFilter(g, f))) state.filters.push(f);
-  }
-  rebuildTriples();
-  runQuery();
-}
-
-// syncFilterWorkspace shows Filter to workspace in Runs mode when the focus
-// has a workspace, labelled with it: host · repo · branch, — for NULL.
-function syncFilterWorkspace() {
-  const b = $("filter-workspace");
-  const ws = state.source === "runs" ? focusWorkspace() : null;
-  $("filter-ws").hidden = !ws;
-  if (!ws) return;
-  const part = (fc) => (!(fc in ws) ? "" : ws[fc] === null ? "—" : fc === "repo" ? repoName(ws[fc]) : String(ws[fc]));
-  const parts = ["host", "repo", "branch"].map(part).filter((s) => s);
-  b.textContent = "Filter to " + parts.join(" · ");
-  b.title = "add filter rows for the focused workspace: " + ["host", "repo", "branch"].filter((fc) => fc in ws)
-    .map((fc) => fc + (ws[fc] === null ? " is empty" : " = " + ws[fc])).join(", ");
-}
-
 // setApp switches the app and remembers it in this browser. In Spans and
 // Logs the state is kept per app (rememberState): the old app's is kept,
-// the new app's returns, or the mode's default built-in opens. In Runs the
-// query stays; an open app favorite closes, since it belongs to the
-// previous app.
+// the new app's returns, or the mode's default built-in opens.
 async function setApp(app) {
   if (app === state.app) return;
   rememberState();
   state.app = app;
   storeApp(app);
   syncReadOnly();
-  if (state.source !== "runs") {
-    if (await restoreState(app, state.source)) return;
-    enterMode(state.source);
-    await openDefault(state.source);
-    return;
-  }
-  defaultSeq++;
-  if (openFav && openFav.scope === "app") openFav = null;
-  closeColumnMenu();
-  tempWidths = {};
-  clearExplore();
-  reloadLists();
-  if (!(await loadSchema())) return; // field settings are per app
-  rebuildExplore();
-  runQuery();
+  if (await restoreState(app, state.source)) return;
+  enterMode(state.source);
+  await openDefault(state.source);
 }
 
 // resetQueryParts clears the parts of the query that belong to one kind.
@@ -1986,7 +1857,6 @@ function renderResult(result) {
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
-  noteFocus(result);
   syncNoRecords(!result.rows || result.rows.length === 0);
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);
@@ -2041,7 +1911,7 @@ function renderTable(result) {
     body.append(tr);
   }
   const n = result.groups || 0;
-  let foot = n.toLocaleString() + " " + (n === 1 ? "group" : "groups") + " · " + result.matched.toLocaleString() + (state.source === "runs" ? " runs" : " records") + " match";
+  let foot = n.toLocaleString() + " " + (n === 1 ? "group" : "groups") + " · " + result.matched.toLocaleString() + " records match";
   if (result.truncated) foot += " · showing the top " + result.rows.length.toLocaleString();
   $("summary").textContent = foot;
   // Under the last row too: the summary is easy to miss, and a group that
@@ -2074,7 +1944,7 @@ function renderGraph(result) {
   drawBucket();
   drawGraph($("graph"), g, metricFormat(g.metric), state.chart === "stacked" && stackable(state.plot));
   const n = (g.series || []).length;
-  let foot = result.matched.toLocaleString() + (state.source === "runs" ? " runs" : " records") + " match";
+  let foot = result.matched.toLocaleString() + " records match";
   if (g.bucket && (g.starts || []).length) foot += " · " + g.starts.length.toLocaleString() + " buckets of " + g.bucket;
   if (n) foot += " · " + n + " series";
   if (g.groups > g.top) {
@@ -2118,7 +1988,6 @@ function orderAdaptive(result) {
 }
 
 export function render(result) {
-  takePick(result);
   orderAdaptive(result);
   lastResult = result;
   lastResultKey = resultKey();
@@ -2135,38 +2004,8 @@ export function render(result) {
   applyWidths();
 }
 
-// sourceNoun names the mode's records: spans, log records or runs.
-const sourceNoun = () => (state.source === "otel" ? "spans" : state.source === "runs" ? "runs" : "log records");
-
-// withPick is [body, extra]: a Samples request body in Runs mode with the
-// PICK_FIELDS it doesn't show (extra) added at the end. The caller sets the
-// answer's pick to extra, and takePick removes them again.
-function withPick(body) {
-  if (state.source !== "runs" || (body.view && body.view !== "samples")) return [body, []];
-  const cols = Array.isArray(body.columns) && body.columns.length ? body.columns : runsColumns(body.app);
-  const extra = PICK_FIELDS.filter((p) => !cols.includes(p));
-  return [Object.assign({}, body, { columns: cols.concat(extra) }), extra];
-}
-
-// takePick gives each row of a Runs Samples result its pick (the
-// PICK_FIELDS by path, null for NULL) and takes the columns only withPick
-// asked for off the result.
-function takePick(result) {
-  if (state.source !== "runs" || !Array.isArray(result.columns)) return;
-  const paths = result.columns.map((c) => c.path);
-  if (!PICK_FIELDS.every((p) => paths.includes(p))) return;
-  const extra = new Set(Array.isArray(result.pick) ? result.pick : []);
-  const keep = paths.map((p) => !extra.has(p));
-  for (const row of result.rows || []) {
-    row.pick = {};
-    paths.forEach((p, i) => {
-      if (PICK_FIELDS.includes(p)) row.pick[p] = row.cells[i] ? row.cells[i].v ?? null : null;
-    });
-    row.cells = row.cells.filter((_, i) => keep[i]);
-  }
-  result.columns = result.columns.filter((_, i) => keep[i]);
-  delete result.pick;
-}
+// sourceNoun names the mode's records: spans or log records.
+const sourceNoun = () => (state.source === "otel" ? "spans" : "log records");
 
 // isSpanKind reports whether column path holds a span's kind, stored lower
 // case and shown upper case: "span.kind", or "kind" in Spans mode (the
@@ -2184,8 +2023,7 @@ function appendRows(rows, columns) {
       addSQLCopy(td, row.cells[i], c);
       tr.append(td);
     });
-    if (row.pick) tr.addEventListener("click", () => pickRunRow(row.pick));
-    else tr.addEventListener("click", () => toggleDetail(tr, columns.length));
+    tr.addEventListener("click", () => toggleDetail(tr, columns.length));
     body.append(tr);
   }
 }
@@ -2230,11 +2068,9 @@ async function loadBatch(next) {
   for (const b of buttons) b.disabled = true;
   try {
     const columns = base.columns.map((c) => c.path);
-    const [body, extra] = withPick(Object.assign(listQuery(), { columns, offset, fill: false }));
-    const res = await api("POST", "/api/query", body);
+    const res = await api("POST", "/api/query", Object.assign(listQuery(), { columns, offset, fill: false }));
     if (q0 !== querySeq || l0 !== listSeq || mine !== moreSeq || lastResult !== base) return;
     res.offset = offset;
-    res.pick = extra;
     const adaptive = new Set(base.columns.filter((c) => c.adaptive).map((c) => c.path));
     for (const c of res.columns) if (adaptive.has(c.path)) c.adaptive = true;
     render(res);
@@ -2411,13 +2247,6 @@ function applyWraps(ths) {
 // message and columns set to wrap are not capped.
 const AUTO_MAX_CH = 40;
 
-// RUNS_SHORT are the Runs columns whose default width (RunsFields) shows
-// about 10 characters, so the 8-character short id fills it. Cells are
-// 12.5px ui-monospace, about 7.5px a character in Chrome, and a column's px
-// width includes the cell's 10px right padding.
-const RUNS_SHORT = new Set(["commit", "key"]);
-const RUNS_SHORT_CH = 8;
-
 let chPx = 0;
 
 // autoMaxPx is AUTO_MAX_CH in pixels of the table's monospace font.
@@ -2475,21 +2304,11 @@ function applyWidths(extra) {
   });
   table.style.width = total + "px";
   table.classList.add("fixed");
-  // Runs' short columns (commit, key) show the first RUNS_SHORT_CH characters
-  // of the value at (or below) their default width, the whole value (cropped
-  // as usual) once widened; the tooltip is always the whole value.
-  const short = ths.map((th) => state.source === "runs" && RUNS_SHORT.has(th.dataset.path));
-  if (!cut.some(Boolean) && !short.some(Boolean)) return;
-  const narrow = ths.map((th, i) => short[i] && w[th.dataset.path] <= ((fieldByPath(th.dataset.path) || {}).width || 0));
+  if (!cut.some(Boolean)) return;
   for (const tr of $("body").children) {
     if (tr.classList.contains("detail")) continue;
     Array.from(tr.children).forEach((td, i) => {
-      if (short[i]) {
-        if (td.dataset.full === undefined) td.dataset.full = td.textContent;
-        const full = td.dataset.full;
-        td.textContent = narrow[i] ? full.slice(0, RUNS_SHORT_CH) : full;
-        if (full) td.title = full;
-      } else if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) td.title = td.textContent;
+      if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) td.title = td.textContent;
     });
   }
 }
@@ -2781,11 +2600,9 @@ async function runResults() {
   try {
     const sent = JSON.stringify(request(state));
     const key = resultKey();
-    const [body, extra] = withPick(request(state));
-    const result = await api("POST", "/api/query", body);
+    const result = await api("POST", "/api/query", request(state));
     if (mine !== querySeq) return; // a newer query superseded this one
     if (key !== resultKey()) return runResults(); // the focus changed meanwhile (loadLists adopted one)
-    result.pick = extra;
     clearError();
     renderResult(result);
     shownRequest = sent;
@@ -2849,7 +2666,6 @@ let schemaSeq = 0;
 // superseded it.
 async function loadSchema() {
   const mine = ++schemaSeq;
-  const source = state.source;
   schemaData = null;
   let data = null;
   try {
@@ -2858,10 +2674,6 @@ async function loadSchema() {
     if (mine === schemaSeq) showError(err.message);
   }
   if (mine !== schemaSeq) return false;
-  // The runs' schema is fixed and names no default columns: the page's are
-  // runsColumns.
-  const s = data && data.schema;
-  if (s && source === "runs" && !(Array.isArray(s.columns) && s.columns.length)) s.columns = runsColumns(state.app);
   schemaData = data;
   return true;
 }
@@ -3312,22 +3124,12 @@ async function submitQuery(e) {
 // resetQuery is the Query pane's Reset: no filters and no search, From and
 // To, LIMIT and ORDER back to their defaults, the newest records in Samples.
 // Spans and Logs open the mode's default built-in (All spans, All logs),
-// which takes the range and view set here when it names none; Runs resets
-// in place.
+// which takes the range and view set here when it names none.
 async function resetQuery() {
   state.range = { from: DEFAULT_FROM, to: "now" };
   state.search = "";
-  if (state.source !== "runs") {
-    state.view = "samples";
-    await openDefault(state.source, { push: true });
-    return;
-  }
-  state.filters = [];
-  state.limit = 0;
-  state.sort = { field: "", desc: true };
-  syncBar();
-  rebuildExplore();
-  rangeApplied();
+  state.view = "samples";
+  await openDefault(state.source, { push: true });
 }
 
 // flashSubmit presses the Apply button for a moment, so an Enter that ran
@@ -3454,7 +3256,7 @@ function pickTripleField(t, path) {
   const ops = field && schemaData && schemaData.ops ? schemaData.ops[field.type] || [] : [];
   t.op = ops[0] || "";
   drawTripleControls(t);
-  setTripleError(t, path && !field ? "no field " + path + " in these " + (state.source === "otel" ? "spans" : state.source === "runs" ? "runs" : "logs") : "");
+  setTripleError(t, path && !field ? "no field " + path + " in these " + (state.source === "otel" ? "spans" : "logs") : "");
   if (path && !t.parent) ensureEmptyTriple();
   t.row.querySelector(".t-or").hidden = !path || !!t.parent;
   if (had) {
@@ -3928,11 +3730,6 @@ function colInfo(path) {
 // unset fill off and drop the adaptive columns the user is looking at.
 function setPins(columns, hide) {
   closeColumnMenu();
-  if (state.source === "runs") {
-    // Runs has no adaptive columns and no hide: the list is just the columns.
-    state.columns = columns;
-    return runQuery();
-  }
   const fill = fillOn(state);
   state.columns = columns;
   if (hide) state.hide = hide;
@@ -3940,14 +3737,13 @@ function setPins(columns, hide) {
   return runQuery();
 }
 
-// pinList is the list pinAt edits: the pins, or in Runs mode the shown columns.
+// pinList is the list pinAt edits: the pins.
 function pinList() {
-  return state.source === "runs" ? currentColumns() : state.columns;
+  return state.columns;
 }
 
 // shownPinned is the pinned paths the result shows, in display order.
 function shownPinned() {
-  if (state.source === "runs") return currentColumns();
   const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
   return cols.filter((c) => !c.adaptive && state.columns.includes(c.path)).map((c) => c.path);
 }
@@ -3956,7 +3752,6 @@ function shownPinned() {
 // back; the last shown column stays.
 function hideColumn(path) {
   if (currentColumns().filter((p) => p !== path).length < 1) return;
-  if (state.source === "runs") return setPins(currentColumns().filter((p) => p !== path));
   const r = removeColumn({ columns: state.columns, hide: state.hide }, path);
   setPins(r.columns, r.hide);
 }
@@ -4332,7 +4127,7 @@ async function saveFieldFormat(path, patch) {
   const loaded = () => schemaData && schemaData.schema && (schemaData.schema.source || "log") === source;
   if (!loaded()) return;
   if (noSaveWhy()) {
-    // Under All (or in Runs) nothing is saved: a width drag only lasts for this query.
+    // Under All nothing is saved: a width drag only lasts for this query.
     if ("width" in patch) {
       if (patch.width) tempWidths[path] = patch.width;
       else delete tempWidths[path];
@@ -4502,7 +4297,7 @@ function renderSchemaTable() {
 
 function fillSchemaDialog() {
   schemaDraft = schemaFields().map((f) => Object.assign({}, f));
-  const mode = state.source === "otel" ? "Spans" : state.source === "runs" ? "Runs (fixed)" : "Logs";
+  const mode = state.source === "otel" ? "Spans" : "Logs";
   $("schema-title").textContent = "Schema · " + mode + (readOnly() ? "" : " · " + state.app);
   renderSchemaTable();
 }
@@ -4619,10 +4414,9 @@ function dropClearedFav() {
 
 // syncFavHead shows the open favorite in the results header, with Save and
 // Revert while the state differs from it, and Reset whenever the state
-// isn't the mode's default built-in as saved. Runs mode shows none.
+// isn't the mode's default built-in as saved.
 function syncFavHead() {
-  const runs = state.source === "runs";
-  const f = runs ? null : curFav();
+  const f = curFav();
   const modified = !!f && favModified(f);
   $("fav-head").hidden = !f;
   if (f) $("fav-name").textContent = rootLabel();
@@ -4633,7 +4427,7 @@ function syncFavHead() {
   $("fav-revert").hidden = !modified;
   if (f) $("fav-revert").title = "back to \"" + f.name + "\" as saved";
   const isDefault = !!f && f.builtin && f.id === DEFAULT_FAV[state.source] && !modified;
-  $("fav-reset").hidden = runs || isDefault;
+  $("fav-reset").hidden = isDefault;
 }
 
 // saveOverFav is the header's Save: the state into the open favorite (a
@@ -4641,7 +4435,7 @@ function syncFavHead() {
 // favorite on the default range still opens in the range on show.
 async function saveOverFav() {
   const f = curFav();
-  if (!f || !favWritable(f) || state.source === "runs") return;
+  if (!f || !favWritable(f)) return;
   const q = pinsOf(savedQuery());
   q.range = f.query && f.query.range ? JSON.parse(JSON.stringify(f.query.range)) : { from: DEFAULT_FROM, to: "now" };
   try {
@@ -4663,7 +4457,7 @@ function wireFavHead() {
     if (f) openFavorite(f, { push: false }).catch((err) => showError(err.message));
   });
   $("fav-reset").addEventListener("click", () => {
-    openDefault(state.source === "runs" ? "otel" : state.source, { push: true }).catch((err) => showError(err.message));
+    openDefault(state.source, { push: true }).catch((err) => showError(err.message));
   });
 }
 
@@ -4935,7 +4729,7 @@ async function init() {
   });
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
   initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
-  initFocus({ api, onChange: focusChanged, onBrowse: () => setMode("runs") });
+  initFocus({ api, onChange: focusChanged });
   await start();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views

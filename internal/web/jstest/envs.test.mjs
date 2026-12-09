@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, envList, filterEnvs, defaultEnv, pickEnv, envFromParams } from "../static/envs.js";
+import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, envList, filterEnvs, defaultEnv, pickEnv, envFromParams, dropLegacyFocus } from "../static/envs.js";
 
 test("constants", () => {
   assert.equal(ALL_ENVS, "*");
@@ -38,4 +38,18 @@ test("envFromParams maps the old tests=only", () => {
 test("filterEnvs matches case-insensitively", () => {
   assert.deepEqual(filterEnvs(["dev/app", "dev/test", "gcp/app"], "TEST"), ["dev/test"]);
   assert.deepEqual(filterEnvs(["dev/app", "dev/test"], ""), ["dev/app", "dev/test"]);
+});
+test("dropLegacyFocus deletes the legacy keys", () => {
+  const p = new URLSearchParams("app=shop&run=this&at=2026-01-01T00:00:00Z&branch=main");
+  assert.equal(dropLegacyFocus(p), true);
+  assert.equal(p.toString(), "app=shop&branch=main");
+  const q = new URLSearchParams("app=shop&branch=main");
+  assert.equal(dropLegacyFocus(q), false);
+  assert.equal(q.toString(), "app=shop&branch=main");
+});
+test("dropLegacyFocus drops tests after envFromParams read it", () => {
+  const p = new URLSearchParams("app=shop&tests=only");
+  assert.equal(envFromParams(p), "dev/test");
+  assert.equal(dropLegacyFocus(p), true);
+  assert.equal(p.toString(), "app=shop");
 });

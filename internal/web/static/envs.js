@@ -49,3 +49,21 @@ export function envFromParams(p) {
   if (p.get("tests") === "only") return DEV_TEST;
   return null;
 }
+
+// LEGACY_KEYS are the focus parameters an older page wrote, read for one
+// release and dropped: run and at (runs are gone) and tests (envFromParams
+// reads it as dev/test first).
+const LEGACY_KEYS = ["run", "at", "tests"];
+
+// dropLegacyFocus deletes the legacy focus keys from p (URL parameters or a
+// remembered focus) and reports whether it deleted any. Call it after
+// envFromParams, which reads tests.
+export function dropLegacyFocus(p) {
+  let dropped = false;
+  for (const k of LEGACY_KEYS) {
+    if (!p.has(k)) continue;
+    p.delete(k);
+    dropped = true;
+  }
+  return dropped;
+}

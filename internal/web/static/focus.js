@@ -1,16 +1,17 @@
-// loghorn page focus: the environment, workspaces and run of one app the
-// page looks at. The focus is not part of the query (q): it lives in the URL
-// as the parameters host, repo, branch, env, service, commit, run and at (an
-// empty value is NULL; env=* is All environments), is remembered per app in
+// loghorn page focus: the environment and workspaces of one app the page
+// looks at. The focus is not part of the query (q): it lives in the URL as
+// the parameters host, repo, branch, env, service and commit (an empty value
+// is NULL; env=* is All environments; an older page's run, at and tests are
+// dropped as they are read: dropLegacyFocus), is remembered per app in
 // localStorage, and every request that selects records sends it (focusJSON,
 // which leaves All environments out: no env condition). The environment is
 // adopted first (adoptEnv: the chosen one when the app has it, else dev/app,
 // else the newest), so old state never lands on an empty view; with no focus
 // yet, the page then adopts the most recently active workspace of that
-// environment, all runs. The header's path: app › environment › workspace ›
-// run. Every value reaches the DOM through textContent or attributes.
+// environment. The header's path: app › environment › workspace. Every
+// value reaches the DOM through textContent or attributes.
 
-import { ALL_ENVS, DEV_APP, ENV_FILTER_MIN, envFromParams, envList, filterEnvs, pickEnv } from "./envs.js";
+import { ALL_ENVS, DEV_APP, ENV_FILTER_MIN, dropLegacyFocus, envFromParams, envList, filterEnvs, pickEnv } from "./envs.js";
 
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
@@ -24,9 +25,8 @@ const CURRENT = "current"; // the select's value for a focus no listed workspace
 
 // focus is the page's focus: constraints maps a facet to a string, or null
 // for NULL; a facet absent from it is unconstrained, and env is ALL_ENVS for
-// All environments (never null). run is "all" (the default), "this" or a run
-// key; at is an RFC 3339 time or "" (now).
-export const focus = { constraints: {}, run: "all", at: "" };
+// All environments (never null).
+export const focus = { constraints: {} };
 
 let present = false; // the page has a focus; without one, none is sent
 let pendingEnv = ""; // with no focus yet, the env adoptEnv chose; adoptDefault makes the focus
@@ -35,9 +35,6 @@ let envs = []; // the app's environments the box lists, newest first
 let owner = null; // the app the focus belongs to; null before the first app
 let latest = 0; // the newest loadWorkspaces call; an older answer is dropped
 let shown = []; // the workspaces the row lists, latest activity first
-let latestRuns = 0; // the newest loadRuns call; an older answer is dropped
-let lanes = []; // the lanes the Run row lists
-let thisSince = ""; // This run's start as the last result gave it ("HH:MM"), or ""
 let d = null; // deps from initFocus
 
 // remembers reports whether app has a focus of its own: one app, not All.
@@ -55,8 +52,6 @@ function setFocus(f) {
   present = !!f;
   pendingEnv = "";
   focus.constraints = f ? Object.assign({}, f.constraints) : {};
-  focus.run = f && f.run ? f.run : "all";
-  focus.at = f && f.at ? f.at : "";
 }
 
 // envAll reports whether the focus is on All environments.
@@ -70,24 +65,27 @@ function sent(constraints) {
   return o;
 }
 
-// focusFromParams reads a focus from URL parameters; null when they hold
-// none (no run=: the page always writes run).
+// focusFromParams reads a focus from URL parameters (p is left as it is);
+// null when they hold no facet. An older page's keys (run, at) are dropped,
+// and its tests=only reads as env dev/test.
 export function focusFromParams(p) {
-  if (!p.has("run")) return null;
+  p = new URLSearchParams(p);
+  const env = envFromParams(p); // the old tests=only is dev/test; adoptEnv checks it
+  dropLegacyFocus(p);
+  if (env === null && !FACETS.some((fc) => p.has(fc))) return null;
   const constraints = {};
   for (const fc of FACETS) {
     if (fc === "env" || !p.has(fc)) continue;
     const v = p.get(fc);
     constraints[fc] = v === "" ? null : v;
   }
-  const env = envFromParams(p); // the old tests=only is dev/test; adoptEnv checks it
   if (env !== null) constraints.env = env;
-  return { constraints, run: p.get("run") || "all", at: p.get("at") || "" };
+  return { constraints };
 }
 
 // focusParams is the focus as URL parameters, "&host=…&repo=…&branch=…
-// &env=…&run=…": facets in a fixed order, NULL as an empty value, run
-// always; "" with no focus.
+// &env=…": facets in a fixed order, NULL as an empty value; "" with no
+// focus.
 export function focusParams() {
   if (!present) return "";
   let s = "";
@@ -96,8 +94,6 @@ export function focusParams() {
     const v = focus.constraints[fc];
     s += "&" + fc + "=" + (v === null ? "" : enc(v));
   }
-  s += "&run=" + enc(focus.run || "all");
-  if (focus.at) s += "&at=" + enc(focus.at);
   return s;
 }
 
@@ -109,8 +105,6 @@ export function focusJSON() {
   const o = {};
   const c = sent(focus.constraints);
   for (const fc of FACETS) if (has(c, fc)) o[fc] = c[fc];
-  o.run = focus.run || "all";
-  if (focus.at) o.at = focus.at;
   return o;
 }
 
@@ -125,33 +119,9 @@ export function rememberFocus(app) {
   }
 }
 
-// migrateRemembered runs once per browser, before any focus is recalled:
-// before the All runs default the page remembered run=this for every app it
-// visited, so those entries become run=all. The marker keeps it from running
-// again, so a This run picked afterwards stays. Entries that don't parse are
-// left alone. A later migration of remembered focus needs a new marker
-// value, or browsers that ran this one skip it.
-const MIGRATED = "loghorn.focus.migrated";
-function migrateRemembered() {
-  try {
-    if (localStorage.getItem(MIGRATED) !== null) return;
-    const keys = [];
-    for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
-    for (const k of keys) {
-      if (!k.startsWith(KEY) || k === MIGRATED) continue;
-      const p = new URLSearchParams(localStorage.getItem(k) || "");
-      if (p.get("run") !== "this") continue;
-      p.set("run", "all");
-      localStorage.setItem(k, p.toString());
-    }
-    localStorage.setItem(MIGRATED, "all-runs-1");
-  } catch {
-    // the remembered focus is a per-browser convenience only
-  }
-}
-migrateRemembered();
-
-// recalledFocus is app's remembered focus, or null.
+// recalledFocus is app's remembered focus, or null. An older page's keys in
+// it are dropped as it is read (focusFromParams); one holding only those
+// (run=all) is none.
 export function recalledFocus(app) {
   if (!remembers(app)) return null;
   try {
@@ -170,7 +140,6 @@ export function useFocusFor(app, fromURL) {
   if (owner === app) return false;
   owner = app;
   shown = [];
-  lanes = [];
   envs = [];
   pendingEnv = "";
   if (!remembers(app)) {
@@ -210,7 +179,7 @@ export async function loadWorkspaces(app, mine) {
   if (!remembers(app) || envAll()) return [];
   let path = "/api/focus/facets?pairs=" + WORKSPACE.join(",") + "&app=" + enc(app);
   const others = otherConstraints();
-  if (Object.keys(others).length) path += "&focus=" + enc(JSON.stringify(Object.assign(others, { run: "all" })));
+  if (Object.keys(others).length) path += "&focus=" + enc(JSON.stringify(others));
   let data = null;
   try {
     data = await d.api("GET", path);
@@ -224,7 +193,7 @@ export async function loadWorkspaces(app, mine) {
 
 // adoptDefault makes the page's focus when app has none yet: the env
 // adoptEnv chose and the most recently active of pairs (loadWorkspaces'
-// order, loaded in that env), all runs; with no pairs, the env alone. Until
+// order, loaded in that env); with no pairs, the env alone. Until
 // then requests carry no focus, so the server's default (dev/app, the latest
 // workspace) applies. It reports whether it made one; the caller writes the
 // URL.
@@ -235,7 +204,7 @@ export function adoptDefault(app, pairs) {
   const constraints = {};
   if (pendingEnv) constraints.env = pendingEnv;
   if (named) for (const fc of WORKSPACE) constraints[fc] = pairs[0].values[fc] ?? null;
-  setFocus({ constraints, run: "all", at: "" });
+  setFocus({ constraints });
   rememberFocus(app);
   return true;
 }
@@ -315,10 +284,8 @@ export function renderEnvs(app, list) {
 }
 
 // pickEnvBox applies the environment box's choice: a listed environment
-// keeps the workspace; All environments drops it (the workspace and run
-// rows are off under All). Either way the run goes back to all runs and the
-// commit constraint goes, since a run of one environment is not a run of
-// another.
+// keeps the workspace; All environments drops it (the workspace row is off
+// under All). Either way an old link's commit constraint goes.
 function pickEnvBox() {
   const v = $("env").value;
   if (!remembers(owner) || !v || (present && focus.constraints.env === v)) return;
@@ -326,11 +293,10 @@ function pickEnvBox() {
   delete constraints.commit;
   if (v === ALL_ENVS) for (const fc of WORKSPACE) delete constraints[fc];
   constraints.env = v;
-  setFocus({ constraints, run: "all", at: present ? focus.at : "" });
+  setFocus({ constraints });
   rememberFocus(owner);
   renderEnvs(owner, envs);
   renderWorkspaces(owner, shown);
-  renderRuns(owner, lanes);
   d.onChange();
 }
 
@@ -499,157 +465,6 @@ export function shortLocal(iso) {
   return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + t;
 }
 
-// ---- the Run row ----
-
-const RUN_PREFIX = "run:"; // the Run select's value for a run: run:<key>
-const COMMIT_PREFIX = "commit:"; // and for a commit: commit:<sha>
-
-// loadRuns fetches app's lanes and their runs in the focus's constraints
-// but its commit (the Run row's own), so every run and commit stays
-// listed. mine is the caller's sequence number; the answer is null when a
-// newer call superseded this one. Under All apps or All environments there
-// are none; a failed fetch lists none.
-export async function loadRuns(app, mine) {
-  latestRuns = mine;
-  if (!remembers(app) || envAll()) return [];
-  let path = "/api/focus/runs?app=" + enc(app);
-  if (present) {
-    const o = {};
-    const c = sent(focus.constraints);
-    for (const fc of FACETS) if (fc !== "commit" && has(c, fc)) o[fc] = c[fc];
-    o.run = "all";
-    path += "&focus=" + enc(JSON.stringify(o));
-  }
-  let data = null;
-  try {
-    data = await d.api("GET", path);
-  } catch {
-    data = null;
-  }
-  if (mine !== latestRuns) return null;
-  return data && Array.isArray(data.lanes) ? data.lanes.filter((l) => l && Array.isArray(l.runs)) : [];
-}
-
-// laneText names a lane by its service and env: "shop-api · dev".
-function laneText(l) {
-  const f = l.facets || {};
-  let s = f.service ?? "(no service)";
-  if (f.env !== null && f.env !== undefined) s += " · " + f.env;
-  return s;
-}
-
-// runText is a run's option: "<service> · <env> — <start> · <commit 7> ·
-// <n> records".
-function runText(l, r) {
-  return laneText(l) + " — " + shortLocal(r.first) + " · " + short(r.commit) + " · " + plural(r.n || 0, "record", "records");
-}
-
-// laneCommits is the distinct commits of lanes' runs, the latest run's first.
-function laneCommits(ls) {
-  const runs = [];
-  for (const l of ls) for (const r of l.runs) if (r.commit !== null && r.commit !== undefined) runs.push(r);
-  runs.sort((a, b) => lastMs(b) - lastMs(a));
-  return [...new Set(runs.map((r) => r.commit))];
-}
-
-// runSelected is the Run select's value for the focus.
-function runSelected() {
-  const run = present ? focus.run || "all" : "all";
-  if (present && has(focus.constraints, "commit") && run === "all") return COMMIT_PREFIX + focus.constraints.commit;
-  if (run === "this" || run === "all") return run;
-  return RUN_PREFIX + run;
-}
-
-const RECENT_RUNS = 5; // the newest runs the Run select lists
-const RECENT_COMMITS = 3; // and the newest commits
-const PREV = "prev"; // the Run select's Previous run
-const BROWSE = "browse"; // and Browse runs…
-
-const firstMs = (p) => {
-  const t = Date.parse(p.first);
-  return isNaN(t) ? 0 : t;
-};
-
-// flatRuns is every run of ls's lanes with its lane, [{l, r}].
-function flatRuns(ls) {
-  const all = [];
-  for (const l of ls) for (const r of l.runs) all.push({ l, r });
-  return all;
-}
-
-// previousRun is the newest run (by first, then key) that started before
-// This run's earliest first, across lanes, or null when there is none or
-// This run lists no run.
-function previousRun(all) {
-  const mine = all.filter((x) => x.r.this).map((x) => firstMs(x.r));
-  if (!mine.length) return null;
-  const before = Math.min(...mine);
-  let best = null;
-  for (const x of all) {
-    if (x.r.this || firstMs(x.r) >= before) continue;
-    if (!best || firstMs(x.r) > firstMs(best.r) || (firstMs(x.r) === firstMs(best.r) && String(x.r.key) > String(best.r.key))) best = x;
-  }
-  return best;
-}
-
-// renderRuns draws the run segment: This run (with its start once a result
-// gave it); Previous run; the newest few runs (neither under All
-// workspaces); the newest commits; all runs; Browse runs…. Under All apps
-// or All environments it is disabled. The segment is muted on all runs, and
-// otherwise shows ✕ to go back to all runs. Some options sit inside
-// optgroups, so insert a top-level option before sel.children[i], never
-// before sel.options[i].
-export function renderRuns(app, ls) {
-  const sel = $("run");
-  sel.replaceChildren();
-  if (!remembers(app) || envAll()) {
-    lanes = [];
-    sel.append(option("—", ""));
-    sel.disabled = true;
-    sel.title = remembers(app) ? "Choose an environment to pick a run" : "Choose an app to pick a run";
-    sel.style.width = "";
-    syncRunSeg("");
-    return;
-  }
-  lanes = ls || [];
-  sel.disabled = false;
-  sel.removeAttribute("title");
-  sel.append(option(thisText(), "this", "the latest run of each lane, resolved at every refresh"));
-  const allWs = !present || WORKSPACE.every((fc) => !has(focus.constraints, fc));
-  if (!allWs) {
-    const all = flatRuns(lanes);
-    const prev = previousRun(all);
-    if (prev) sel.append(option("Previous run — " + runText(prev.l, prev.r), PREV, "the run before This run"));
-    all.sort((a, b) => lastMs(b.r) - lastMs(a.r));
-    for (const { l, r } of all.slice(0, RECENT_RUNS)) sel.append(option(runText(l, r), RUN_PREFIX + r.key, r.this ? "in This run" : ""));
-  }
-  for (const c of laneCommits(lanes).slice(0, RECENT_COMMITS)) sel.append(option("Commit " + short(c), COMMIT_PREFIX + c, c));
-  sel.append(option("all runs", "all", "every run of the workspace; the time range narrows them"));
-  sel.append(option("Browse runs…", BROWSE, "list every run in the Runs view"));
-  const cur = runSelected();
-  if (![...sel.options].some((o) => o.value === cur)) {
-    // a run or commit the list lacks (an older run picked in Runs mode, an
-    // old link): a run of the lanes as its option reads, else as it is
-    const key = cur.slice(RUN_PREFIX.length);
-    const known = cur.startsWith(RUN_PREFIX) ? flatRuns(lanes).find(({ r }) => String(r.key) === key) : null;
-    const text = cur.startsWith(COMMIT_PREFIX) ? "Commit " + short(cur.slice(COMMIT_PREFIX.length)) : known ? runText(known.l, known.r) : "Run " + key;
-    sel.insertBefore(option(text, cur), sel.children[1] || null); // after This run
-  }
-  sel.value = cur;
-  syncRunSeg(cur);
-}
-
-const thisText = () => (thisSince ? "This run · since " + thisSince : "This run");
-
-// syncRunSeg mutes the run segment on all runs (or with no app) and shows
-// its ✕ for any other pick; cur is the select's value ("" when disabled).
-function syncRunSeg(cur) {
-  const picked = !!cur && cur !== "all";
-  $("ctx-run").classList.toggle("ctx-muted", !picked);
-  $("run-clear").hidden = !picked;
-  if (cur) fullTitle($("run"));
-}
-
 // fullTitle puts the selected option's full text in sel's title, since the
 // header truncates long labels, and sizes sel to that text (a select is
 // otherwise as wide as its longest option); CSS max-width caps it.
@@ -666,52 +481,6 @@ export function fullTitle(sel) {
 
 let measure = null; // fullTitle's canvas context
 
-// noteSince names This run's start ("HH:MM", or "" for none) in its option,
-// as the last result gave it.
-export function noteSince(since) {
-  if (since === thisSince) return;
-  thisSince = since;
-  const o = [...$("run").options].find((x) => x.value === "this");
-  if (!o) return;
-  o.textContent = thisText();
-  if (o.selected) fullTitle($("run"));
-}
-
-// pickRun applies the Run select's choice: This run, a run, a commit
-// (commit=<sha>, run=all) or All runs. Anything but a commit clears the
-// commit constraint.
-function pickRun() {
-  const v = $("run").value;
-  if (!remembers(owner) || !v) return;
-  if (v === BROWSE) {
-    renderRuns(owner, lanes); // put the select back on the focus's value
-    if (d.onBrowse) d.onBrowse();
-    return;
-  }
-  let key = "";
-  if (v === PREV) {
-    const prev = previousRun(flatRuns(lanes));
-    if (!prev) return;
-    key = String(prev.r.key);
-  }
-  const constraints = present ? Object.assign({}, focus.constraints) : defaultConstraints();
-  delete constraints.commit;
-  let run = v;
-  if (key) {
-    run = key; // a run, not a new kind of focus
-  } else if (v.startsWith(COMMIT_PREFIX)) {
-    constraints.commit = v.slice(COMMIT_PREFIX.length);
-    run = "all";
-  } else if (v.startsWith(RUN_PREFIX)) {
-    run = v.slice(RUN_PREFIX.length);
-  }
-  setFocus({ constraints, run, at: focus.at });
-  rememberFocus(owner);
-  renderRuns(owner, lanes);
-  renderWorkspaces(owner, shown);
-  d.onChange();
-}
-
 // defaultConstraints are the workspace the server's default picks (the
 // most recently active listed one), for a pick made before the page adopted
 // it.
@@ -723,54 +492,23 @@ function defaultConstraints() {
 }
 
 // pickWorkspace applies the select's choice: a workspace's host, repo and
-// branch (or none of them for All workspaces), the other constraints kept,
-// all runs.
+// branch (or none of them for All workspaces), the other constraints kept
+// but an old link's commit.
 function pickWorkspace() {
   const v = $("workspace").value;
   if (!remembers(owner) || v === CURRENT) return;
   const constraints = present ? Object.assign({}, focus.constraints) : {};
   for (const fc of WORKSPACE) delete constraints[fc];
-  delete constraints.commit; // the Run row's: it goes back to all runs
+  delete constraints.commit;
   if (v !== ALL_WORKSPACES) {
     const p = shown[Number(v)];
     if (!p) return;
     for (const fc of WORKSPACE) constraints[fc] = p.values[fc] ?? null;
   }
-  setFocus({ constraints, run: "all", at: focus.at });
+  setFocus({ constraints });
   rememberFocus(owner);
   renderWorkspaces(owner, shown);
-  renderRuns(owner, lanes);
   d.onChange();
-}
-
-// focusWorkspace is the focus's workspace constraints ({host, repo, branch},
-// only those it sets; NULL as null), or null when it sets none of them.
-export function focusWorkspace() {
-  if (!present) return null;
-  const ws = {};
-  for (const fc of WORKSPACE) if (has(focus.constraints, fc)) ws[fc] = focus.constraints[fc];
-  return Object.keys(ws).length ? ws : null;
-}
-
-// focusRun focuses one run of the Runs mode: row is its fields (host, repo,
-// branch, key and env_key; NULL as null). The constraints become the row's
-// workspace, NULL kept as NULL so the focus still matches the run, the run
-// its key, the environment the run's (a run picked under All apps may be of
-// another environment than its app's focus), and at is cleared. It reports
-// false when the focus belongs to no single app (All).
-export function focusRun(row) {
-  if (!remembers(owner) || !row || !row.key) return false;
-  const constraints = {};
-  for (const fc of WORKSPACE) constraints[fc] = row[fc] ?? null;
-  const env = row.env_key ? row.env_key : present ? focus.constraints.env : undefined;
-  if (env) constraints.env = env;
-  setFocus({ constraints, run: String(row.key), at: "" });
-  rememberFocus(owner);
-  renderEnvs(owner, envs);
-  renderWorkspaces(owner, shown);
-  renderRuns(owner, lanes);
-  d.onChange();
-  return true;
 }
 
 // setFocusFromURL gives app the focus a page URL names (Back or Forward to
@@ -781,7 +519,7 @@ export function setFocusFromURL(app, f) {
   rememberFocus(app);
 }
 
-// initFocus wires the header's environment, workspace and run segments.
+// initFocus wires the header's environment and workspace segments.
 // deps: api (app.js's), and onChange, called after the user changed the
 // focus (write the URL, refresh).
 export function initFocus(deps) {
@@ -789,9 +527,4 @@ export function initFocus(deps) {
   $("env").addEventListener("change", pickEnvBox);
   $("env-filter").addEventListener("input", () => renderEnvs(owner, envs));
   $("workspace").addEventListener("change", pickWorkspace);
-  $("run").addEventListener("change", pickRun);
-  $("run-clear").addEventListener("click", () => {
-    $("run").value = "all";
-    pickRun();
-  });
 }

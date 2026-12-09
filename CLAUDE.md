@@ -164,13 +164,14 @@
   every app's favorites, but writes to app favorites (and field settings)
   stay refused; global favorites can be written under any app.
 - The page's focus is not in `q`: it is URL parameters (`host`, `repo`,
-  `branch`, `env`, `service`, `commit`, `run`, `at`; empty = NULL),
-  remembered per app (`loghorn.focus.<app>`), and sent with each record
-  request (`focus.js`). A new request that selects records must send
-  `focusJSON()`.
+  `branch`, `env`, `service`, `commit`; empty = NULL), remembered per app
+  (`loghorn.focus.<app>`), and sent with each record request (`focus.js`).
+  A new request that selects records must send `focusJSON()`. An older
+  page's `run`, `at` and `tests` are dropped as they are read
+  (`dropLegacyFocus` in `envs.js`, after `envFromParams` reads `tests`).
 - The page state (query and open favorite) is remembered per app and mode
-  in `localStorage` under `loghorn.state.<app>.<source>` (`*` for All;
-  never for Runs), written by `saveURL`. A load with no `q`, a mode switch
+  in `localStorage` under `loghorn.state.<app>.<source>` (`*` for All),
+  written by `saveURL`. A load with no `q`, a mode switch
   and an app switch restore it, or open the mode's default built-in
   (`all_spans`, `all_logs`; `DEFAULT_FAV` in `columns.js`). Unreadable
   state is ignored without a banner. `columns.js` holds the page's pure
@@ -203,7 +204,6 @@
   must use `navState(crumb, push)` for the state and call `syncNav()` after
   any show, hide or URL write, or the breadcrumb, back labels and sidebar
   lock go stale. Close through `nav.back()`, never `history.back()` directly.
-  A push in Runs mode must carry `history.state` (see `crumbFromURL`).
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the
