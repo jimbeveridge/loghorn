@@ -83,7 +83,7 @@ loghorn query -view aggregate -sql "SELECT trace_id FROM spans WHERE …"
 Each `-trace` entry matches **by prefix** (`starts_with(trace_id, ?)`), in one
 scan for the whole list, with the safeguards of git's short hashes:
 
-- a minimum length (proposed: 6 hex digits), or `-trace 4` matches a
+- a minimum length of 6 hex digits, or `-trace 4` matches a
   sixteenth of the store;
 - one prefix, one trace: a prefix matching several is a usage error listing
   the first few and asking for more digits;
@@ -111,12 +111,20 @@ One row per node, in tree order (`trace.Trace.Nodes`, pre-order):
 | offset | `StartMs` | when it started, from the trace's start |
 | start, end | `Start` + `StartMs` (+ `DurationMs`) | absolute times, to line up with logs and other queries |
 | duration, self | `DurationMs`, `SelfMs` | where the time went |
-| gap | derived: since the previous sibling ended, or the parent started | waiting time |
+| wait | derived (below) | time in the parent before this span started, with nothing else running |
 | critical | `Critical` | on the path that set the trace's length |
 | serial | `SerialRuns` membership | queries that ran one after another (N+1) |
 | error, severity, message | `Error`, `Severity`, `Message` | what failed |
 | skew | `SkewMs` | a clock correction moved this span |
 | span id, parent id, trace id | `ID`, `Parent` | to join with `query -sql` |
+
+**wait** is a span's start minus the latest of its parent's start and the end
+of every sibling that started before it, floored at 0. It is 0 when a sibling
+was still running (parallel work is not waiting), and empty for logs and
+events. Summed under one parent it is the parent's self time up to its last
+child's start (the tail after the children end is not counted); `self` says
+how much, `wait` says where. Time since the
+parent started is `offset` minus the parent's `offset`, so it gets no column.
 
 A header carries the trace ID, start, duration, span, log and event counts,
 apps and `Truncated`; after the rows come the two summaries `analyze` already
@@ -168,13 +176,15 @@ rules above are its foundation.
 - An aggregate by operation name from flags (`-name`, `-app`, a range): by
   name stays reachable through a URL for now.
 
+## Settled
+
+- 2026-12-21: the minimum prefix length is 6 hex digits.
+- 2026-12-21: `-trace` without `-view` means `-view trace`; `-view aggregate`
+  must be given.
+
 ## Open questions
 
-1. Minimum prefix length: 6, or more?
-2. The gap column: since the previous sibling ended, or since the parent
-   started?
-3. Does `-trace` without `-view` imply `-view trace`, or is `-view` always
-   required (one way to say it)?
+1. The wait column (proposed in section 4).
 
 ## Testing
 
