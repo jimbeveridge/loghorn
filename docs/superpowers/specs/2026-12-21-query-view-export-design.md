@@ -1,6 +1,6 @@
 # `loghorn query` exports the Trace and Aggregate views
 
-Status: draft, 2026-12-21. Issue #8.
+Status: approved, 2026-12-21. Issue #8.
 
 ## Problem
 
@@ -181,10 +181,7 @@ rules above are its foundation.
 - 2026-12-21: the minimum prefix length is 6 hex digits.
 - 2026-12-21: `-trace` without `-view` means `-view trace`; `-view aggregate`
   must be given.
-
-## Open questions
-
-1. The wait column (proposed in section 4).
+- 2026-12-21: the `wait` column as defined in section 4.
 
 ## Testing
 
