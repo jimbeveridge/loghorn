@@ -919,8 +919,10 @@ or has not yet answered.
   named by a page URL. The output follows the view: `-sql` picks traces (its
   `trace_id` column) and never supplies the view's rows. A trace ID matches by
   unique prefix of at least 6 hex digits; a prefix that matches several traces
-  or none is an error. A set is bounded by `AggCap` (1000 traces) and a set
-  over it is refused with its count, never cut.
+  or none is an error. A set is bounded by `AggCap` (1000 traces). A
+  `-trace` or `-sql` set over it is refused with its count, never cut; an
+  Aggregate URL whose query matches more merges the newest 1000, as the page
+  does, and says so on stderr.
 - **Why:** An agent or a script wants the tree and the merged operation the
   page shows, for many traces at once, in a form it can read. Cutting a set
   silently would change the answer; short IDs are what logs and tickets

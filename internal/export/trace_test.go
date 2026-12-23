@@ -117,6 +117,15 @@ func TestWriteTracesMD(t *testing.T) {
 	if strings.Count(out, "### Serial runs") != 1 || strings.Count(out, "### Self time by name") != 1 {
 		t.Errorf("empty sections must be left out:\n%s", out)
 	}
+	ts := exportFixture()
+	ts[0].Apps = []string{"shop\n## forged"}
+	buf.Reset()
+	if err := WriteTraces(&buf, MD, ts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "- apps: shop<br>## forged\n") {
+		t.Errorf("apps not escaped:\n%s", buf.String())
+	}
 }
 
 func TestWriteTracesJSON(t *testing.T) {

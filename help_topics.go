@@ -500,14 +500,16 @@ An ID is a prefix. Each entry matches the trace IDs that start with it, as
 git matches short hashes: give at least 6 hex digits, a prefix must match
 exactly one trace (the error lists the first few matches and asks for more
 digits), and a prefix that matches nothing is an error, not a smaller set.
-A full ID goes through the same rule. stderr says what was resolved, as
-'3 prefixes → 3 traces'. Only trace IDs match, never span IDs.
+A full ID goes through the same rule. When an entry was shorter than its
+ID, stderr says what was resolved, as '3 prefixes → 3 traces'. Only trace
+IDs match, never span IDs.
 
 -view trace prints one row per node of each trace, in tree order, traces by
 start. Columns: depth, name, kind (span, log, event or missing), app,
 offset_ms (from the trace's start), start, end, duration_ms, self_ms,
-wait_ms, critical (on the path that set the trace's length), serial (in a
-run of queries one after another), error, severity, message, skew_ms (a clock
+wait_ms, critical (on the path that set the trace's length), serial (the
+number of its run of queries one after another, as in the serial runs of
+json and md; empty outside one), error, severity, message, skew_ms (a clock
 correction moved the span), span_id, parent_id and trace_id. wait_ms is the
 time a span waited in its parent: its start minus the latest of its parent's
 start and the end of every earlier sibling, never below 0; it is 0 while a
@@ -520,7 +522,7 @@ object per trace, with its serial runs and its self time by name.
 depth, name, type, apps, traces, calls, calls_per_trace, p50_ms, p95_ms,
 total_ms, total_pct, self_ms, self_pct, errors, serial_calls, serial_pct and
 the slowest call's slowest_trace_id, slowest_span_id and slowest_ms. Over one
-trace duration_ms replaces p50_ms and p95_ms. What was cut or partial (traces
+trace duration_ms, the mean per call, replaces p50_ms and p95_ms. What was cut or partial (traces
 missing from the store, truncated traces, nodes) is told on stderr.
 
 Which traces a slow operation has, then the aggregate of them:

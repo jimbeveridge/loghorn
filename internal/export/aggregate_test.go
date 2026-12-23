@@ -89,6 +89,14 @@ func TestWriteOperationMD(t *testing.T) {
 	if !strings.HasPrefix(buf.String(), "## Aggregate selected traces\n") {
 		t.Errorf("title: %q", buf.String()[:40])
 	}
+	op.Name = "a|b\r\n## forged"
+	buf.Reset()
+	WriteOperation(&buf, MD, op)
+	for _, want := range []string{"## Aggregate a\\|b<br>## forged\n", "- name: a\\|b<br>## forged\n"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, buf.String())
+		}
+	}
 }
 
 func TestWriteOperationJSON(t *testing.T) {

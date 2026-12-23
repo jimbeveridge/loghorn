@@ -10,8 +10,8 @@ import (
 )
 
 // OperationColumns are the columns of the flat Aggregate export: one row
-// per merged node, in the tree's pre-order. With one trace, duration_ms
-// replaces p50_ms and p95_ms.
+// per merged node, in the tree's pre-order. With one trace, duration_ms,
+// the mean per call, replaces p50_ms and p95_ms.
 var OperationColumns = []string{"depth", "name", "type", "apps", "traces", "calls", "calls_per_trace", "p50_ms", "p95_ms", "total_ms", "total_pct", "self_ms", "self_pct", "errors", "serial_calls", "serial_pct", "slowest_trace_id", "slowest_span_id", "slowest_ms"}
 
 // operationColumns is the header for op: OperationColumns, or with one
@@ -144,9 +144,9 @@ func writeOperationMD(w io.Writer, op trace.Operation) error {
 	if op.Name != "" {
 		title = op.Name
 	}
-	fmt.Fprintf(w, "## Aggregate %s\n\n", title)
+	fmt.Fprintf(w, "## Aggregate %s\n\n", mdEscape(title))
 	if op.Name != "" {
-		fmt.Fprintf(w, "- name: %s\n", op.Name)
+		fmt.Fprintf(w, "- name: %s\n", mdEscape(op.Name))
 	}
 	if !op.From.IsZero() || !op.To.IsZero() {
 		fmt.Fprintf(w, "- range: %s to %s\n", rangeEnd(op.From), rangeEnd(op.To))

@@ -278,6 +278,29 @@ func TestViewIDsReadBothModes(t *testing.T) {
 	}
 }
 
+// TestViewAggregateByIDWithoutSpans: a resolved trace that has logs but no
+// span is named as missing; the others merge.
+func TestViewAggregateByIDWithoutSpans(t *testing.T) {
+	logOnly := viewTID(9)
+	lines := append(viewSpans(2, "GET /cart", 0),
+		fmt.Sprintf(`{"timestamp":"2026-11-17T17:00:00Z","severity":"INFO","message":"no span","trace_id":%q}`, logOnly))
+	tcp, _ := viewServer(t, lines)
+	got := postView(t, tcp, nil, map[string]any{"view": "aggregate", "format": "json", "ids": []string{viewTID(0), logOnly, viewTID(1)}})
+	var op struct {
+		TraceIDs []string `json:"trace_ids"`
+		Missing  []string `json:"missing"`
+	}
+	if got.code != 200 || json.Unmarshal([]byte(got.body), &op) != nil {
+		t.Fatalf("%d: %s", got.code, got.body)
+	}
+	if !slices.Equal(op.TraceIDs, []string{viewTID(0), viewTID(1)}) || !slices.Equal(op.Missing, []string{logOnly}) {
+		t.Errorf("merged %v missing %v", op.TraceIDs, op.Missing)
+	}
+	if want := "no root found in " + logOnly; !strings.Contains(got.note, want) {
+		t.Errorf("note %q, want %q", got.note, want)
+	}
+}
+
 // TestViewOriginGuard: off the socket an export by ID needs no Origin (the
 // CLI sends none), but a foreign one is refused.
 func TestViewOriginGuard(t *testing.T) {

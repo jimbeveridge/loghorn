@@ -203,7 +203,7 @@ func writeTracesMD(w io.Writer, ts []trace.Trace) error {
 		}
 		fmt.Fprintf(w, "## Trace %s\n\n", t.TraceID)
 		fmt.Fprintf(w, "- start: %s\n- duration_ms: %s\n- spans: %d\n- logs: %d\n- events: %d\n- apps: %s\n- truncated: %t\n\n",
-			timeText(t.Start), floatText(ms(t.DurationMs)), t.SpanCount, t.LogCount, t.EventCount, strings.Join(t.Apps, ", "), t.Truncated)
+			timeText(t.Start), floatText(ms(t.DurationMs)), t.SpanCount, t.LogCount, t.EventCount, mdEscape(strings.Join(t.Apps, ", ")), t.Truncated)
 		rows := traceRows(t)
 		for j, n := range t.Nodes {
 			rows[j][1] = indentName(n.Depth, n.Name)

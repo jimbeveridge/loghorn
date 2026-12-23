@@ -224,8 +224,8 @@ replaced the by-name aggregate (`q.agg {name, app, ids}`) with one over the
 query's filters (`e9ee3c8`, `4c4772e`, `50c51f6`). What changed here:
 
 - The URL form sends the URL's query, not `q.agg`.
-- The direct form builds a `trace_id in` filter; `/api/view` takes no
-  name, app, range or focus.
+- The direct form reads its set by trace ID (no filter); `/api/view`
+  takes no name, app, range or focus.
 - The by-name bound (old section 6) is dropped: main's `TraceSet` does it.
 - The direct aggregate reads its set by trace ID in both modes (decided
   2026-12-23: the set is chosen by ID, and the ID lookup is cheap); an
