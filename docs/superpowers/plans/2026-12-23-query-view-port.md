@@ -52,9 +52,9 @@ Old commits, for reference (`git show <sha>`):
 
 ## Review Focus
 
-- The mode rule: `-view trace` reads both modes; `-view aggregate` reads
-  the `-tests` mode only and refuses a resolved trace with no span in it,
-  naming the other mode. Never a silently smaller merge.
+- The mode rule: with `-trace` or `-sql`, both views read the resolved set
+  in both modes; an Aggregate URL reads its focus's mode (main's rule).
+  Every resolved ID is merged or listed in `Missing`, never dropped.
 - Identity: an Aggregate URL from the page and `-view aggregate -trace`
   for the same traces go through one function and give identical output.
 - Bounds: a set over `trace.AggCap` is refused with its count; `-sql` is
@@ -105,13 +105,13 @@ on main's model (spec sections 1 and 2 and the Amendment):
   `Name`, `App`, `Range` and `Focus`, and gains `Query *query.Query`
   (aggregate only: the URL's query, as the page posts it to
   `/api/aggregate`). Give exactly one of `IDs`, `SQL` or `Query`.
-- The aggregate goes through one helper that `s.aggregate` uses too:
-  `MatchOnly`, then `Store.AggregateRecords(…, trace.AggCap)`, then
-  `trace.Aggregate`. With `IDs` or `SQL` the query is: source otel, app
-  `*`, no range, one filter `trace_id in <full IDs>`, and the mode from
-  `Tests`. A resolved ID missing from the result's `TraceIDs` is a usage
-  error naming it and the other mode ("… is test data; add -tests", or
-  "app data; drop -tests").
+- `Query`: the same path as `s.aggregate` (share a helper): `MatchOnly`,
+  `Store.AggregateRecords(…, trace.AggCap)`, `trace.Aggregate`.
+- `IDs` or `SQL`: the resolved full IDs are read by trace ID in **both
+  modes**, every app, no range (a store method beside `TraceRecords`, e.g.
+  `Store.TracesRecords(ctx, ids []string)`, over the engine's both-mode
+  records as `TraceRecords` reads one), then `trace.Aggregate` with
+  `AggOptions{TraceIDs: ids}`. `Tests` picks only `-sql`'s tables.
 - `Store.SQLTraceIDs` (`internal/store/sql.go`) with the 78eda70 fix and
   the 33571c2 comment.
 - `cmd_query.go`: `-view trace|aggregate` and `-trace` (`@file`, `@-`).
@@ -121,10 +121,10 @@ on main's model (spec sections 1 and 2 and the Amendment):
   refused (the set is chosen by ID). Keep the old branch's refusals of
   `-limit`, `-to-sql`, `-max-cell` and `-max-bytes` with these views.
 - Tests: port `internal/web/view_test.go` and `cmd_query_view_test.go`,
-  and add three. A page-shaped Aggregate query with `trace_id in` and
-  `-view aggregate -trace` give byte-identical output. A test-mode trace
-  under `-view aggregate` without `-tests` is exit 2 naming the mode.
-  `-view trace` shows that trace.
+  and add two. A page-shaped Aggregate query with `trace_id in` and
+  `-view aggregate -trace` give byte-identical output for app-mode traces.
+  `-view aggregate -trace` over one app-mode and one test-mode trace merges
+  both without `-tests`.
 
 Verify:
 
@@ -145,8 +145,8 @@ Model: sonnet
   Aggregate ID-row parts: main's Aggregate has filters, not an ID row.
   Check that main's `seedTrace` and `aggToFilters` still work.
 - 493d8bf: the `loghorn help query views` topic (with 03822a3's wait text),
-  updated for the Amendment: an Aggregate URL's filters, the `-tests` mode
-  rule, `-focus`. Then `topHelp`, README.md, `dispatch.go`,
+  updated for the Amendment: an Aggregate URL's filters and mode, the
+  direct form reading both modes, `-focus`. Then `topHelp`, README.md, `dispatch.go`,
   `dispatch_test.go` and `cmd_query_sql_test.go`. D-055 replaces the old
   D-049 text, with the rejected alternatives and a line on the amendment.
 - CLAUDE.md: the `query -view` bullet from 493d8bf and the two lessons from

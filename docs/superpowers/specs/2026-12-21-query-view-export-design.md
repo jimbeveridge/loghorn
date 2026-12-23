@@ -79,16 +79,14 @@ loghorn query -view aggregate -sql "SELECT trace_id FROM spans WHERE …"
   column (exit 2). A shape loghorn cannot use is refused, never rendered as
   best it can.
 - Without `-view`, `-sql` prints its rows as it does now.
-- The direct aggregate is the Aggregate URL the page would make for the
-  set: spans, every app, no range, one filter `trace_id in <full IDs>`, in
-  the mode `-tests` picks. It goes through the same function as a URL, so
-  the two give identical output for the same traces.
-- Modes: a trace is shown in both modes (as the page's Trace view), so
-  `-view trace` reads both. An aggregate reads one mode (as the page's), so
-  `-view aggregate` reads the mode `-tests` picks; a resolved trace with no
-  span in that mode is an error naming it and the other mode ("… is test
-  data; add -tests"), never a smaller merge. `-tests` also picks the tables
-  `-sql` reads.
+- The direct aggregate merges exactly the resolved set, read by trace ID
+  (cheap: one lookup per set, as `/api/trace` reads one trace), every app,
+  no range, and **both modes**: a set chosen by ID is not narrowed by mode,
+  as `-view trace` is not. It shares `trace.Aggregate` and the export with
+  the URL form, so for traces of one mode an Aggregate URL with filter
+  `trace_id in <the IDs>` gives identical output.
+- `-tests` picks only the tables `-sql` reads. An Aggregate URL keeps the
+  page's rule: its filters select spans in the focus's mode.
 
 ### 3. Prefix matching
 
@@ -192,6 +190,7 @@ rules above are its foundation.
 - 2026-12-21: `-trace` without `-view` means `-view trace`; `-view aggregate`
   must be given.
 - 2026-12-21: the `wait` column as defined in section 4.
+- 2026-12-23: the direct aggregate (`-trace`, `-sql`) reads both modes.
 
 ## Testing
 
@@ -203,8 +202,8 @@ rules above are its foundation.
 - A set over the bound is refused with its count.
 - An Aggregate URL from the page and `-view aggregate -trace` for the same
   traces give identical output.
-- `-view aggregate` on a trace of the other mode is an error naming the
-  mode; `-view trace` shows it.
+- `-view aggregate -trace` over one app-data and one test-data trace
+  merges both, without `-tests`.
 - `TestQueryUsageExamplesRun` covers any new help example; the help stays
   within its 30 lines, with detail in a `loghorn help query` topic.
 
@@ -228,8 +227,9 @@ query's filters (`e9ee3c8`, `4c4772e`, `50c51f6`). What changed here:
 - The direct form builds a `trace_id in` filter; `/api/view` takes no
   name, app, range or focus.
 - The by-name bound (old section 6) is dropped: main's `TraceSet` does it.
-- An aggregate reads one mode, as main's does, and refuses a trace outside
-  it rather than reading both modes.
+- The direct aggregate reads its set by trace ID in both modes (decided
+  2026-12-23: the set is chosen by ID, and the ID lookup is cheap); an
+  Aggregate URL reads its focus's mode, as the page does.
 - The page's "starts with" applies to the Trace row only; there is no
   Aggregate ID row any more.
 - `-focus` with a URL applies as it does for the other views, since an
