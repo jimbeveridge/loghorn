@@ -182,6 +182,8 @@ var ErrNoTraceID = errors.New("the query must return a trace_id column: it picks
 // (found case-insensitively; else ErrNoTraceID), NULL, empty and all-zero
 // dropped, at most max+1 of them in no set order, so a caller can tell a set
 // over max. matched is how many distinct IDs q returns in all.
+// The caller passes max (trace.AggCap): package store can't import
+// internal/trace, a cycle through trace's in-package tests.
 func (s *Store) SQLTraceIDs(ctx context.Context, q string, favs []SQLFavorite, opt SQLOptions, max int) (ids []string, matched int, err error) {
 	q = trimSQL(q)
 	err = s.withSQLModel(ctx, q, favs, opt, func(ctx context.Context) error {

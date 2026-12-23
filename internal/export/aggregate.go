@@ -56,6 +56,8 @@ func operationRows(op trace.Operation) [][]any {
 
 // WriteOperation writes the aggregate op in format f: tsv, csv, jsonl (one
 // row per node), md or json (one document).
+// Its json keys are snake_case (trace_ids), not trace.Operation's camelCase
+// tags: a test decodes an export with its own struct, not trace.Operation.
 func WriteOperation(w io.Writer, f Format, op trace.Operation) error {
 	switch f {
 	case TSV, CSV, JSONL:
