@@ -139,11 +139,14 @@ func (e *Engine) harden() error {
 		// engine's own (made 0700, so spilled records aren't readable by
 		// other users of a shared /tmp), removed at Close, not to .tmp in
 		// the working directory. When the system temp folder can't take it
-		// (TMPDIR missing or unwritable), the engine doesn't spill: a query
-		// past memory_limit fails, and nothing else does.
+		// (TMPDIR missing or unwritable), the engine doesn't spill, and says so:
+		// past memory_limit large queries fail, and so do writes, whose records
+		// are lost, since the in-memory tables spill there too.
 		if t, err := os.MkdirTemp("", "loghorn-duckdb-"); err == nil {
 			e.tmpDir = t
 			dir, tmp = t+string(filepath.Separator), t
+		} else {
+			e.warn(fmt.Sprintf("loghorn: no temp folder (%v): DuckDB can't spill to disk, so once it uses %d MiB of memory, new records are lost and large queries fail; set TMPDIR (TMP on Windows) to a writable folder", err, memoryLimit>>20))
 		}
 	}
 	if dir == "" {

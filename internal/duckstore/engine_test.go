@@ -404,18 +404,22 @@ func TestMemoryEngineSpillsToItsOwnTempDir(t *testing.T) {
 }
 
 // TestMemoryEngineOpensWithoutATempDir: a missing or unwritable TMPDIR turns
-// spilling off rather than failing every in-memory store (store.New panics
-// on that).
+// spilling off, with a warning (records past memory_limit are then lost),
+// rather than failing every in-memory store (store.New panics on that).
 func TestMemoryEngineOpensWithoutATempDir(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} { // Windows reads the last two
 		t.Setenv(k, missing)
 	}
-	e, err := OpenMemory(config.Input{}, nil)
+	var warns []string
+	e, err := OpenMemory(config.Input{}, func(m string) { warns = append(warns, m) })
 	if err != nil {
 		t.Fatalf("OpenMemory with a missing TMPDIR: %v", err)
 	}
 	defer e.Close()
+	if len(warns) != 1 || !strings.Contains(warns[0], "no temp folder") || !strings.Contains(warns[0], "records are lost") {
+		t.Errorf("warnings %q, want one that records can be lost", warns)
+	}
 	var dir string
 	if err := e.DB().QueryRow("SELECT current_setting('temp_directory')").Scan(&dir); err != nil {
 		t.Fatal(err)
