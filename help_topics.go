@@ -247,6 +247,8 @@ its trace_id and span_id. One trace, root first:
   SELECT span_id, parent_span_id, name, duration_ms, status FROM spans
   WHERE trace_id = (SELECT trace_id FROM spans ORDER BY seq DESC LIMIT 1) ORDER BY start
   SQL
+To read a trace as a tree, with self time, waits and serial runs, use
+'loghorn query -view trace -trace <id>' instead ('loghorn help query views').
 TSV prints NULL as NULL, so an empty cell is the empty string.
 
 Quote dotted names and reserved words: "http.route", "end"; service.name unquoted
@@ -374,7 +376,8 @@ type. The most common span fields:
 const incidentHelp = `loghorn help query incident: investigate an incident in SQL
 
 Find the favorite, count by minute, break down, compare with a baseline,
-then read samples. ('loghorn help query sql' explains the tables.)
+then read samples and see where their time went. ('loghorn help query sql'
+explains the tables.)
 1. Which favorites are there, and what do they select?
   loghorn query -sql 'SELECT id, name, source, where_sql FROM loghorn.favorites'
 2. The rate of what kind_server selects (its where_sql, pasted), per minute:
@@ -400,7 +403,17 @@ then read samples. ('loghorn help query sql' explains the tables.)
   SELECT time, trace_id, "http.route", duration_ms, message FROM spans
   WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
   SQL
-6. A favorite view (here favorites.slow_cart), narrowed to one worktree's
+6. Where the slow requests spend their time: the aggregate of their traces,
+then the slowest one as a tree ('loghorn help query views'):
+  loghorn query -view aggregate -sql @- <<'SQL'
+  SELECT trace_id FROM spans
+  WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 200
+  SQL
+  loghorn query -view trace -sql @- <<'SQL'
+  SELECT trace_id FROM spans
+  WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 1
+  SQL
+7. A favorite view (here favorites.slow_cart), narrowed to one worktree's
 app records by joining spans on seq ('loghorn help focus'):
   loghorn query -sql @- <<'SQL'
   SELECT f.time, f."http.route", f.duration_ms FROM favorites.slow_cart f
@@ -473,6 +486,10 @@ its Aggregate view, for a set of traces that you name or pick:
   loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE duration_ms > 500'
 -trace without -view means -view trace.
 
+Use these views rather than rebuilding a trace in SQL: self time needs the
+union of overlapping child spans, the merge needs the path of span names, and
+a filter or LIMIT that drops spans leaves a tree that looks complete.
+
 A page URL of either view (copied from the address bar) works as is, with no
 -view or -trace: 'loghorn query <url>'. A Trace URL names its traces by the
 IDs in its trace_id row; they are read whole, in both modes and every app. An
@@ -522,8 +539,9 @@ object per trace, with its serial runs and its self time by name.
 depth, name, type, apps, traces, calls, calls_per_trace, p50_ms, p95_ms,
 total_ms, total_pct, self_ms, self_pct, errors, serial_calls, serial_pct and
 the slowest call's slowest_trace_id, slowest_span_id and slowest_ms. Over one
-trace duration_ms, the mean per call, replaces p50_ms and p95_ms. What was cut or partial (traces
-missing from the store, truncated traces, nodes) is told on stderr.
+trace duration_ms, the mean per call, replaces p50_ms and p95_ms. What was cut
+or partial (traces missing from the store, truncated traces, nodes) is told on
+stderr.
 
 Which traces a slow operation has, then the aggregate of them:
   loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE "span.kind" = '\''server'\'' AND duration_ms > 500 ORDER BY time DESC LIMIT 200'

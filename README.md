@@ -163,6 +163,10 @@ other way round.
   tie up serve. The CLI teaches itself: `loghorn help query sql` describes the tables,
   `loghorn help query incident` walks through an investigation step by step, and
   `loghorn query -sql 'SELECT * FROM loghorn.tables'` lists what there is to read.
+- **Hand it whole traces.** `loghorn query -view trace -trace <id>` prints a trace as a
+  tree, with each span's self time, wait and critical path; `-view aggregate` merges up
+  to 1,000 traces, named by ID or picked by `-sql`, into one breakdown of where the time
+  goes. A Trace or Aggregate page URL works as it is (`loghorn help query views`).
 - **It sees its own branch.** Inside a git checkout, `loghorn query '<url>'` reads only
   that worktree's records in its environment, so an agent working on `fix-checkout`
   isn't misled by what `main` logged an hour ago. `loghorn here` shows that focus, and
@@ -194,7 +198,9 @@ running; never start it). To investigate a bug or a slow request:
 - Query with `loghorn query -sql '...'` (tables `logs`, `spans`; `-tests` for test runs),
   or run `loghorn query '<url>'` on a page URL I paste.
 - `loghorn here` shows this checkout's environment and branch; filter `-sql` on them.
-- Find a trace with `trace_id`, then read all of its spans and logs.
+- Read a trace with `loghorn query -view trace -trace <id>`, and where many requests spend
+  their time with `loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE …'`
+  (`loghorn help query views`). Don't rebuild trace trees in SQL.
 ```
 
 
