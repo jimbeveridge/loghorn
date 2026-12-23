@@ -359,13 +359,12 @@ func TestQueryUnreachable(t *testing.T) {
 
 func TestQueryCrumbsIgnored(t *testing.T) {
 	srv, _ := cliTCP(t)
-	r := runCLI(t, opts{url: qURL(srv.URL, allQuery) + "&trace=abc"}, nil, "")
-	if r.code != 0 || tsvRows(r.stdout) != 3 || !strings.Contains(r.stderr, "trace") {
-		t.Fatalf("exit %d; stderr %q", r.code, r.stderr)
-	}
-	r = runCLI(t, opts{url: qURL(srv.URL, allQuery) + "&agg=x"}, nil, "")
-	if r.code != 0 || !strings.Contains(r.stderr, "aggregate") {
-		t.Fatalf("exit %d; stderr %q", r.code, r.stderr)
+	// An older page's trace= and agg= parameters are dropped without a note.
+	for _, extra := range []string{"&trace=abc", "&agg=x"} {
+		r := runCLI(t, opts{url: qURL(srv.URL, allQuery) + extra}, nil, "")
+		if r.code != 0 || tsvRows(r.stdout) != 3 || strings.Contains(r.stderr, "not exported") {
+			t.Fatalf("%s: exit %d; stderr %q", extra, r.code, r.stderr)
+		}
 	}
 }
 

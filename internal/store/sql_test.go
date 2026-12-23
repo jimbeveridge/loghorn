@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -486,5 +489,59 @@ func TestSQLByMode(t *testing.T) {
 		if got := run(c.q, true); got != c.tests {
 			t.Errorf("%s: test mode %s, want %s", c.q, got, c.tests)
 		}
+	}
+}
+
+func traceIDs(t *testing.T, s *Store, q string, max int) ([]string, int) {
+	t.Helper()
+	ids, matched, err := s.SQLTraceIDs(context.Background(), q, nil, SQLOptions{}, max)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	sort.Strings(ids)
+	return ids, matched
+}
+
+func TestSQLTraceIDs(t *testing.T) {
+	s := sqlStore(t, 6)
+	ids, matched := traceIDs(t, s, `SELECT printf('%032x', code) AS trace_id, app_key FROM logs`, 1000)
+	want := []string{fmt.Sprintf("%032x", 200), fmt.Sprintf("%032x", 300), fmt.Sprintf("%032x", 400)}
+	if !reflect.DeepEqual(ids, want) || matched != 3 {
+		t.Fatalf("ids %v matched %d", ids, matched)
+	}
+	_, _, err := s.SQLTraceIDs(context.Background(), `SELECT code FROM logs`, nil, SQLOptions{}, 1000)
+	if !errors.Is(err, ErrNoTraceID) {
+		t.Fatalf("no column: %v", err)
+	}
+	if _, _, err := s.SQLTraceIDs(context.Background(), `DELETE FROM logs`, nil, SQLOptions{}, 1000); err == nil {
+		t.Fatal("DELETE allowed")
+	}
+	if _, _, err := s.SQLTraceIDs(context.Background(), "SELECT 1 AS trace_id; -- x", nil, SQLOptions{}, 1000); !errors.Is(err, errTrailingText) {
+		t.Fatalf("trailing text: %v", err)
+	}
+}
+
+func TestSQLTraceIDsAwkwardRows(t *testing.T) {
+	s := sqlStore(t, 1001)
+	// NULLs, one trace on many rows, an upper-case alias, mixed case.
+	ids, matched := traceIDs(t, s, `SELECT CASE WHEN seq % 3 = 0 THEN NULL WHEN seq % 3 = 1 THEN 'ABCDEF0000000000000000000000000a' ELSE 'abcdef0000000000000000000000000a' END AS TRACE_ID FROM logs`, 1000)
+	if !reflect.DeepEqual(ids, []string{"abcdef0000000000000000000000000a"}) || matched != 1 {
+		t.Fatalf("ids %v matched %d", ids, matched)
+	}
+	// 1001 distinct IDs over a bound of 1000: all 1001 read, so the caller
+	// can refuse the set with its count.
+	ids, matched = traceIDs(t, s, `SELECT printf('%032x', seq + 1) AS trace_id FROM logs`, 1000)
+	if len(ids) != 1001 || matched != 1001 {
+		t.Fatalf("%d ids, matched %d", len(ids), matched)
+	}
+	// Empty and all-zero IDs are not traces: they never take a place under
+	// the bound, so the set is still seen as over it.
+	ids, matched = traceIDs(t, s, `SELECT printf('%032x', seq + 1) AS trace_id FROM logs UNION ALL SELECT '' UNION ALL SELECT ' ' UNION ALL SELECT '00000000000000000000000000000000'`, 1000)
+	if len(ids) != 1001 || matched != 1001 {
+		t.Fatalf("with empty rows: %d ids, matched %d", len(ids), matched)
+	}
+	ids, matched = traceIDs(t, s, `SELECT printf('%032x', seq + 1) AS trace_id FROM logs`, 10)
+	if len(ids) != 11 || matched != 1001 {
+		t.Fatalf("bound 10: %d ids, matched %d", len(ids), matched)
 	}
 }
