@@ -53,9 +53,9 @@ func (e *PrefixError) Usage() bool { return e.Kind != PrefixNone }
 var prefixRE = regexp.MustCompile(`^[0-9a-f]{6,}$`)
 
 // ParsePrefixes splits each entry on commas and whitespace, normalizes each
-// piece (record.NormalizeTraceID), drops empty ones and duplicates, and keeps
-// first-seen order. A piece that is not at least MinPrefix hex digits is a
-// *PrefixError of kind PrefixShort.
+// piece (record.BareTraceID: zeros are digits of a prefix like any other),
+// drops duplicates, and keeps first-seen order. A piece that is not at least
+// MinPrefix hex digits is a *PrefixError of kind PrefixShort.
 func ParsePrefixes(entries []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
@@ -63,11 +63,12 @@ func ParsePrefixes(entries []string) ([]string, error) {
 		for _, p := range strings.FieldsFunc(e, func(r rune) bool {
 			return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 		}) {
-			p = record.NormalizeTraceID(p)
-			if p == "" {
-				continue
-			}
+			given := p
+			p = record.BareTraceID(p)
 			if !prefixRE.MatchString(p) {
+				if p == "" {
+					p = given
+				}
 				return nil, &PrefixError{Prefix: p, Kind: PrefixShort}
 			}
 			if !seen[p] {

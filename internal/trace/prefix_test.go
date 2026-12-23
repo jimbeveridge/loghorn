@@ -65,3 +65,19 @@ func TestResolveTracePrefixesMessy(t *testing.T) {
 		t.Fatalf("Resolve = %v, %v", got, err)
 	}
 }
+
+// An all-zero piece is a prefix like any other: never dropped, which would
+// shrink the set the user named without saying so.
+func TestParsePrefixesZeros(t *testing.T) {
+	got, err := ParsePrefixes([]string{"000000,4bf9a1"})
+	if want := []string{"000000", "4bf9a1"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ParsePrefixes = %v, %v; want %v", got, err, want)
+	}
+	for _, in := range []string{"0", "000", "projects/p/traces/"} {
+		_, err := ParsePrefixes([]string{in + ",4bf9a1"})
+		var pe *PrefixError
+		if !errors.As(err, &pe) || pe.Kind != PrefixShort || pe.Prefix != in {
+			t.Errorf("%q: err = %v", in, err)
+		}
+	}
+}
