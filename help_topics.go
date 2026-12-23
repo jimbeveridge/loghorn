@@ -18,6 +18,7 @@ type helpTopic struct {
 // helpTopics are the topics in the order the help lists them.
 var helpTopics = []helpTopic{
 	{"query", "sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
+	{"query", "views", "the Trace and Aggregate views of a set of traces: -view, -trace, -sql", viewsHelp},
 	{"query", "favorites", "favorites and field statistics as SQL", favoritesHelp},
 	{"query", "incident", "investigating an incident in SQL, step by step", incidentHelp},
 	{"", "focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
@@ -461,4 +462,86 @@ that query runs in, else main) passed.
 
 Older links named the mode as an environment: env=dev/test reads as test
 mode and env=dev/app as app mode, for one more release. -focus refuses both.
+`
+
+const viewsHelp = `loghorn help query views: the Trace and Aggregate views of a set of traces
+
+'loghorn query -view trace' prints the page's Trace view and '-view aggregate'
+its Aggregate view, for a set of traces that you name or pick:
+  loghorn query -view trace -trace 4bf92f,0af765
+  loghorn query -view aggregate -trace @ids.txt
+  loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE duration_ms > 500'
+-trace without -view means -view trace.
+
+A page URL of either view (copied from the address bar) works as is, with no
+-view or -trace: 'loghorn query <url>'. A Trace URL names its traces by the
+IDs in its trace_id row; they are read whole, in both modes and every app. An
+Aggregate URL is its query: the range, search, filters, app and focus select
+spans, and the traces holding one are merged, as on the page, in the focus's
+mode. -focus narrows it as it does the other views (and a URL with no focus
+reads this checkout's worktree). At most 1000 traces are merged, the newest;
+stderr says when more matched. A URL in test mode needs -tests.
+
+The set. -trace takes trace IDs separated by commas, spaces or newlines, or
+@file or @- to read them (a list pasted from a log or a ticket works, and so
+does Cloud Trace's projects/x/traces/<id> form). The order and duplicates
+don't change the output. A set holds at most 1000 traces: a bigger one is
+refused with its count, never cut. -sql gives the same set as a query: its
+rows pick the traces and only its trace_id column is read (the name is
+case-blind; NULLs and repeats are dropped), so other columns and a LIMIT on
+spans inside the query do not cut a trace. A -sql with no trace_id column is
+refused. Give -trace or -sql, not both.
+
+Traces named by -trace or picked by -sql are read whole, in both modes and
+every app, with no range: the set is chosen by ID. So -focus is refused, and
+-tests picks only the tables -sql reads (it is refused with -trace).
+
+An ID is a prefix. Each entry matches the trace IDs that start with it, as
+git matches short hashes: give at least 6 hex digits, a prefix must match
+exactly one trace (the error lists the first few matches and asks for more
+digits), and a prefix that matches nothing is an error, not a smaller set.
+A full ID goes through the same rule. stderr says what was resolved, as
+'3 prefixes → 3 traces'. Only trace IDs match, never span IDs.
+
+-view trace prints one row per node of each trace, in tree order, traces by
+start. Columns: depth, name, kind (span, log, event or missing), app,
+offset_ms (from the trace's start), start, end, duration_ms, self_ms,
+wait_ms, critical (on the path that set the trace's length), serial (in a
+run of queries one after another), error, severity, message, skew_ms (a clock
+correction moved the span), span_id, parent_id and trace_id. wait_ms is the
+time a span waited in its parent: its start minus the latest of its parent's
+start and the end of every earlier sibling, never below 0; it is 0 while a
+sibling still ran (parallel work is not waiting) and empty for logs, events
+and missing nodes. Summed under one parent it is the parent's self time up to
+its last child's start; self_ms says how much, wait_ms where. json has one
+object per trace, with its serial runs and its self time by name.
+
+-view aggregate merges the traces by name path, one row per merged node:
+depth, name, type, apps, traces, calls, calls_per_trace, p50_ms, p95_ms,
+total_ms, total_pct, self_ms, self_pct, errors, serial_calls, serial_pct and
+the slowest call's slowest_trace_id, slowest_span_id and slowest_ms. Over one
+trace duration_ms replaces p50_ms and p95_ms. What was cut or partial (traces
+missing from the store, truncated traces, nodes) is told on stderr.
+
+Which traces a slow operation has, then the aggregate of them:
+  loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE "span.kind" = '\''server'\'' AND duration_ms > 500 ORDER BY time DESC LIMIT 200'
+  loghorn query -view trace -sql 'SELECT trace_id FROM spans ORDER BY duration_ms DESC LIMIT 3'
+Quote SQL that holds single quotes on stdin, as 'loghorn help query sql' does:
+  loghorn query -view trace -sql @- <<'SQL'
+  SELECT DISTINCT trace_id FROM spans WHERE "http.route" = '/cart' LIMIT 5
+  SQL
+
+Flags:
+  -view       trace or aggregate
+  -trace      the set: IDs or prefixes, @file, @-
+  -sql        a query whose trace_id column picks the set
+  -tests      with -sql or a URL in test mode
+  -focus      an Aggregate URL's query only
+  -format     tsv (default), csv, md, json or jsonl; -o picks it by extension
+  -o          write the output to this file
+  -timeout    stop after this long (default 10 s, at most 60 s); a stopped
+              export prints nothing and leaves an -o file as it was
+
+-limit, -to-sql, -max-cell and -max-bytes do not apply to these views. stdout
+holds only the view's data.
 `

@@ -42,6 +42,9 @@ value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
   loghorn query -sql 'SELECT * FROM loghorn.tables'
   loghorn query -sql 'SELECT * FROM loghorn.columns'
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
+-view trace and -view aggregate print those views of the traces that -trace
+names (IDs, prefixes, @file, @-) or -sql picks (trace_id); see 'loghorn help query views'
+  loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE duration_ms > 500'
 
 -tests  test data instead of app data ('loghorn help tests')
 

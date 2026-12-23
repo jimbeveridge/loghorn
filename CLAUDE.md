@@ -52,6 +52,9 @@
   `TestQueryUsageExamplesRun` runs every `loghorn query -sql` example in
   both. Help that was asked for prints on stdout; a bad flag prints the
   flag package's error and a one-line pointer on stderr (`newFlagSet`).
+  `queryUsage` is at that cap. A new help topic also changes `topHelp`,
+  README.md and `dispatch_test.go`: the no-such-topic message lists every
+  topic.
 - `loghorn docs` renders every help text as Markdown (`helpMarkdown` in
   `help_markdown.go`), so write help in its shape: indent what is typed
   or printed (commands, SQL, tables), quote a command in prose
@@ -72,6 +75,10 @@
 - Clients find serve only through its socket (`sock.DefaultPath()`:
   `$LOGHORN_SOCKET`, else `/tmp/loghorn.sock`) and ask `/api/session` for its
   ports. Never assume 4380/4318 in a client.
+- `query -view` (the Trace and Aggregate exports) goes through `POST /api/view`.
+  A trace-ID entry is resolved only by `trace.ParsePrefixes`,
+  `Store.MatchTracePrefixes` and `trace.Resolve` (the page too, through
+  `/api/traces/resolve`); never match one another way.
 - `ui`, `query` and `here` share `repoFocus` (`workspace.go`): git in cwd, serve's host
   from `/api/session`, the match from `/api/focus/locate`. Never compute a focus
   another way in a client.
@@ -84,6 +91,8 @@
   Plan tests use `plantest.TimeFilters` over `duckstoretest.OpenPushdown`;
   their bounds must fall inside every part's time range, or DuckDB's
   statistics drop the filter (always true) or the scan (always false).
+  Likewise a pushdown check of `trace_id IN (…)` must use IDs the fixture
+  stores: an ID outside a file's min/max skips the scan (`EMPTY_RESULT`).
 - Only `serve`, `run -serve` and `service install` check for an AI agent
   (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`): `serve`
   and `service install` refuse and `run -serve` is ignored. `service

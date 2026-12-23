@@ -911,6 +911,27 @@ or has not yet answered.
   only apps that read the variable are captured); failing when the port is
   taken (a dev machine's `serve` holds it).
 
+## D-055 `query` exports the Trace and Aggregate views; `-sql` picks traces
+
+- **Date:** 2026-12-21, amended 2026-12-23 · **Status:** Accepted · **Decided by:** user
+- **Decision:** `query -view trace|aggregate` prints the page's Trace or
+  Aggregate view of a set of traces, given by `-trace`, picked by `-sql` or
+  named by a page URL. The output follows the view: `-sql` picks traces (its
+  `trace_id` column) and never supplies the view's rows. A trace ID matches by
+  unique prefix of at least 6 hex digits; a prefix that matches several traces
+  or none is an error. A set is bounded by `AggCap` (1000 traces) and a set
+  over it is refused with its count, never cut.
+- **Why:** An agent or a script wants the tree and the merged operation the
+  page shows, for many traces at once, in a form it can read. Cutting a set
+  silently would change the answer; short IDs are what logs and tickets
+  carry.
+- **Amendment:** the aggregate is now one over the query's filters, so an
+  Aggregate URL sends its query (its focus's mode, `-focus` applies) and the
+  direct form reads its set by trace ID in both modes (`-focus` refused).
+- **Alternatives:** a separate `aggregate` verb; rendering `-sql` rows as a
+  tree; two fixed sides of one trace each.
+- **Would reopen it:** comparing two sets of traces (the spec's "Later").
+
 ---
 
 ## Open questions

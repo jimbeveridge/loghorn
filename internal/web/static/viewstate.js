@@ -24,7 +24,20 @@ export function parseIds(text) {
   return out;
 }
 
-const opFor = (ids, op) => (ids.length > 1 || op === "in" ? "in" : "=");
+// "starts" (the ids are prefixes) is kept whatever the count; resolving them
+// to trace IDs is the page's step before it loads the view.
+const opFor = (ids, op) => (op === "starts" ? "starts" : ids.length > 1 || op === "in" ? "in" : "=");
+
+const MIN_PREFIX = 6; // trace.MinPrefix
+
+// badPrefix is "" when id is a usable trace ID prefix (at least MIN_PREFIX hex
+// digits, any case), else what to tell the user. A Cloud Trace path
+// (projects/x/traces/<id>) counts as its ID, as on the server, which stays
+// the authority and normalizes the rest.
+export function badPrefix(id) {
+  const digits = String(id).replace(/^.*\/traces\//i, "");
+  return new RegExp("^[0-9a-fA-F]{" + MIN_PREFIX + ",}$").test(digits) ? "" : "give at least " + MIN_PREFIX + " hex digits";
+}
 
 // normTrace reads q.trace; bad input is an empty "=" row.
 export function normTrace(raw) {

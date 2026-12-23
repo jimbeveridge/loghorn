@@ -229,7 +229,7 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags. query's help also lists its
-topics (sql, favorites, incident: 'loghorn help query sql'). Topics several
+topics (sql, views, favorites, incident: 'loghorn help query sql'). Topics several
 commands share: 'loghorn help focus', 'loghorn help tests'. 'loghorn help all'
 prints everything; 'loghorn help <command> all', one command and its topics.
 ```
