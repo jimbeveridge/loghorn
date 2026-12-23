@@ -19,6 +19,8 @@ import (
 // otherwise f, whose mode holds even with no constraints (All environments
 // of that mode). A single app with no focus gets the app-mode default:
 // modeFocus covers test mode. An app of "" is the default app.
+// So under All apps a focus narrows nothing beyond its mode: a test of a
+// focus needs a concrete app.
 func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*query.Focus, error) {
 	app = orDefault(app)
 	if app == allApps {

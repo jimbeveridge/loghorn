@@ -5,7 +5,7 @@ import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceURLParams } from "./trace.js";
-import { MAX_IDS, aggToFilters, legacyView, normTrace, parseIds, seedTrace } from "./viewstate.js";
+import { MAX_IDS, aggToFilters, badPrefix, legacyView, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
@@ -946,6 +946,13 @@ function urlSpanFocus() {
 
 const TRACE_IDS_ERROR = "at most " + MAX_IDS + " trace IDs";
 
+// The trace_id row's operators: "=" (one ID), "in" (a list) and "starts"
+// (a list of prefixes, resolved to IDs before the view loads). A list takes
+// the tag input.
+const ID_OPS = [["=", "="], ["in", "in"], ["starts", "starts with"]];
+const isIdList = (op) => op === "in" || op === "starts";
+const ID_OP_WIDTH = "calc(11ch + 28px)"; // "starts with", the longest label
+
 // viewRows are the fixed rows on show, else null: ids, the trace_id row
 // ({ op, tags, value, row }).
 let viewRows = null;
@@ -962,23 +969,23 @@ function drawViewFilters() {
     return;
   }
   const t = state.trace;
-  const r = { op: t.op === "in" ? "in" : "=", tags: t.ids.slice(), value: t.op === "in" ? "" : t.ids[0] || "", row: null };
+  const r = { op: isIdList(t.op) ? t.op : "=", tags: t.ids.slice(), value: isIdList(t.op) ? "" : t.ids[0] || "", row: null };
   viewRows = { ids: r };
   const rows = [];
   const op = el("select", "t-op");
   op.setAttribute("aria-label", "operator");
-  for (const o of ["=", "in"]) {
-    const opt = el("option", "", o);
+  for (const [o, label] of ID_OPS) {
+    const opt = el("option", "", label);
     opt.value = o;
     op.append(opt);
   }
   op.value = r.op;
-  op.style.width = "calc(2ch + 28px)"; // see drawTripleControls
+  op.style.width = ID_OP_WIDTH; // see drawTripleControls
   op.addEventListener("change", () => {
     const was = r.op;
     r.op = op.value;
-    if (r.op === "in" && was !== "in") r.tags = parseIds(fixedText(r));
-    else if (r.op !== "in" && was === "in") r.value = r.tags[0] || "";
+    if (isIdList(r.op) && !isIdList(was)) r.tags = parseIds(fixedText(r));
+    else if (!isIdList(r.op) && isIdList(was)) r.value = r.tags[0] || "";
     setFixedError(r, "");
     drawFixedValue(r);
     markPending(); // Apply commits the row
@@ -1010,7 +1017,7 @@ function fixedRow(field, title, op, control) {
 // fixedIds are the trace IDs of the trace_id row r as typed.
 function fixedIds(r) {
   const text = fixedText(r);
-  return r.op === "in" ? parseIds([...r.tags, text]) : parseIds(text);
+  return isIdList(r.op) ? parseIds([...r.tags, text]) : parseIds(text);
 }
 
 // fixedText is the text of r's value box as typed.
@@ -1022,9 +1029,9 @@ function fixedText(r) {
 function drawFixedValue(r) {
   const box = r.row.querySelector(".t-value");
   box.replaceChildren();
-  if (r.op === "in") {
+  if (isIdList(r.op)) {
     tagInput(box, r.tags, "trace_id", () => markPending());
-    box.querySelector("input").placeholder = "trace ID, Enter to add";
+    box.querySelector("input").placeholder = r.op === "starts" ? "trace ID prefix, Enter to add" : "trace ID, Enter to add";
     return;
   }
   const input = el("input");
@@ -1051,7 +1058,8 @@ function setFixedError(r, msg) {
 }
 
 // commitViewRow takes the fixed row as typed into state.trace; false (the
-// trace_id row shows why) when it names too many traces.
+// trace_id row shows why) when it names too many traces or a prefix is too
+// short.
 function commitViewRow() {
   if (!viewRows) return true;
   const r = viewRows.ids;
@@ -1059,6 +1067,13 @@ function commitViewRow() {
   if (ids.length > MAX_IDS) {
     setFixedError(r, TRACE_IDS_ERROR);
     return false;
+  }
+  if (r.op === "starts") {
+    const bad = ids.find((id) => badPrefix(id));
+    if (bad !== undefined) {
+      setFixedError(r, '"' + bad + '": ' + badPrefix(bad));
+      return false;
+    }
   }
   state.trace = normTrace({ ids, op: r.op });
   drawViewFilters();
@@ -2981,14 +2996,46 @@ async function runResults() {
   }
 }
 
+let resolveSeq = 0; // the newest runResultsIn; an older prefix resolution is dropped
+
+// resolvedTrace is the Trace row v ({ ids, op }) ready to load: with op
+// "starts" its prefixes resolved to trace IDs, through /api/traces/resolve.
+// null when a newer run superseded this one; a refused prefix marks the
+// trace_id row with the answer's error and returns no IDs (the view's empty
+// state: no stale view, no banner).
+async function resolvedTrace(v, mine) {
+  if (v.op !== "starts") return v;
+  const none = { ids: [], op: "=" };
+  if (!v.ids.length) return none;
+  let ids;
+  try {
+    const got = await api("GET", "/api/traces/resolve?" + v.ids.map((id) => "id=" + encodeURIComponent(id)).join("&"));
+    ids = got.ids || [];
+  } catch (err) {
+    if (mine !== resolveSeq) return null;
+    if (viewRows) setFixedError(viewRows.ids, err.detail || err.message);
+    return none;
+  }
+  if (mine !== resolveSeq) return null;
+  if (viewRows) setFixedError(viewRows.ids, "");
+  return { ids, op: ids.length > 1 ? "in" : "=" };
+}
+
 async function runResultsIn() {
   dropClearedFav();
   syncFavHead();
+  const mineResolve = ++resolveSeq;
   if (state.view === "trace") {
     ++querySeq; // a record query still out must not land
     const opts = traceOpts || urlSpanFocus();
     traceOpts = null;
-    const done = showTraces(state.trace, opts); // sets the span and focus saveURL keeps
+    let v = state.trace;
+    if (v.op === "starts") {
+      saveURL(); // the prefixes stay in the URL while they resolve
+      v = await resolvedTrace(v, mineResolve);
+      if (!v) return;
+    }
+    const done = showTraces(v, v.ids.length || state.trace.op !== "starts" ? opts : {}); // sets the span and focus saveURL keeps
     saveURL();
     return done;
   }

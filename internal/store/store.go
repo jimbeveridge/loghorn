@@ -566,6 +566,30 @@ func (s *Store) TraceRecords(traceID string) ([]record.Record, error) {
 	return s.e.Records(context.Background(), "trace_id = ?", id)
 }
 
+// TracesRecords returns the records of every trace ids names (normalized;
+// empty and duplicate IDs dropped), of both modes and every app, as
+// TraceRecords does for one: the export of a set of traces chosen by ID.
+func (s *Store) TracesRecords(ctx context.Context, ids []string) ([]record.Record, error) {
+	var args []any
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if n := record.NormalizeTraceID(id); n != "" && !seen[n] {
+			seen[n] = true
+			args = append(args, n)
+		}
+	}
+	if len(args) == 0 {
+		return nil, nil
+	}
+	defer s.read()()
+	return s.e.Records(ctx, inList("trace_id", len(args)), args...)
+}
+
+// inList is "col IN (?, …)" for n arguments (n > 0).
+func inList(col string, n int) string {
+	return col + " IN (?" + strings.Repeat(",?", n-1) + ")"
+}
+
 // AggregateSet is what trace.Aggregate merges for a query (AggregateRecords).
 type AggregateSet struct {
 	// Records are every span of the traces in TraceIDs, of every app but
@@ -616,6 +640,42 @@ func (s *Store) AggregateRecords(ctx context.Context, sch schema.Schema, q query
 	args = append(args, boundArgs...)
 	out.Records, err = s.e.ModeRecords(ctx, q.Focus.Mode(), where, args...)
 	return out, err
+}
+
+// MatchTracePrefixes returns, for each prefix (lower-case hex), the sorted
+// IDs of the stored traces that start with it, at most 4 (enough to tell
+// "several" apart and name three), from every mode and app. It reads the
+// trace_id column only, once for all prefixes. The join also keys on the
+// first 6 digits (every prefix has at least that many, trace.MinPrefix), so
+// DuckDB hashes instead of testing every trace against every prefix.
+func (s *Store) MatchTracePrefixes(ctx context.Context, prefixes []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(prefixes) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(prefixes))
+	for i, p := range prefixes {
+		args[i] = p
+	}
+	defer s.read()()
+	q := "WITH t AS (SELECT DISTINCT trace_id FROM all_records WHERE trace_id IS NOT NULL)," +
+		" p(prefix) AS (VALUES (CAST(? AS VARCHAR))" + strings.Repeat(",(CAST(? AS VARCHAR))", len(prefixes)-1) + ")" +
+		" SELECT prefix, trace_id FROM (SELECT p.prefix, t.trace_id," +
+		" row_number() OVER (PARTITION BY p.prefix ORDER BY t.trace_id) AS n" +
+		" FROM t JOIN p ON left(t.trace_id, 6) = left(p.prefix, 6) AND starts_with(t.trace_id, p.prefix)) WHERE n <= 4 ORDER BY prefix, trace_id"
+	rows, err := s.e.DB().QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p, id string
+		if err := rows.Scan(&p, &id); err != nil {
+			return nil, err
+		}
+		out[p] = append(out[p], id)
+	}
+	return out, rows.Err()
 }
 
 // outerBound is the time bound of AggregateRecords' read of whole traces

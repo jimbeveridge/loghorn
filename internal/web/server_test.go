@@ -1530,3 +1530,53 @@ func TestAggregateFocusParam(t *testing.T) {
 		t.Errorf("bad focus: %s", b)
 	}
 }
+
+// TestResolveTracesAPI: entries resolve to sorted IDs; short and ambiguous
+// prefixes and oversize sets are usage errors, an unknown prefix a 404.
+func TestResolveTracesAPI(t *testing.T) {
+	var lines []string
+	for _, tid := range []string{"4bf9a1c2", "4bf9a1d0", "77e0d3"} {
+		lines = append(lines, fmt.Sprintf(`{"trace_id":"%s","span_id":"0000000000000001","name":"GET /cart","start":"2026-11-17T17:00:00Z","end":"2026-11-17T17:00:01Z","duration_ms":1000,"kind":"server","service.name":"shop-api"}`, tid+strings.Repeat("0", 32-len(tid))))
+	}
+	file := filepath.Join(t.TempDir(), "spans.jsonl")
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, file)
+	full := func(p string) string { return p + strings.Repeat("0", 32-len(p)) }
+
+	var ok struct{ IDs []string }
+	f.getJSON(t, "/api/traces/resolve?id=77E0D3&id=4bf9a1c2,%204bf9a1c2", &ok)
+	if want := []string{full("4bf9a1c2"), full("77e0d3")}; !reflect.DeepEqual(ok.IDs, want) {
+		t.Fatalf("ids = %v, want %v", ok.IDs, want)
+	}
+
+	many := "/api/traces/resolve?id=" + strings.Repeat("a", 6) + "&id=" + strings.Repeat("b", 6)
+	for i := 0; i < 1000; i++ {
+		many += fmt.Sprintf("&id=%06x", 0x100000+i)
+	}
+	for _, tc := range []struct {
+		path   string
+		code   int
+		usage  bool
+		prefix string
+		msg    string
+	}{
+		{"/api/traces/resolve?id=4bf9", 400, true, "4bf9", `trace ID prefix "4bf9": give at least 6 hex digits`},
+		{"/api/traces/resolve?id=4bf9a1", 400, true, "4bf9a1", `trace ID prefix "4bf9a1" matches several traces (` + full("4bf9a1c2") + ", " + full("4bf9a1d0") + `); give more digits`},
+		{"/api/traces/resolve?id=abcdef", 404, false, "abcdef", `no trace ID starts with "abcdef"`},
+		{"/api/traces/resolve", 400, true, "", "give at least one trace ID"},
+		{many, 400, true, "", "1002 traces; at most 1000 can be exported at once: narrow the set"},
+	} {
+		code, b := f.do(t, http.MethodGet, tc.path, "", "")
+		wantError(t, code, tc.code, b)
+		var e struct {
+			Error, Prefix string
+			Usage         bool
+		}
+		_ = json.Unmarshal(b, &e)
+		if e.Error != tc.msg || e.Prefix != tc.prefix || e.Usage != tc.usage {
+			t.Errorf("%.60s: %+v; want %q prefix %q usage %v", tc.path, e, tc.msg, tc.prefix, tc.usage)
+		}
+	}
+}

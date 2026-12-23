@@ -6,6 +6,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -135,6 +137,8 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/context", s.context)
 	mux.HandleFunc("GET /api/trace", s.trace)
 	mux.HandleFunc("POST /api/aggregate", s.aggregate)
+	mux.HandleFunc("POST /api/view", s.view)
+	mux.HandleFunc("GET /api/traces/resolve", s.resolveTraces)
 	mux.HandleFunc("GET /api/focus/facets", s.focusFacets)
 	mux.HandleFunc("GET /api/focus/locate", s.focusLocate)
 	mux.HandleFunc("GET /api/favorites", s.listFavorites)
@@ -149,8 +153,9 @@ func New(o Options) http.Handler {
 }
 
 // guard enforces the loopback Host on every request and the page's own
-// Origin on every non-GET request. POST /api/query alone may omit Origin (a
-// curl client); a present, foreign Origin is refused everywhere. Requests on
+// Origin on every non-GET request. POST /api/query and POST /api/view alone
+// may omit Origin (a curl client, 'loghorn query'); a present, foreign Origin
+// is refused everywhere. Requests on
 // the per-user unix socket skip both checks: those guard against a browser
 // page reaching the TCP port, and a browser cannot reach the socket (its 0700
 // directory is the access control).
@@ -165,7 +170,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 		}
 		if !onUnixSocket(r) && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			origin := r.Header.Get("Origin")
-			exempt := origin == "" && r.Method == http.MethodPost && r.URL.Path == "/api/query"
+			exempt := origin == "" && r.Method == http.MethodPost && (r.URL.Path == "/api/query" || r.URL.Path == "/api/view")
 			if !exempt && origin != "http://"+r.Host {
 				writeError(w, http.StatusForbidden, "forbidden origin")
 				return
@@ -754,28 +759,128 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad query: "+err.Error())
 		return
 	}
-	q, sch, ok := s.parseQuery(w, r, body, func(q *query.Query) error {
-		if src, ok := record.ParseSource(q.Source); !ok || src != record.SourceOtel {
-			return errors.New("aggregate needs spans")
-		}
-		// The view's own parts are the page's table, not the trace set's.
-		*q = q.MatchOnly()
-		return nil
-	})
+	q, sch, ok := s.parseQuery(w, r, body, aggregatePre)
 	if !ok {
 		return
 	}
-	set, err := s.o.Store.AggregateRecords(r.Context(), sch, q, s.o.Now(), trace.AggCap)
+	op, ok, err := s.aggregateOp(r.Context(), sch, q, false)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	op, ok := trace.Aggregate(set.Records, trace.AggOptions{TraceIDs: set.TraceIDs, Capped: set.Capped, From: set.From, To: set.To})
 	if !ok {
 		writeError(w, http.StatusNotFound, "no traces match")
 		return
 	}
 	writeJSON(w, http.StatusOK, op)
+}
+
+// aggregatePre is parseQuery's pre for an aggregate's query: spans only, and
+// only what matches records (MatchOnly).
+func aggregatePre(q *query.Query) error {
+	if src, ok := record.ParseSource(q.Source); !ok || src != record.SourceOtel {
+		return errors.New("aggregate needs spans")
+	}
+	// The view's own parts are the page's table, not the trace set's.
+	*q = q.MatchOnly()
+	return nil
+}
+
+// aggregateOp is the merge of the traces holding a span q (parsed with
+// aggregatePre) selects, as /api/aggregate and an Aggregate URL's export
+// answer it: the most recent trace.AggCap traces, merged most recent first,
+// or, with sorted, in trace ID order (the order of an export by ID). ok is
+// false when no trace matches.
+func (s *server) aggregateOp(ctx context.Context, sch schema.Schema, q query.Query, sorted bool) (trace.Operation, bool, error) {
+	set, err := s.o.Store.AggregateRecords(ctx, sch, q, s.o.Now(), trace.AggCap)
+	if err != nil {
+		return trace.Operation{}, false, err
+	}
+	ids := set.TraceIDs
+	if sorted {
+		ids = slices.Sorted(slices.Values(ids))
+	}
+	op, ok := trace.Aggregate(set.Records, trace.AggOptions{TraceIDs: ids, Capped: set.Capped, From: set.From, To: set.To})
+	return op, ok, nil
+}
+
+// resolveTraces answers GET /api/traces/resolve?id=<entry>&id=…: each entry
+// (a trace ID or a unique prefix of one, at least trace.MinPrefix digits;
+// commas and spaces split an entry) names one stored trace, of any mode and
+// app. 200 {"ids":[…]} (sorted); 400 with "usage":true for a short or
+// ambiguous prefix, an empty set or one over trace.AggCap; 404 for a prefix
+// that starts no trace.
+func (s *server) resolveTraces(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.resolveIDs(r.Context(), r.URL.Query()["id"])
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"ids": ids})
+}
+
+// resolveIDs is the resolution behind resolveTraces: the sorted trace IDs the
+// entries name, or a *trace.PrefixError / *usageError.
+func (s *server) resolveIDs(ctx context.Context, entries []string) ([]string, error) {
+	prefixes, err := trace.ParsePrefixes(entries)
+	if err != nil {
+		return nil, err
+	}
+	if len(prefixes) == 0 {
+		return nil, &usageError{"give at least one trace ID"}
+	}
+	return s.resolvePrefixes(ctx, prefixes)
+}
+
+// resolvePrefixes is resolveIDs after parsing: the sorted trace IDs the
+// prefixes (from trace.ParsePrefixes) name, at most trace.AggCap.
+func (s *server) resolvePrefixes(ctx context.Context, prefixes []string) ([]string, error) {
+	if len(prefixes) > trace.AggCap {
+		return nil, tooManyTraces(len(prefixes))
+	}
+	matches, err := s.o.Store.MatchTracePrefixes(ctx, prefixes)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := trace.Resolve(prefixes, matches)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) > trace.AggCap {
+		return nil, tooManyTraces(len(ids))
+	}
+	return ids, nil
+}
+
+// usageError is a refusal that is the caller's mistake (a 400 with
+// "usage":true).
+type usageError struct{ msg string }
+
+func (e *usageError) Error() string { return e.msg }
+
+func tooManyTraces(n int) error {
+	return &usageError{fmt.Sprintf("%d traces; at most %d can be exported at once: narrow the set", n, trace.AggCap)}
+}
+
+// writeResolveError maps a resolution error to its status: 400 with
+// "usage":true, 404 for no match, 500 otherwise.
+func writeResolveError(w http.ResponseWriter, err error) {
+	var pe *trace.PrefixError
+	var ue *usageError
+	switch {
+	case errors.As(err, &pe):
+		code := http.StatusNotFound
+		body := map[string]any{"error": pe.Error(), "prefix": pe.Prefix}
+		if pe.Usage() {
+			code = http.StatusBadRequest
+			body["usage"] = true
+		}
+		writeJSON(w, code, body)
+	case errors.As(err, &ue):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": ue.Error(), "usage": true})
+	default:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
 }
 
 // record answers one record by ?seq=: the raw record pretty-printed and

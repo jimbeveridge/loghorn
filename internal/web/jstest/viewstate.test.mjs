@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_IDS, parseIds, normTrace, aggToFilters, legacyView, seedTrace, splitSections, sectionScales } from "../static/viewstate.js";
+import { MAX_IDS, badPrefix, parseIds, normTrace, aggToFilters, legacyView, seedTrace, splitSections, sectionScales } from "../static/viewstate.js";
 
 test("MAX_IDS", () => assert.equal(MAX_IDS, 20));
 
@@ -9,6 +9,18 @@ test("parseIds", () => {
   assert.deepEqual(parseIds(["a b", "c"]), ["a", "b", "c"]);
   assert.deepEqual(parseIds(""), []);
   assert.deepEqual(parseIds("projects/x/traces/AB,ab"), ["projects/x/traces/AB", "ab"]);
+});
+
+test("starts with keeps its op and badPrefix checks the digits", () => {
+  assert.deepEqual(normTrace({ ids: ["4bf9a1"], op: "starts" }), { ids: ["4bf9a1"], op: "starts" });
+  assert.deepEqual(normTrace({ ids: ["4bf9a1", "aabbcc"], op: "starts" }), { ids: ["4bf9a1", "aabbcc"], op: "starts" });
+  assert.equal(badPrefix("4BF9A1"), "");
+  assert.equal(badPrefix("4bf9a1c2d3e4f5a6b7c8d9e0f1a2b3c4"), "");
+  assert.equal(badPrefix("projects/x/traces/4BF9A1"), "");
+  assert.notEqual(badPrefix("projects/x/traces/4bf9"), "");
+  assert.notEqual(badPrefix("4bf9"), "");
+  assert.notEqual(badPrefix("zzzzzz"), "");
+  assert.notEqual(badPrefix(""), "");
 });
 
 test("normTrace", () => {
