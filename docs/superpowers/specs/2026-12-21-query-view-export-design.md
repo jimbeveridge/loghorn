@@ -1,13 +1,14 @@
 # `loghorn query` exports the Trace and Aggregate views
 
-Status: approved, 2026-12-21. Issue #8.
+Status: approved, 2026-12-21. Issue #8. Amended 2026-12-23 for the
+filter-based Aggregate view (see "Amendment" at the end).
 
 ## Problem
 
 `loghorn query <url>` prints the data of the page view a URL names, but only
 for Samples, Table, Graph and Heatmap. Since the Trace and Aggregate views
-became views (`q.view` `trace` and `aggregate`, with their rows in `q.trace`
-and `q.agg`), a URL copied from either one fails outright:
+became views (`q.view` `trace` and `aggregate`; Trace's row is `q.trace`,
+Aggregate's rows are the query's own filters), a URL copied from either one fails outright:
 
     loghorn: view "trace": want samples, table, graph or heatmap
 
@@ -42,8 +43,11 @@ data. It **picks the traces**, and loghorn reads each picked trace whole.
 - `view: "trace"`: for each ID in `q.trace.ids`, the answer of
   `/api/trace?trace=<id>` (plus the URL's `span` parameter, which only
   selects; the export is the whole trace).
-- `view: "aggregate"`: `/api/aggregate` with `q.agg`: by `name`, `app`, the
-  query's range and the URL's focus, or by `ids` (hand-picked traces).
+- `view: "aggregate"`: the URL's query as the page sends it to
+  `/api/aggregate`: its range, search, filters, app and focus select spans,
+  and the merge is of the most recent `AggCap` traces holding one
+  (`Store.AggregateRecords`, read in the focus's mode). The export and the
+  page call the same function, so they merge the same traces.
 - The CLI reaches both through serve's socket, as it reaches `/api/query`
   now. The URL path and the direct path below call the same handlers, so
   their output for the same traces is identical.
@@ -75,8 +79,16 @@ loghorn query -view aggregate -sql "SELECT trace_id FROM spans WHERE …"
   column (exit 2). A shape loghorn cannot use is refused, never rendered as
   best it can.
 - Without `-view`, `-sql` prints its rows as it does now.
-- Picked traces are read in both modes, as `aggregatePicked` does; `-tests`
-  only picks the tables `-sql` reads.
+- The direct aggregate is the Aggregate URL the page would make for the
+  set: spans, every app, no range, one filter `trace_id in <full IDs>`, in
+  the mode `-tests` picks. It goes through the same function as a URL, so
+  the two give identical output for the same traces.
+- Modes: a trace is shown in both modes (as the page's Trace view), so
+  `-view trace` reads both. An aggregate reads one mode (as the page's), so
+  `-view aggregate` reads the mode `-tests` picks; a resolved trace with no
+  span in that mode is an error naming it and the other mode ("… is test
+  data; add -tests"), never a smaller merge. `-tests` also picks the tables
+  `-sql` reads.
 
 ### 3. Prefix matching
 
@@ -92,8 +104,10 @@ scan for the whole list, with the safeguards of git's short hashes:
   lists the full IDs.
 
 Prefixes match trace IDs only, never span IDs, so a prefix has one meaning.
-The page's ID row gains the same rule (a "starts with" op beside `=` and
-`in`), so a list pasted from a log or a ticket opens in either.
+The page's Trace row gains the same rule (a "starts with" op beside `=`
+and `in`), so a list pasted from a log or a ticket opens there too.
+Aggregate's rows are ordinary filters, which have no prefix op; a prefix
+list for an aggregate goes through the CLI, which resolves it first.
 
 Cost: archives are sorted by time, so trace-ID statistics prune nothing and a
 prefix is a scan of the `trace_id` column; one scan for the list keeps it near
@@ -137,27 +151,22 @@ computes, serial runs and self time by name. `md` writes a section per trace;
 One row per merged node (`trace.Operation.Nodes`, pre-order), with the
 `OpNode` fields: path (indented name), apps, traces, calls, calls per trace,
 p50, p95, total and self time and share, errors, serial calls and share, and
-the slowest call's trace and span IDs. The header carries the name, app,
-range, `Traces` / `Matched`, `Capped`, `IncompleteTraces`, `TruncatedTraces`,
+the slowest call's trace and span IDs. The header carries the operation's name,
+the range, `Traces` / `Matched`, `Capped`, `IncompleteTraces`, `TruncatedTraces`,
 `OutsideSpans` and `NodesTruncated`; whatever is cut or partial is also said
 on stderr (rule 8, rule 11). Over a single trace the percentiles are one
 sample, so they print as duration.
 
-### 6. Bounding the aggregate by name
+### 6. Bounding the aggregate
 
-Measured on a 12M-record store: the Go merge of 1000 traces of 50 spans takes
-57 ms (`BenchmarkAggregate`); `/api/aggregate` by name takes 0.2 s over a 1–7
-day range and about 1 s over all time. But an operation with 61k roots in
-range took 39 s, and one with 110k roots failed with DuckDB out of memory
-(4 GB): `aggregateWhere` reads every span of every candidate trace, whole
-records with `_raw` and `attributes`, and only then does `trace.Aggregate`
-keep the most recent 1000.
-
-Fix before exporting: pick the most recent `AggCap` roots' trace IDs first,
-reading narrow columns only (the two-step shape of `timeBound`), then read
-those traces whole. `TracesRecords` gets a test at 1000 traces under the
-low-memory engine. The export also runs under `-timeout`, and says when it
-stopped. This bug affects the page today, independent of the CLI.
+Measured on a 12M-record store (2026-12-21): the Go merge of 1000 traces of
+50 spans takes 57 ms (`BenchmarkAggregate`). The old by-name aggregate read
+every candidate trace whole before keeping 1000: 39 s for an operation with
+61k roots, and DuckDB out of memory (4 GB) at 110k. Main's filter-based
+aggregate already picks the most recent `AggCap` trace IDs first over the
+trace ID column alone (`query.TraceSet`), then reads those traces whole, so
+this spec adds no bound of its own. The export runs under `-timeout`, and
+says when it stopped.
 
 ## Later: comparing two sets
 
@@ -173,8 +182,9 @@ rules above are its foundation.
 - Span attributes in the Trace export: `trace.Node` carries none for spans
   (only for events). Agents would often want `db.statement`; an opt-in column
   is a follow-up.
-- An aggregate by operation name from flags (`-name`, `-app`, a range): by
-  name stays reachable through a URL for now.
+- Aggregate filters from flags (`-filter`, `-app`, a range): an aggregate
+  over arbitrary filters stays reachable through a URL for now.
+- A "starts with" op for ordinary filters.
 
 ## Settled
 
@@ -191,17 +201,40 @@ rules above are its foundation.
 - Prefix errors: too short, ambiguous (lists matches), no match.
 - `-sql` without a `trace_id` column is exit 2 naming it.
 - A set over the bound is refused with its count.
-- An aggregate by name over a range with more than `AggCap` roots reads only
-  `AggCap` traces (and runs under the low-memory test engine).
+- An Aggregate URL from the page and `-view aggregate -trace` for the same
+  traces give identical output.
+- `-view aggregate` on a trace of the other mode is an error naming the
+  mode; `-view trace` shows it.
 - `TestQueryUsageExamplesRun` covers any new help example; the help stays
   within its 30 lines, with detail in a `loghorn help query` topic.
 
 ## Decision record
 
-A D-entry in `docs/DECISIONS.md`: query's output follows the view; `-sql`
+D-055 in `docs/DECISIONS.md` (D-049 to D-054 were taken on main): query's output follows the view; `-sql`
 picks traces for the tree views and never supplies their rows; trace IDs
 match by unique prefix. Rejected: a separate `aggregate` verb (the output
 already follows the view, and the word collides with Table's and Graph's
 metrics, `query.Aggregate`); rendering `-sql` rows as a tree (partial traces
 render as complete ones); two fixed sides of one trace each (the aggregate
 takes any number).
+
+## Amendment, 2026-12-23
+
+The branch that first built this (`query-view-export`) was cut before main
+replaced the by-name aggregate (`q.agg {name, app, ids}`) with one over the
+query's filters (`e9ee3c8`, `4c4772e`, `50c51f6`). What changed here:
+
+- The URL form sends the URL's query, not `q.agg`.
+- The direct form builds a `trace_id in` filter; `/api/view` takes no
+  name, app, range or focus.
+- The by-name bound (old section 6) is dropped: main's `TraceSet` does it.
+- An aggregate reads one mode, as main's does, and refuses a trace outside
+  it rather than reading both modes.
+- The page's "starts with" applies to the Trace row only; there is no
+  Aggregate ID row any more.
+- `-focus` with a URL applies as it does for the other views, since an
+  aggregate is an ordinary record request on main; with the direct form it
+  is still refused (the set is chosen by ID).
+
+Unchanged: the insight, the set and prefix rules, `-sql` picking traces, the
+Trace and Aggregate output shapes and the `wait` column.
