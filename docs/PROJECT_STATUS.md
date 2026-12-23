@@ -83,7 +83,7 @@ Jim's review of this branch, fixed by section. Each commit names the
 tests that failed before its fix.
 
 - §1.1 (`ac7a073`): a record DuckDB refuses, such as a time outside
-  1677–2262, no longer sends the session to memory. Such a time is
+  1678–2262, no longer sends the session to memory. Such a time is
   stored as NULL (`_raw` keeps it); a failed batch is tried in memory to
   find the cause, then stored row by row, skipping only refused records
   with one warning.

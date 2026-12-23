@@ -2,6 +2,8 @@ package duckstore
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -133,8 +135,8 @@ func TestFilesAreOwnerOnly(t *testing.T) {
 	}
 }
 
-// TestOutOfRangeTimeKeepsTheBatch: a time DuckDB can't hold (TIMESTAMP_NS
-// covers 1677 to 2262) is stored as NULL, so neither the record nor the rest
+// TestOutOfRangeTimeKeepsTheBatch: a time _time can't take (it
+// covers 1678 to 2262) is stored as NULL, so neither the record nor the rest
 // of its batch is lost and the files stay in use (review §1.1).
 func TestOutOfRangeTimeKeepsTheBatch(t *testing.T) {
 	var warns []string
@@ -151,6 +153,37 @@ func TestOutOfRangeTimeKeepsTheBatch(t *testing.T) {
 	var n, nulls int
 	if err := e.DB().QueryRow("SELECT count(*), count(*) FILTER (WHERE _time IS NULL) FROM loghorn_db.main.records").Scan(&n, &nulls); err != nil || n != 3 || nulls != 2 {
 		t.Fatalf("file holds %d records, %d without a time (%v); want 3 and 2", n, nulls, err)
+	}
+}
+
+// TestTimeBoundsAreTheWriters: the bounds are what the writer can store, found
+// by probing it: 1678-01-01 is the first time the Go driver takes (it refuses
+// an earlier one, which would skip the record; DuckDB itself holds it), and
+// DuckDB reads MaxInt64 ns as infinity. Outside them the record is kept with
+// a NULL time.
+func TestTimeBoundsAreTheWriters(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	times := []time.Time{
+		time.Date(1677, 12, 31, 23, 59, 59, 999999999, time.UTC), // NULL
+		time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Unix(0, math.MaxInt64-1).UTC(),
+		time.Unix(0, math.MaxInt64).UTC(), // NULL
+	}
+	var recs []record.Record
+	for i, tm := range times {
+		r := logRec(t, "api", "s", ``)
+		r.Time = tm
+		recs = append(recs, withSeq(r, i+1))
+	}
+	addSync(t, e, recs...)
+	var n, nulls int
+	var kept string
+	err := e.DB().QueryRow(`SELECT count(*), count(*) FILTER (WHERE _time IS NULL),
+		coalesce(string_agg(epoch_ns(_time)::VARCHAR, ' ' ORDER BY _time), '') FROM loghorn_db.main.records`).Scan(&n, &nulls, &kept)
+	want := fmt.Sprint(times[1].UnixNano(), " ", times[2].UnixNano())
+	if err != nil || n != 4 || nulls != 2 || kept != want {
+		t.Fatalf("%d records, %d without a time, times %q (%v); want 4, 2, %q", n, nulls, kept, err, want)
 	}
 }
 

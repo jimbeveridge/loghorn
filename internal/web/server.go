@@ -640,6 +640,11 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 		run = s.o.Store.Edges
 	}
 	res, err := run(r.Context(), sch, q, s.o.Now())
+	if errors.Is(err, query.ErrTooManyBuckets) {
+		// The one request error that depends on the records found.
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		// Validate has refused what the request got wrong; what fails
 		// here is the engine.

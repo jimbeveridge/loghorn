@@ -172,10 +172,10 @@ func nullStr(s string) any {
 
 // minTime and maxTime bound what _time (TIMESTAMP_NS) can hold. A time
 // outside them is stored as NULL, as a missing time is; _raw keeps it.
-// DuckDB reads ±math.MaxInt64 ns as ±infinity, whose cast is an infinite
-// _ts that no finite tsMicros matches, so neither counts as a time.
+// DuckDB reads math.MaxInt64 ns as infinity, whose cast is an infinite _ts
+// that no finite tsMicros matches, so it does not count as a time.
 var (
-	minTime = time.Unix(0, math.MinInt64+2).UTC()
+	minTime = time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC) // the driver refuses an earlier time, and the whole record with it
 	maxTime = time.Unix(0, math.MaxInt64-1).UTC()
 )
 
