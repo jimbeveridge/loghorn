@@ -6,6 +6,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
@@ -135,6 +136,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/context", s.context)
 	mux.HandleFunc("GET /api/trace", s.trace)
 	mux.HandleFunc("POST /api/aggregate", s.aggregate)
+	mux.HandleFunc("GET /api/traces/resolve", s.resolveTraces)
 	mux.HandleFunc("GET /api/focus/facets", s.focusFacets)
 	mux.HandleFunc("GET /api/focus/locate", s.focusLocate)
 	mux.HandleFunc("GET /api/favorites", s.listFavorites)
@@ -776,6 +778,79 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, op)
+}
+
+// resolveTraces answers GET /api/traces/resolve?id=<entry>&id=…: each entry
+// (a trace ID or a unique prefix of one, at least trace.MinPrefix digits;
+// commas and spaces split an entry) names one stored trace, of any mode and
+// app. 200 {"ids":[…]} (sorted); 400 with "usage":true for a short or
+// ambiguous prefix, an empty set or one over trace.AggCap; 404 for a prefix
+// that starts no trace.
+func (s *server) resolveTraces(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.resolveIDs(r.Context(), r.URL.Query()["id"])
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"ids": ids})
+}
+
+// resolveIDs is the resolution behind resolveTraces: the sorted trace IDs the
+// entries name, or a *trace.PrefixError / *usageError.
+func (s *server) resolveIDs(ctx context.Context, entries []string) ([]string, error) {
+	prefixes, err := trace.ParsePrefixes(entries)
+	if err != nil {
+		return nil, err
+	}
+	if len(prefixes) == 0 {
+		return nil, &usageError{"give at least one trace ID"}
+	}
+	if len(prefixes) > trace.AggCap {
+		return nil, tooManyTraces(len(prefixes))
+	}
+	matches, err := s.o.Store.MatchTracePrefixes(ctx, prefixes)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := trace.Resolve(prefixes, matches)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) > trace.AggCap {
+		return nil, tooManyTraces(len(ids))
+	}
+	return ids, nil
+}
+
+// usageError is a refusal that is the caller's mistake (a 400 with
+// "usage":true).
+type usageError struct{ msg string }
+
+func (e *usageError) Error() string { return e.msg }
+
+func tooManyTraces(n int) error {
+	return &usageError{fmt.Sprintf("%d traces; at most %d can be exported at once: narrow the set", n, trace.AggCap)}
+}
+
+// writeResolveError maps a resolution error to its status: 400 with
+// "usage":true, 404 for no match, 500 otherwise.
+func writeResolveError(w http.ResponseWriter, err error) {
+	var pe *trace.PrefixError
+	var ue *usageError
+	switch {
+	case errors.As(err, &pe):
+		code := http.StatusNotFound
+		body := map[string]any{"error": pe.Error(), "prefix": pe.Prefix}
+		if pe.Usage() {
+			code = http.StatusBadRequest
+			body["usage"] = true
+		}
+		writeJSON(w, code, body)
+	case errors.As(err, &ue):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": ue.Error(), "usage": true})
+	default:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
 }
 
 // record answers one record by ?seq=: the raw record pretty-printed and
