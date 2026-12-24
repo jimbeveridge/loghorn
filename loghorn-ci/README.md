@@ -66,7 +66,8 @@ process that is killed loses its last one.
 ## Where the results are
 
 **On GitHub**, in an artifact named `loghorn-<job>-<8 hex digits>`, or the `artifact-name`
-you set. Download it from the bottom of the run's summary page, or with
+you set. In a matrix job, the matrix values follow the job, as in
+`loghorn-integration-2-<8 hex digits>`. Download it from the bottom of the run's summary page, or with
 `gh run download <run ID>`. During the job the files are in a new folder under
 `RUNNER_TEMP`, or the `output-dir` you set; the action's `output-dir` output holds the path.
 
@@ -81,6 +82,7 @@ Each run adds up to four files, so runs can share a folder:
 | `<run ID>.<job>.metrics.jsonl` | metrics |
 | `<run ID>.<job>.collect.json` | a summary: start, end, exit status, counts, and anything refused or not written |
 
+In a matrix job, `<job>` is the job's ID and the matrix values, such as `integration-2`.
 Outside GitHub Actions there is no `<job>` part. A signal that sent nothing has no file.
 
 ## Read the files
@@ -111,7 +113,7 @@ with these variables:
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf`, or `grpc` with `-grpc` |
 | `OTEL_EXPORTER_OTLP_INSECURE` | `true` |
 | `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp` |
-| `OTEL_RESOURCE_ATTRIBUTES` | yours, then the run ID, host, repository, branch, commit and GitHub Actions run ([exact names](../docs/guide/ci.md#tag-every-row)) |
+| `OTEL_RESOURCE_ATTRIBUTES` | yours, then the run ID, host, repository, branch, commit, GitHub Actions run and matrix values ([exact names](../docs/guide/ci.md#tag-every-row)) |
 
 - **It listens on OpenTelemetry's default ports**, 4318 and 4317, so it also captures an app
   that has `localhost:4318` in its code, or that a tool started without these variables.
@@ -186,7 +188,7 @@ Work through this in order. Report what you can't confirm instead of guessing.
       PowerShell.
 - [ ] Keep the step's `name`, `id`, `if`, `env`, `timeout-minutes` and `continue-on-error`.
 - [ ] Set `grpc: true` only if the app has just the gRPC exporter.
-- [ ] Leave `artifact-name` unset, which makes a unique one. If you set it, make it differ
+- [ ] Leave `artifact-name` unset, which makes a unique one that names the matrix entry. If you set it, make it differ
       between jobs, matrix entries and uses.
 - [ ] If this replaces an `actions/upload-artifact` step, copy that step's `retention-days` to
       `with:`. Leave its `name` for the last step below: two artifacts in a run can't share a

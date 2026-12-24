@@ -49,7 +49,7 @@ the command's result.
 | `otlp-http-port` | `4318` | Where `loghorn-ci` receives OTLP/HTTP; `0` picks a free port |
 | `otlp-grpc-port` | `4317` | Where `loghorn-ci` receives OTLP/gRPC; `0` picks a free port |
 | `upload` | `true` | Upload the folder as an artifact |
-| `artifact-name` | `loghorn-<job>-<8 hex digits>` | The artifact's name, unique in the workflow run |
+| `artifact-name` | `loghorn-<job>-<8 hex digits>`; in a matrix job, `loghorn-<job>-<matrix values>-<8 hex digits>` | The artifact's name, unique in the workflow run |
 | `retention-days` | the repository's setting | How long GitHub keeps the artifact |
 | `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch, the latest stable release. Required when the action is pinned to a commit |
 
@@ -79,6 +79,7 @@ when it knows them:
 | `cicd.pipeline.name` | the workflow's name (GitHub Actions only) |
 | `cicd.pipeline.run.id` | the workflow run's ID (GitHub Actions only) |
 | `cicd.pipeline.run.url.full` | the address of this attempt of the run (GitHub Actions only) |
+| `github.matrix.<key>` | in a matrix job, the entry's value for each key, such as `github.matrix.shard`; an object or list is JSON (the action only) |
 
 A project that sets any of these by hand for CI can remove its own, except where the table
 says `collect` doesn't set it: keep a commit you set for pull requests, or a tag's name.
@@ -97,6 +98,23 @@ files and, by default, its own artifact name, so two uses in one job don't colli
 run on separate machines, so each job needs its own; a matrix job needs one, which every
 shard gets. An `artifact-name` you set must differ between uses and shards, since GitHub
 refuses a second artifact of the same name.
+
+In a matrix job, the values of the matrix tell the captures apart. With `shard: [1, 2]` in a
+job called `integration`, the second shard has:
+
+- an artifact named `loghorn-integration-2-<8 hex digits>`
+- files named `<run ID>.integration-2.logs.jsonl` and so on
+- the attribute `github.matrix.shard=2` on every record
+
+Several values are joined with `-`, as in `integration-ubuntu-latest-2`. In names, a
+character other than a letter, digit, `_` or `-` becomes `-`, an object shows as `Object`
+and a list as `Array`, and the values are cut at 60 characters. The attributes hold them
+whole. If you set
+`artifact-name`, put a matrix value in it.
+
+A `version` older than this feature labels only the artifact. A matrix entry over about
+100 KB, such as a long file list, is too big for Linux to pass to the command, and fails the
+step.
 
 If two steps share an `output-dir`, the second keeps the first's files and uploads them
 again.
@@ -137,7 +155,7 @@ otel-out/
 ```
 
 The name is the run ID (start time and a random part), then the job's ID (`unit` here),
-then the signal. Outside GitHub Actions there is no job part.
+with the matrix values after it in a matrix job (`unit-2`), then the signal. Outside GitHub Actions there is no job part.
 
 - The `.jsonl` files are OTLP/JSON Lines: one export request per line (`resourceLogs`,
   `resourceSpans` or `resourceMetrics`), in the order they arrived, so other tools can

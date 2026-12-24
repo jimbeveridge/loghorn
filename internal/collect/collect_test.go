@@ -223,7 +223,7 @@ func cleanEnv(t *testing.T, helper string) {
 	t.Helper()
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "OTEL_") || strings.HasPrefix(k, "GITHUB_") {
+		if strings.HasPrefix(k, "OTEL_") || strings.HasPrefix(k, "GITHUB_") || strings.HasPrefix(k, "LOGHORN_CI_") {
 			t.Setenv(k, "") // restores it after the test
 			os.Unsetenv(k)
 		}
@@ -411,6 +411,31 @@ func TestRunCapturesSDK(t *testing.T) {
 	}
 	if want := "loghorn: collected 1 log record, 1 span and 0 metric points\n"; !strings.HasSuffix(stderr, want) {
 		t.Errorf("stderr = %q, want it to end %q", stderr, want)
+	}
+}
+
+// A matrix job's label is in the file names and its values are attributes. The
+// variables that carry them don't reach the command.
+func TestRunMatrix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	cleanEnv(t, "")
+	t.Setenv("GITHUB_ACTIONS", "true")
+	t.Setenv("GITHUB_JOB", "integration")
+	t.Setenv("LOGHORN_CI_MATRIX", `{"shard":2}`)
+	t.Setenv("LOGHORN_CI_LABEL", "2")
+	dir := t.TempDir()
+	status, stderr := run(t, dir, "sh", "-c", `[ -z "${LOGHORN_CI_MATRIX+x}${LOGHORN_CI_LABEL+x}" ]`)
+	if status != 0 {
+		t.Errorf("the command sees LOGHORN_CI_MATRIX or LOGHORN_CI_LABEL (status %d); stderr:\n%s", status, stderr)
+	}
+	s := readSummary(t, dir)
+	if got := s.Resource["github.matrix.shard"]; got != "2" {
+		t.Errorf("github.matrix.shard = %q, want 2", got)
+	}
+	if got, want := filepath.Base(only(t, dir, ".collect.json")), s.RunID+".integration-2.collect.json"; got != want {
+		t.Errorf("the summary is %s, want %s", got, want)
 	}
 }
 
