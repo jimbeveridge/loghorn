@@ -48,7 +48,10 @@ nightly's notes say so.
    build the Windows installer, check the version against a tag, or run `release.yml`;
    a prerelease does all but move `latest` and update the tap.
 3. Tag what is on GitHub, and push the tag. After a prerelease, wait for its run to
-   finish and tag the same commit (`git tag v0.1.0 v0.1.0-rc.1`):
+   finish and tag the same commit (`git tag v0.1.0 v0.1.0-rc.1`). Push no change to
+   `.github/workflows/` from the first of these tags until the release's run ends:
+   GitHub doesn't let a workflow tag a commit whose workflow files differ from `main`'s,
+   so `latest` wouldn't move.
 
    ```sh
    git fetch
@@ -58,8 +61,18 @@ nightly's notes say so.
 
 4. `release.yml` tests, builds and publishes the release, with notes that list the
    commits since the previous stable tag, then moves `latest` and updates the Homebrew
-   tap, each in a job of its own. Re-run the failed jobs of a failed run. A published release is never replaced:
-   tag a new version.
+   tap, each in a job of its own. Re-run the failed jobs of a failed run. A published
+   release is never replaced: tag a new version.
+
+   If the `latest` job failed because GitHub refused the tag, the old `latest` stays.
+   Move it with your own git login, then re-run the failed jobs, which try the action:
+
+   ```sh
+   git push -f origin 'v0.2.0^{commit}:refs/tags/latest'
+   ```
+
+   Not for v0.1.0: its run has an older job, which would delete `latest`.
+
 5. Update the Scoop and winget manifests (`packaging/`).
 
 The repository's rules don't let a `v*` tag be moved or deleted, so a tag that failed for
