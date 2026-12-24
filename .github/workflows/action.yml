@@ -1,7 +1,9 @@
 name: action
 
-# Runs loghorn-ci/action.yml as a workflow would, on every runner it supports, with
-# loghorn-ci built from this commit instead of a release.
+# Runs loghorn-ci/action.yml as a workflow would, on every system it supports, with
+# loghorn-ci built from this commit instead of a release. A push leaves macOS out:
+# its runners can queue until GitHub gives up on the job. Pull requests and manual
+# runs have it.
 on:
   workflow_dispatch:
   push:
@@ -57,7 +59,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        # The same systems as OSES in the check job.
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","windows-latest"]') || fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -164,9 +167,11 @@ jobs:
           path: telemetry
       # The names are listed, so an artifact that was never uploaded fails.
       - name: Check the artifacts
+        env:
+          OSES: ubuntu-latest ubuntu-24.04-arm windows-latest ${{ github.event_name != 'push' && 'macos-latest' || '' }}
         run: |
           status=0
-          for os in ubuntu-latest ubuntu-24.04-arm macos-latest windows-latest; do
+          for os in $OSES; do
             for use in http grpc fail dir; do
               bash loghorn-ci/testdata/check.sh "telemetry/telemetry-$os-$use" logs traces metrics || status=1
             done

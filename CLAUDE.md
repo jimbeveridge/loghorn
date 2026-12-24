@@ -288,7 +288,8 @@
 
 ## CI and releases
 
-- `test.yml` tests pushes and pull requests. `build.yml` tests a commit on
+- `test.yml` and `action.yml` test pushes and pull requests, on macOS only for
+  pull requests (and manual runs of `action.yml`). `build.yml` tests a commit on
   every release platform and builds its files; `release.yml` (tag `vX.Y.Z`)
   and `nightly.yml` call it and publish. Steps are in `docs/RELEASING.md`.
 - `install.sh`, `loghorn-ci/install.sh`, `scripts/homebrew-formula.sh` and the
