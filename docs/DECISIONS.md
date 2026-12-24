@@ -934,6 +934,23 @@ or has not yet answered.
   tree; two fixed sides of one trace each.
 - **Would reopen it:** comparing two sets of traces (the spec's "Later").
 
+## D-056 A matrix job's captures are labelled with its matrix values
+
+- **Date:** 2026-12-24
+- **Decision:** In a matrix job the action puts the matrix values, joined
+  with `-`, in the default artifact name and the file names, and each value on
+  every record as `github.matrix.<key>` (#49). The action reads `matrix`
+  itself. It hands the values to `loghorn-ci` in `LOGHORN_CI_MATRIX` and
+  `LOGHORN_CI_LABEL`, which `collect` keeps from the command.
+- **Why:** `GITHUB_JOB` is the same for every entry, and GitHub gives a job no
+  variable that names its entry. Variables, not flags: an older `loghorn-ci`,
+  which the action's `version` can ask for, ignores them.
+- **Alternatives:** `strategy.job-index`, which counts from 0, so shard 2 would
+  be 1; an input for a label, which the workflow's author would have to set;
+  `cicd.pipeline.task.name`, which a GitHub import fills with the job's
+  display name, and an action can't read that.
+- **Would reopen it:** a semantic convention for matrix values.
+
 ---
 
 ## Open questions

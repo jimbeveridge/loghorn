@@ -49,7 +49,7 @@ the command's result.
 | `otlp-http-port` | `4318` | Where `loghorn-ci` receives OTLP/HTTP; `0` picks a free port |
 | `otlp-grpc-port` | `4317` | Where `loghorn-ci` receives OTLP/gRPC; `0` picks a free port |
 | `upload` | `true` | Upload the folder as an artifact |
-| `artifact-name` | `loghorn-<job>-<8 hex digits>` | The artifact's name, unique in the workflow run |
+| `artifact-name` | `loghorn-<job>-<8 hex digits>`; in a matrix job, `loghorn-<job>-<matrix values>-<8 hex digits>` | The artifact's name, unique in the workflow run |
 | `retention-days` | the repository's setting | How long GitHub keeps the artifact |
 | `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch, the latest stable release. Required when the action is pinned to a commit |
 
@@ -66,10 +66,23 @@ env:
 ```
 
 Set it on the workflow, the job or the step. `collect` adds the pairs to each resource it
-receives, so they are there even for an app that ignores the variable. It also adds
-`loghorn.run.id`, the host, the repository, branch and commit, and the GitHub Actions
-workflow and run (`cicd.pipeline.*`). Pull requests get no commit, since the checkout is
-a temporary merge commit.
+receives, so they are there even for an app that ignores the variable. It also adds these,
+when it knows them:
+
+| Attribute | Value |
+|---|---|
+| `loghorn.run.id` | this `collect`'s run ID |
+| `host.name` | the runner's host name |
+| `vcs.repository.url.full` | the repository's URL |
+| `vcs.ref.head.name` | the branch; for a pull request, its source branch; not set for a tag |
+| `vcs.ref.head.revision` | the commit; not set for a pull request, whose checkout is a temporary merge commit |
+| `cicd.pipeline.name` | the workflow's name (GitHub Actions only) |
+| `cicd.pipeline.run.id` | the workflow run's ID (GitHub Actions only) |
+| `cicd.pipeline.run.url.full` | the address of this attempt of the run (GitHub Actions only) |
+| `github.matrix.<key>` | in a matrix job, the entry's value for each key, such as `github.matrix.shard`; an object or list is JSON (the action only) |
+
+A project that sets any of these by hand for CI can remove its own, except where the table
+says `collect` doesn't set it: keep a commit you set for pull requests, or a tag's name.
 
 The app wins: a key that its resource already has keeps the app's value, even an empty
 one, as OpenTelemetry orders them. The one exception is `service.name` when it is the
@@ -86,6 +99,23 @@ run on separate machines, so each job needs its own; a matrix job needs one, whi
 shard gets. An `artifact-name` you set must differ between uses and shards, since GitHub
 refuses a second artifact of the same name.
 
+In a matrix job, the values of the matrix tell the captures apart. With `shard: [1, 2]` in a
+job called `integration`, the second shard has:
+
+- an artifact named `loghorn-integration-2-<8 hex digits>`
+- files named `<run ID>.integration-2.logs.jsonl` and so on
+- the attribute `github.matrix.shard=2` on every record
+
+Several values are joined with `-`, as in `integration-ubuntu-latest-2`. In names, a
+character other than a letter, digit, `_` or `-` becomes `-`, an object shows as `Object`
+and a list as `Array`, and the values are cut at 60 characters. The attributes hold them
+whole. If you set
+`artifact-name`, put a matrix value in it.
+
+A `version` older than this feature labels only the artifact. A matrix entry over about
+100 KB, such as a long file list, is too big for Linux to pass to the command, and fails the
+step.
+
 If two steps share an `output-dir`, the second keeps the first's files and uploads them
 again.
 
@@ -97,13 +127,19 @@ reports to the same place:
 ```yaml
 - uses: jimbeveridge/loghorn/loghorn-ci@latest
   env:
-    NODE_OPTIONS: --report-on-fatalerror --report-directory=${{ github.workspace }}/otel-out
+    NODE_OPTIONS: --report-on-fatalerror --report-exclude-env --report-directory=${{ github.workspace }}/otel-out
   with:
     output-dir: otel-out
     run: npm test
 ```
 
-Give it a folder of its own. It may not be, or hold, the workspace or `RUNNER_TEMP`, which
+**Keep `--report-exclude-env`.** Without it, a Node.js report holds every environment
+variable, secrets included, and artifacts aren't masked. It needs Node.js 22.13 or later in
+the 22 line, or 23.3 or later. An older Node.js refuses to start with it; there, leave
+the reports out of the artifact. A report still holds the command line, so pass no secrets
+there.
+
+Give `output-dir` a folder of its own. It may not be, or hold, the workspace or `RUNNER_TEMP`, which
 can contain the job's token. For the same reason it may not hold a git checkout or be
 inside a `.git` folder. Its path can't hold `[ ] * ?`, and an `artifact-name` can't hold
 `" : < > | * ? \ /`, so a branch name such as `feature/x` won't do in one.
@@ -119,7 +155,7 @@ otel-out/
 ```
 
 The name is the run ID (start time and a random part), then the job's ID (`unit` here),
-then the signal. Outside GitHub Actions there is no job part.
+with the matrix values after it in a matrix job (`unit-2`), then the signal. Outside GitHub Actions there is no job part.
 
 - The `.jsonl` files are OTLP/JSON Lines: one export request per line (`resourceLogs`,
   `resourceSpans` or `resourceMetrics`), in the order they arrived, so other tools can
