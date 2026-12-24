@@ -66,10 +66,22 @@ env:
 ```
 
 Set it on the workflow, the job or the step. `collect` adds the pairs to each resource it
-receives, so they are there even for an app that ignores the variable. It also adds
-`loghorn.run.id`, the host, the repository, branch and commit, and the GitHub Actions
-workflow and run (`cicd.pipeline.*`). Pull requests get no commit, since the checkout is
-a temporary merge commit.
+receives, so they are there even for an app that ignores the variable. It also adds these,
+when it knows them:
+
+| Attribute | Value |
+|---|---|
+| `loghorn.run.id` | this `collect`'s run ID |
+| `host.name` | the runner's host name |
+| `vcs.repository.url.full` | the repository's URL |
+| `vcs.ref.head.name` | the branch; for a pull request, its source branch; not set for a tag |
+| `vcs.ref.head.revision` | the commit; not set for a pull request, whose checkout is a temporary merge commit |
+| `cicd.pipeline.name` | the workflow's name (GitHub Actions only) |
+| `cicd.pipeline.run.id` | the workflow run's ID (GitHub Actions only) |
+| `cicd.pipeline.run.url.full` | the address of this attempt of the run (GitHub Actions only) |
+
+A project that sets any of these by hand for CI can remove its own, except where the table
+says `collect` doesn't set it: keep a commit you set for pull requests, or a tag's name.
 
 The app wins: a key that its resource already has keeps the app's value, even an empty
 one, as OpenTelemetry orders them. The one exception is `service.name` when it is the
@@ -97,13 +109,19 @@ reports to the same place:
 ```yaml
 - uses: jimbeveridge/loghorn/loghorn-ci@latest
   env:
-    NODE_OPTIONS: --report-on-fatalerror --report-directory=${{ github.workspace }}/otel-out
+    NODE_OPTIONS: --report-on-fatalerror --report-exclude-env --report-directory=${{ github.workspace }}/otel-out
   with:
     output-dir: otel-out
     run: npm test
 ```
 
-Give it a folder of its own. It may not be, or hold, the workspace or `RUNNER_TEMP`, which
+**Keep `--report-exclude-env`.** Without it, a Node.js report holds every environment
+variable, secrets included, and artifacts aren't masked. It needs Node.js 22.13 or later in
+the 22 line, or 23.3 or later. An older Node.js refuses to start with it; there, leave
+the reports out of the artifact. A report still holds the command line, so pass no secrets
+there.
+
+Give `output-dir` a folder of its own. It may not be, or hold, the workspace or `RUNNER_TEMP`, which
 can contain the job's token. For the same reason it may not hold a git checkout or be
 inside a `.git` folder. Its path can't hold `[ ] * ?`, and an `artifact-name` can't hold
 `" : < > | * ? \ /`, so a branch name such as `feature/x` won't do in one.
