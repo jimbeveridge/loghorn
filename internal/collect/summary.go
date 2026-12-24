@@ -20,6 +20,7 @@ type summary struct {
 	Spans           int               `json:"spans"`
 	Metrics         int               `json:"metrics"` // data points
 	RefusedRequests int               `json:"refused_requests"`
+	CutOffRequests  int               `json:"cut_off_requests"` // or too late
 	FailedWrites    int               `json:"failed_writes"`
 	Resource        map[string]string `json:"resource"`
 }

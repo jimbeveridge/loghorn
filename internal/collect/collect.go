@@ -156,7 +156,7 @@ func Run(o Options) int {
 	}
 
 	out := newFiles(dir, name)
-	var refused atomic.Int64
+	var refused, cutOff atomic.Int64
 	var warn sync.Once
 	recv := otlp.NewCaptureReceiver(func(sig otlp.Signal, req proto.Message) error {
 		otlp.FillResource(req, attrs)
@@ -165,7 +165,7 @@ func Run(o Options) int {
 			warn.Do(func() { say("warning: can't write telemetry: %v", err) })
 		}
 		return err
-	}, func() { refused.Add(1) })
+	}, func() { refused.Add(1) }, func() { cutOff.Add(1) })
 	say("collecting OTLP to %s (run %s)", o.Dir, id)
 	for _, note := range notes {
 		say("%s", note)
@@ -192,7 +192,8 @@ func Run(o Options) int {
 	n := out.counts()
 	sum.Ended, sum.ExitStatus = toSecond(time.Now()), &status
 	sum.LogRecords, sum.Spans, sum.Metrics = n.Logs, n.Spans, n.Metrics
-	sum.RefusedRequests, sum.FailedWrites = int(refused.Load()), n.FailedWrites
+	sum.RefusedRequests, sum.CutOffRequests = int(refused.Load()), int(cutOff.Load())
+	sum.FailedWrites = n.FailedWrites
 	if err := sum.write(sumPath); err != nil {
 		say("warning: can't write the summary: %v", err)
 	}
@@ -203,10 +204,17 @@ func Run(o Options) int {
 	if sum.RefusedRequests > 0 {
 		say("warning: refused %s, too large or malformed", counted(sum.RefusedRequests, "request"))
 	}
+	switch sum.CutOffRequests {
+	case 0:
+	case 1:
+		say("warning: 1 request was cut off or came too late; its records may be missing")
+	default:
+		say("warning: %s were cut off or came too late; their records may be missing", counted(sum.CutOffRequests, "request"))
+	}
 	switch {
 	case startErr != nil:
 		say("%v", startErr)
-	case n == counts{} && sum.RefusedRequests == 0:
+	case n == counts{} && sum.RefusedRequests == 0 && sum.CutOffRequests == 0:
 		say("warning: no telemetry arrived; check that the app starts an OpenTelemetry SDK, and that OTEL_SDK_DISABLED isn't true")
 	default:
 		say("collected %s, %s and %s", counted(n.Logs, "log record"), counted(n.Spans, "span"), counted(n.Metrics, "metric point"))

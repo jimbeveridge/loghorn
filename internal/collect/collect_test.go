@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -98,6 +99,15 @@ func runHelper(name string) error {
 			return errors.New("a malformed request was accepted")
 		}
 		return nil
+	case "cut-off":
+		addr := strings.TrimPrefix(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "http://")
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(c, "POST /v1/logs HTTP/1.1\r\nHost: "+addr+
+			"\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n"+`{"resource`)
+		return errors.Join(err, c.Close())
 	case "twenty":
 		for i := range 20 {
 			if err := post("logs", logJSON(strconv.Itoa(i))); err != nil {
@@ -528,6 +538,26 @@ func TestRunRefusedRequest(t *testing.T) {
 	}
 	if s := readSummary(t, dir); s.RefusedRequests != 1 {
 		t.Errorf("summary = %+v, want 1 refused request", s)
+	}
+}
+
+func TestRunCutOffRequest(t *testing.T) {
+	cleanEnv(t, "cut-off")
+	dir := t.TempDir()
+	status, stderr := run(t, dir)
+	if status != 0 {
+		t.Errorf("status = %d", status)
+	}
+	if want := "loghorn: warning: 1 request was cut off or came too late; its records may be missing\n"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	for _, not := range []string{"no telemetry arrived", "refused"} {
+		if strings.Contains(stderr, not) {
+			t.Errorf("stderr = %q, want no %q", stderr, not)
+		}
+	}
+	if s := readSummary(t, dir); s.CutOffRequests != 1 || s.RefusedRequests != 0 {
+		t.Errorf("summary = %+v, want 1 request cut off and none refused", s)
 	}
 }
 
