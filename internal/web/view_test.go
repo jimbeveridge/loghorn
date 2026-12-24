@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -64,7 +65,11 @@ func viewServer(t *testing.T, lines []string) (*httptest.Server, *http.Client) {
 	h := New(Options{Store: st, ConfigBase: t.TempDir(), Now: func() time.Time { return now }})
 	tcp := httptest.NewServer(h)
 	t.Cleanup(tcp.Close)
-	dir, err := os.MkdirTemp("/tmp", "lhv")
+	base := "/tmp" // macOS's t.TempDir() is too long for a socket's path
+	if runtime.GOOS == "windows" {
+		base = "" // it has no /tmp
+	}
+	dir, err := os.MkdirTemp(base, "lhv")
 	if err != nil {
 		t.Fatal(err)
 	}

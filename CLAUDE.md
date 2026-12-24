@@ -85,7 +85,8 @@
 - Tests must never reach a real serve or the real data folder: set
   `LOGHORN_SOCKET` and `LOGHORN_DATA_DIR` (the e2e helpers `loghornCmd` and
   `newServeEnv` do), and make socket paths under `os.MkdirTemp("/tmp", …)`:
-  macOS `t.TempDir()` paths overflow sun_path (103 bytes).
+  macOS `t.TempDir()` paths overflow sun_path (103 bytes). A test that also
+  runs on Windows must pass `""` there instead: it has no `/tmp`.
 - A page query that selects records by time must add a case to
   `TestPageQueriesPushTimeDown` (`internal/store/pushdown_test.go`).
   Plan tests use `plantest.TimeFilters` over `duckstoretest.OpenPushdown`;
