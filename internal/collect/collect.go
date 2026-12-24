@@ -193,7 +193,7 @@ func Run(o Options) int {
 	sum.Ended, sum.ExitStatus = toSecond(time.Now()), &status
 	sum.LogRecords, sum.Spans, sum.Metrics = n.Logs, n.Spans, n.Metrics
 	sum.RefusedRequests, sum.CutOffRequests = int(refused.Load()), int(cutOff.Load())
-	sum.FailedWrites = n.FailedWrites
+	sum.SpansMissingParent, sum.FailedWrites = n.MissingParent, n.FailedWrites
 	if err := sum.write(sumPath); err != nil {
 		say("warning: can't write the summary: %v", err)
 	}
@@ -210,6 +210,13 @@ func Run(o Options) int {
 		say("warning: 1 request was cut off or came too late; its records may be missing")
 	default:
 		say("warning: %s were cut off or came too late; their records may be missing", counted(sum.CutOffRequests, "request"))
+	}
+	switch sum.SpansMissingParent {
+	case 0:
+	case 1:
+		say("warning: 1 span has a parent that never arrived; the capture may be incomplete")
+	default:
+		say("warning: %s have a parent that never arrived; the capture may be incomplete", counted(sum.SpansMissingParent, "span"))
 	}
 	switch {
 	case startErr != nil:

@@ -161,8 +161,9 @@ with the matrix values after it in a matrix job (`unit-2`), then the signal. Out
   `resourceSpans` or `resourceMetrics`), in the order they arrived, so other tools can
   read them. A signal that sent nothing has no file.
 - `.collect.json` is a summary: the run ID, when it started and ended, the command's exit
-  status, the number of log records, spans and metric points, refused requests and failed
-  writes, and the attributes added. Without `ended`, `collect` was killed and the run may
+  status, the number of log records, spans and metric points, refused requests, failed
+  writes, requests cut off or too late (`cut_off_requests`), spans whose parent never
+  arrived (`spans_missing_parent`), and the attributes added. Without `ended`, `collect` was killed and the run may
   be cut short. The command line is not recorded.
 
 Each line is written before the SDK gets its answer, so what the SDK was told is stored is
@@ -174,6 +175,12 @@ acknowledged.
 - **A killed process loses its last batch.** An SDK sends in batches, so a worker that
   crashes or exits without shutting its SDK down never sends what it held. A synchronous
   file exporter doesn't have this gap; if you move off one, check your crash cases first.
+- **No warning isn't proof that nothing was lost.** `collect` warns, and counts in
+  `.collect.json`, when a request was cut off or came too late, and when a span's parent
+  never arrived. Lost log records, lost spans without children and pushes that never
+  connected leave no trace. A missing parent can also be harmless: sampling, a span never
+  ended, or a remote caller under an SDK that doesn't mark it. To check, do one run with
+  the old exporter and OTLP together, and compare the span IDs and the log records.
 - **Artifacts aren't masked.** GitHub hides secrets in logs, not in artifacts, and anyone
   who can read the repository can download them. An app that puts secrets in telemetry
   exposes them.

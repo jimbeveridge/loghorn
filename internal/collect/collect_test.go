@@ -108,6 +108,9 @@ func runHelper(name string) error {
 		_, err = io.WriteString(c, "POST /v1/logs HTTP/1.1\r\nHost: "+addr+
 			"\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n"+`{"resource`)
 		return errors.Join(err, c.Close())
+	case "orphan":
+		return post("traces", `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"0102030405060708090a0b0c0d0e0f10",`+
+			`"spanId":"0102030405060708","parentSpanId":"1112131415161718","flags":256,"name":"x"}]}]}]}`)
 	case "twenty":
 		for i := range 20 {
 			if err := post("logs", logJSON(strconv.Itoa(i))); err != nil {
@@ -422,6 +425,9 @@ func TestRunCapturesSDK(t *testing.T) {
 	if want := "loghorn: collected 1 log record, 1 span and 0 metric points\n"; !strings.HasSuffix(stderr, want) {
 		t.Errorf("stderr = %q, want it to end %q", stderr, want)
 	}
+	if strings.Contains(stderr, "never arrived") {
+		t.Errorf("stderr = %q, want no missing parent", stderr)
+	}
 }
 
 // A matrix job's label is in the file names and its values are attributes. The
@@ -558,6 +564,23 @@ func TestRunCutOffRequest(t *testing.T) {
 	}
 	if s := readSummary(t, dir); s.CutOffRequests != 1 || s.RefusedRequests != 0 {
 		t.Errorf("summary = %+v, want 1 request cut off and none refused", s)
+	}
+}
+
+func TestRunMissingParent(t *testing.T) {
+	cleanEnv(t, "orphan")
+	dir := t.TempDir()
+	status, stderr := run(t, dir)
+	if status != 0 {
+		t.Errorf("status = %d", status)
+	}
+	want := "loghorn: warning: 1 span has a parent that never arrived; the capture may be incomplete\n"
+	before, _, _ := strings.Cut(stderr, "loghorn: collected")
+	if !strings.Contains(before, want) || before == stderr {
+		t.Errorf("stderr = %q, want %q before the collected line", stderr, want)
+	}
+	if s := readSummary(t, dir); s.SpansMissingParent != 1 {
+		t.Errorf("summary = %+v, want 1 span with a missing parent", s)
 	}
 }
 

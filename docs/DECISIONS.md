@@ -951,6 +951,25 @@ or has not yet answered.
   display name, and an action can't read that.
 - **Would reopen it:** a semantic convention for matrix values.
 
+## D-057 collect warns about signs of loss, and doesn't prove completeness
+
+- **Date:** 2026-12-24
+- **Decision:** `collect` warns about, and counts in `.collect.json`, requests
+  cut off or too late (`cut_off_requests`) and stored spans whose parent is
+  not stored (`spans_missing_parent`), and the docs say that no warning isn't
+  proof (#50). The exit status doesn't change. Decided by the user.
+- **Why:** An SDK that gives up on a push or drops records from a full queue
+  left a run that looked normal. These two signs need nothing from the app.
+  A span whose flags say its parent is remote is not counted, since that
+  parent may be sent elsewhere.
+- **Alternatives:** docs only, which leaves a bad run looking normal; also a
+  compare command, which would be real proof but is a new command for a
+  one-time check that SQL can do once there is an import (#45); timing the
+  answers, which can't see the time spent connecting or the SDK's timeout, so
+  any threshold would be a guess.
+- **Would reopen it:** a loss seen that left neither sign, or the check being
+  needed often enough to want a command once import (#45) exists.
+
 ---
 
 ## Open questions
