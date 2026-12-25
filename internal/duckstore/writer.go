@@ -21,8 +21,8 @@ import (
 // transaction. When the batch fails, memory tells the cause apart: if memory
 // takes it, the file is at fault and the rest of the session goes to memory;
 // if memory refuses it too, the batch is stored row by row and only the
-// refused records are skipped (and lost), unless writeRows
-// finds DuckDB itself failing.
+// refused records are skipped (and lost). writeRows tells the causes apart the
+// same way for each record, and gives up if DuckDB itself is failing.
 func (e *Engine) write(batch []record.Record) {
 	defer e.archiveAtMidnight(batch)
 	p := e.dest
@@ -34,7 +34,7 @@ func (e *Engine) write(batch []record.Record) {
 			}
 		}
 		if err != nil {
-			e.writeRows(p, batch, err)
+			e.writeRows(p, batch)
 		}
 	}
 	e.ownerOnly()
@@ -42,42 +42,68 @@ func (e *Engine) write(batch []record.Record) {
 }
 
 // writeRows stores batch one record at a time, skipping the records p
-// refuses. batchErr is why the whole batch failed. A bad record refuses the
-// batch with its own error, so one record failing that way proves nothing;
-// when the first two records (or the only one) each fail with batchErr, the
-// fault isn't in the data (DuckDB itself is failing), so the rest isn't
-// tried. Those records are counted as skipped for closeFiles' tally; a
-// record refused for its own data is not (its own warning says it is lost).
-// Each distinct error is warned about once, and the warning says later
-// skips for it go unreported.
-func (e *Engine) writeRows(p *part, batch []record.Record, batchErr error) {
-	skipped := 0
+// refuses. A record the file refuses is tried in memory: if memory takes it,
+// the file is at fault, and the rest of the batch and the session go to
+// memory. A record memory refuses is followed by a probe, as the error alone
+// can't tell a bad record from a failing DuckDB: a bad record refuses its
+// whole batch with its own error, and several may share one text. If memory
+// or p takes the probe, the fault is in the record; if neither does, DuckDB
+// itself is failing and the rest isn't tried. Those records are counted as
+// skipped for closeFiles' tally; a record refused for its own data is not
+// (its own warning says it is lost). Each distinct error is warned about
+// once, and the warning says later skips for it go unreported.
+func (e *Engine) writeRows(p *part, batch []record.Record) {
+	refused := 0
 	var first error
-	headSame := false // the first record failed with batchErr
-	for i, r := range batch {
-		err := e.writeTx(p, []record.Record{r})
+	for i := range batch {
+		rec := batch[i : i+1]
+		err := e.writeTx(p, rec)
+		if err != nil && p.file {
+			fileErr := err
+			if err = e.writeTx(e.mem, rec); err == nil {
+				e.fileFailed(fileErr)
+				p = e.mem
+			}
+		}
 		if err == nil {
 			continue
 		}
-		same := err.Error() == batchErr.Error()
-		if i == 0 {
-			headSame = same
+		perr := e.probe(e.mem)
+		if perr != nil && p.file {
+			perr = e.probe(p)
 		}
-		if headSame && same && (i == 1 || len(batch) == 1) {
+		if perr != nil {
+			n := len(batch) - i
 			e.mu.Lock()
-			e.skipped += len(batch)
+			e.skipped += n
 			e.mu.Unlock()
-			e.warnKeyed("skip:"+firstLine(err), fmt.Sprintf("loghorn: DuckDB skipped %d record(s): it could not store them (%v); they are lost, and later records it fails this way are skipped without another warning", len(batch), firstLine(err)))
-			return
+			e.warnKeyed("skip:"+firstLine(perr), fmt.Sprintf("loghorn: DuckDB skipped %d record(s): it could not store them (%v); they are lost, and later records it fails this way are skipped without another warning", n, firstLine(perr)))
+			break
 		}
-		skipped++
+		refused++
 		if first == nil {
 			first = err
 		}
 	}
-	if skipped > 0 {
-		e.warnKeyed("skip:"+firstLine(first), fmt.Sprintf("loghorn: DuckDB skipped %d record(s) it could not store (%v); they are lost, and later records refused this way are skipped without another warning", skipped, firstLine(first)))
+	if refused > 0 {
+		e.warnKeyed("skip:"+firstLine(first), fmt.Sprintf("loghorn: DuckDB skipped %d record(s) it could not store (%v); they are lost, and later records refused this way are skipped without another warning", refused, firstLine(first)))
 	}
+}
+
+// probe reports whether p takes a write that no data can spoil: an empty
+// record, appended and rolled back.
+func (e *Engine) probe(p *part) error {
+	if p.file && e.failWrites {
+		return errors.New("write refused (test)")
+	}
+	if err := e.exec("BEGIN TRANSACTION"); err != nil {
+		return err
+	}
+	err := e.appendRows(p, []record.Record{{}}, []bool{false})
+	if rerr := e.exec("ROLLBACK"); err == nil {
+		err = rerr
+	}
+	return err
 }
 
 // writeTx appends recs to p and adds their tallies and _instances rows, and
