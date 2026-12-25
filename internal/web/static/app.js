@@ -2254,7 +2254,9 @@ function renderResult(result) {
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
-  syncNoRecords(!result.rows || result.rows.length === 0, result);
+  // A graph's answer is its series: it has no rows, even when records match.
+  const shown = view === "graph" ? result.graph && result.graph.series : result.rows;
+  syncNoRecords(!shown || shown.length === 0, result);
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);
   else render(result);
