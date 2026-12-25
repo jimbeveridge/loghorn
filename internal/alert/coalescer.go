@@ -3,9 +3,13 @@ package alert
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
 )
 
 // Notifier delivers a desktop notification. Implementations live elsewhere so
@@ -65,10 +69,34 @@ func (c *Coalescer) Observe(e entry.Entry) (bool, string, string) {
 	return true, "loghorn — error", single(e)
 }
 
+// maxBody is how many characters of a message a notification shows.
+const maxBody = 120
+
 func single(e entry.Entry) string {
-	m := e.Message
-	if len(m) > 120 {
-		m = m[:120] + "…"
+	m := clean(e.Message)
+	if r := []rune(m); len(r) > maxBody {
+		m = string(r[:maxBody]) + "…"
 	}
 	return fmt.Sprintf("[%s] %s", e.Severity, m)
+}
+
+// clean leaves only line breaks and printable characters of a message, with
+// terminal escape sequences removed whole. A command's output has its escapes
+// stripped before it is parsed, but a JSON string holds them as \u001b, so
+// they first appear in the decoded message. On macOS beeep quotes the text
+// with %q, and AppleScript refuses a script with an escape such as \x1b or
+// \u200b, which loses the notification.
+func clean(m string) string {
+	m = strings.ToValidUTF8(m, "")
+	m = string(ghjob.CleanLog([]byte(m))) // line by line: CleanText drops \n
+	m = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || strconv.IsPrint(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, m)
+	return strings.TrimSpace(m)
 }

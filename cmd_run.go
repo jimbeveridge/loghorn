@@ -156,7 +156,7 @@ func cmdRun(args []string, env cliEnv) int {
 	}
 
 	rec := recorder.New(recorder.Options{
-		Sink: target.sink, Input: cfg.Input, Live: true, Alert: notifier(o),
+		Sink: target.sink, Input: cfg.Input, Live: true, Alert: notifier(o, env.stderr),
 		DedupeAfterOTLP: target.attach != nil,
 	})
 	if target.attach != nil {
