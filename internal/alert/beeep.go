@@ -1,6 +1,13 @@
 package alert
 
-import "github.com/gen2brain/beeep"
+import (
+	"runtime"
+
+	"github.com/gen2brain/beeep"
+)
+
+// goos is swappable so tests can check what Windows gets.
+var goos = runtime.GOOS
 
 // beeepNotify and beeepAlert are swappable so tests can observe which one a
 // notifier chose without talking to the desktop.
@@ -25,6 +32,9 @@ type BeeepNotifier struct {
 }
 
 func (n BeeepNotifier) Notify(title, body string) error {
+	if goos == "windows" {
+		title, body = toastText(title), toastText(body)
+	}
 	if n.Sound {
 		return beeepAlert(title, body, "")
 	}
