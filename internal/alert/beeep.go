@@ -17,7 +17,9 @@ var (
 )
 
 // BeeepNotifier delivers desktop notifications via gen2brain/beeep
-// (terminal-notifier or osascript on macOS, notify-send on Linux).
+// (osascript on macOS, D-Bus or notify-send on Linux, a toast on Windows).
+// beeep tries terminal-notifier first on macOS, but that needs an icon, and
+// loghorn passes none, so it always falls back to osascript.
 type BeeepNotifier struct {
 	// Sound plays the system alert sound alongside the notification (a beep on
 	// Linux). It is on by default because macOS shows osascript notifications
@@ -26,8 +28,7 @@ type BeeepNotifier struct {
 	// entirely, which defeats the point of alerting on errors.
 	//
 	// The persistent alternative is a system setting loghorn cannot reach: set
-	// Script Editor (or terminal-notifier, if installed — beeep prefers it) to
-	// "Alerts" in System Settings › Notifications.
+	// Script Editor to "Alerts" in System Settings › Notifications.
 	Sound bool
 }
 

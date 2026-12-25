@@ -132,8 +132,8 @@ Shipped after v0 in response to real use:
 - **Notification sound** (`--notify-sound`, on by default): macOS shows `osascript` notifications
   under Script Editor's alert style, which is "Banners" out of the box — they auto-dismiss after
   a few seconds, so a silent one is easy to miss entirely. The sound is the only part loghorn
-  controls; making them persist means setting Script Editor (or terminal-notifier, which beeep
-  prefers when it is on `PATH`) to "Alerts" in System Settings › Notifications.
+  controls; making them persist means setting Script Editor to "Alerts" in System
+  Settings › Notifications.
 - **Always-on log file**: every record is appended, as its original line(s), to
   `.loghorn/loghorn.log` in the directory loghorn was started from, not next to the
   executable. One binary serving every project would otherwise mean every loghorn on the
