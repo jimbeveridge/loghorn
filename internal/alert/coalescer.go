@@ -81,8 +81,8 @@ func single(e entry.Entry) string {
 }
 
 // clean leaves only line breaks and printable characters of a message, with
-// terminal escape sequences removed whole. The recorded line had its escapes
-// stripped before it was parsed, but a JSON string holds them as \u001b, so
+// terminal escape sequences removed whole. A command's output has its escapes
+// stripped before it is parsed, but a JSON string holds them as \u001b, so
 // they first appear in the decoded message. On macOS beeep quotes the text
 // with %q, and AppleScript refuses a script with an escape such as \x1b or
 // \u200b, which loses the notification.

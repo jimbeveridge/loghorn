@@ -35,8 +35,10 @@ func notifier(o opts, stderr io.Writer) func(entry.Entry) {
 		alert.BeeepNotifier{Sound: o.notifySound}, stderr)
 }
 
-// alertTo sends the notifications c decides on to n. The first one that fails
+// alertTo sends the notifications c decides on to n. The first error
 // is reported on stderr; a notifier that can't work would fail on every burst.
+// An error doesn't prove nothing was shown: beeep also returns one when only
+// the sound, or the first of two ways to deliver, failed.
 func alertTo(c *alert.Coalescer, n alert.Notifier, stderr io.Writer) func(entry.Entry) {
 	warned := false
 	return func(e entry.Entry) {
@@ -46,7 +48,7 @@ func alertTo(c *alert.Coalescer, n alert.Notifier, stderr io.Writer) func(entry.
 		}
 		if err := n.Notify(title, body); err != nil && !warned {
 			warned = true
-			fmt.Fprintln(stderr, "loghorn: warning: can't show a desktop notification:", err)
+			fmt.Fprintln(stderr, "loghorn: warning: sending a desktop notification failed:", err)
 		}
 	}
 }
