@@ -80,7 +80,7 @@ Each run adds up to four files, so runs can share a folder:
 | `<run ID>.<job>.logs.jsonl` | log records |
 | `<run ID>.<job>.traces.jsonl` | spans |
 | `<run ID>.<job>.metrics.jsonl` | metrics |
-| `<run ID>.<job>.collect.json` | a summary: start, end, exit status, counts, and anything refused or not written |
+| `<run ID>.<job>.collect.json` | a summary: start, end, exit status, counts, and anything refused, cut off, not written or missing a parent span |
 
 In a matrix job, `<job>` is the job's ID and the matrix values, such as `integration-2`.
 Outside GitHub Actions there is no `<job>` part. A signal that sent nothing has no file.
@@ -204,6 +204,9 @@ Work through this in order. Report what you can't confirm instead of guessing.
 - [ ] Run the workflow. After the command's output, the step's log should have a line such as
       `loghorn: collected 120 log records, 48 spans and 6 metric points`.
 - [ ] If it says `no telemetry arrived`, go back to the checks before the edit.
+- [ ] If it warns that requests were `cut off or came too late`, or that spans have `a parent
+      that never arrived`, look at the exporter's timeout and at whether every test process
+      flushes before it exits.
 - [ ] Download the artifact (`gh run download <run ID>`) and check that the `.jsonl` files
       hold records from the app.
 - [ ] If this replaces another exporter, records from the app don't prove that all of them
@@ -238,6 +241,9 @@ or 1 if the folder or the port can't be set up.
 
 - **Artifacts aren't masked.** GitHub hides secrets in logs, not in artifacts. Anyone who can
   read the repository can download them, so keep secrets out of telemetry.
+- **No warning isn't proof that nothing was lost.** See
+  [Limits in the CI guide](../docs/guide/ci.md#limits) for what `collect` can't see and how
+  to check.
 - **Containers can't reach the receiver**, which listens on loopback only
   ([#46](https://github.com/jimbeveridge/loghorn/issues/46)).
 - **The command's own output isn't saved.** It stays in the job log.
