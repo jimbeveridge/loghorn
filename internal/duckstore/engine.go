@@ -84,7 +84,7 @@ type Engine struct {
 	// (tests).
 	failWrites, failArchive bool
 	rejectRow               func(record.Record) bool // tests: rows to refuse as bad data
-	tmpDir                  string                   // an in-memory engine's spill folder, removed at Close
+	tmpDir                  string                   // an in-memory engine's spill folder: made when DuckDB spills, removed at Close
 	failHotDays             bool                     // tests: the hot days can't be read
 	stopCommitAfter         int                      // tests: stop a commit after step 1 (first rename), 2 (renames) or 3 (view swap); see commit
 	failReplaceSync         bool                     // tests: the folder sync after commit removes the replaced files fails
@@ -136,13 +136,16 @@ func (e *Engine) harden() error {
 		tmp = filepath.Join(dir, ".duckdb-tmp")
 	} else {
 		// In memory there is no data folder: spill to a folder of this
-		// engine's own (made 0700, so spilled records aren't readable by
-		// other users of a shared /tmp), removed at Close, not to .tmp in
-		// the working directory. When the system temp folder can't take it
+		// engine's own, not to .tmp in the working directory. Making it
+		// here finds a unique name and shows the place is writable; it is
+		// removed at once, or every engine never closed would leave an
+		// empty one (#54). DuckDB makes it again when it first spills, and
+		// removes it when it closes. When the system temp folder can't take it
 		// (TMPDIR missing or unwritable), the engine doesn't spill, and says so:
 		// past memory_limit large queries fail, and so do writes, whose records
 		// are lost, since the in-memory tables spill there too.
 		if t, err := os.MkdirTemp("", "loghorn-duckdb-"); err == nil {
+			os.Remove(t)
 			e.tmpDir = t
 			dir, tmp = t+string(filepath.Separator), t
 		} else {

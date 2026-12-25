@@ -384,8 +384,13 @@ func expect(v schema.Value, t schema.Type) any {
 // TestMemoryEngineSpillsToItsOwnTempDir: an in-memory engine (loghorn
 // open, serve's fallback) spills large sorts to a folder of its own under
 // the system temp folder, not to .tmp in whatever directory the process
-// started in; Close removes it (review §4).
+// started in (review §4). The folder exists only once it spills, so an
+// engine that is never closed (a test's, a killed process's) leaves none
+// (#54), and Close removes it.
 func TestMemoryEngineSpillsToItsOwnTempDir(t *testing.T) {
+	old := memoryLimit
+	memoryLimit = 64 << 20
+	t.Cleanup(func() { memoryLimit = old })
 	e, err := OpenMemory(config.Input{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -396,6 +401,15 @@ func TestMemoryEngineSpillsToItsOwnTempDir(t *testing.T) {
 	}
 	if !filepath.IsAbs(dir) || !strings.HasPrefix(dir, filepath.Clean(os.TempDir())) {
 		t.Fatalf("temp_directory %q, want a folder under %s", dir, os.TempDir())
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("temp folder made before any spill: %v", err)
+	}
+	if _, err := e.DB().Exec("CREATE TABLE big AS SELECT hash(i)::VARCHAR || hash(i + 1)::VARCHAR AS s FROM range(5000000) r(i)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("no temp folder after a spill: %v", err)
 	}
 	e.Close()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
