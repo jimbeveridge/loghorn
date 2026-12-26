@@ -529,7 +529,14 @@ func (e *Engine) WithModel(ctx context.Context, core, views []string, fn func() 
 }
 
 func (e *Engine) applyModel(ctx context.Context, core, views []string) error {
-	tx, err := e.db.BeginTx(ctx, nil)
+	// ctx stops the statements, not the transaction: database/sql rolls back
+	// a transaction whose own context ends on another goroutine, and the
+	// Rollback below would return before that is done, so the next call would
+	// conflict with this one's schemas.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx, err := e.db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
