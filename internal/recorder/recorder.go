@@ -37,7 +37,10 @@ type Options struct {
 	// rather than be skipped when it is full (Store.AddWait): for input that
 	// is deleted once recorded, such as an adopted spool.
 	Wait bool
-	Now  func() time.Time // nil = time.Now
+	// Import, when set, takes the stored records instead of Store (an
+	// import request: store.ImportRequest.Add); Wait does not apply.
+	Import *store.ImportRequest
+	Now    func() time.Time // nil = time.Now
 }
 
 // Recorder serialises records from concurrent sources.
@@ -111,7 +114,7 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 	now := r.o.Now()
 	e.Received = now
 	e.Important = engine.IsImportant(e)
-	if r.o.Store != nil {
+	if r.o.Store != nil || r.o.Import != nil {
 		received := time.Time{}
 		if r.o.Live {
 			received = now
@@ -136,9 +139,12 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 			if rc.AppKey == "" {
 				rc.AppKey = r.o.App
 			}
-			if r.o.Wait {
+			switch {
+			case r.o.Import != nil:
+				r.o.Import.Add(rc, received)
+			case r.o.Wait:
 				r.o.Store.AddWait(rc, received)
-			} else {
+			default:
 				r.o.Store.Add(rc, received)
 			}
 		}

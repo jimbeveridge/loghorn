@@ -32,6 +32,9 @@ const (
 	MaxQueue = 200_000
 	// maxBatch caps the records written in one batch.
 	maxBatch = 20_000
+	// MaxBatch is maxBatch, for callers that batch their own writes (an
+	// import request's ImportSink.Write).
+	MaxBatch = maxBatch
 )
 
 // memoryLimit caps DuckDB's buffer pool in bytes (its default is 80% of
@@ -340,6 +343,24 @@ func (e *Engine) SetMaxQueue(n int) {
 	e.mu.Lock()
 	e.maxQueue = n
 	e.mu.Unlock()
+}
+
+// SetImportIdle changes how long the import sink waits, once no request is
+// under way, before it publishes (for tests, like SetMaxQueue). Set it before
+// imports begin.
+func (e *Engine) SetImportIdle(d time.Duration) {
+	e.impMu.Lock()
+	e.importIdle = d
+	e.impMu.Unlock()
+}
+
+// SetRejectRow makes the writers (live and import) refuse every row reject
+// matches as bad data; nil refuses none (for tests, like SetMaxQueue). Set
+// it before the rows it is meant for are added, and before imports begin.
+func (e *Engine) SetRejectRow(reject func(record.Record) bool) {
+	e.wmu.Lock()
+	e.rejectRow = reject
+	e.wmu.Unlock()
 }
 
 // SetTime gives recs, added earlier with no time, the time t. It is applied

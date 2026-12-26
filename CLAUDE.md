@@ -142,7 +142,10 @@
   lost. `AddWait` waits for its queue slot (`Engine.Reserve`, up to half the
   queue) before it takes `s.mu`, so it never holds up a live `Add`; never
   wait for engine room under `s.mu` (D-058). A memory-fallback serve adopts
-  nothing.
+  nothing. serve's `/import` is not such input: it goes through
+  `store.ImportRequest` (`recorder.Options.Import`) to the engine's import
+  sink, numbering from `Store.TakeIDs` blocks with its own time state; never
+  route an import through `AddWait` or `Store.Add`.
 - `internal/collect` stays free of DuckDB, `wrap` and `recorder`
   (`cmd/loghorn-ci` builds without cgo). A failed write answers a status SDKs
   don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
