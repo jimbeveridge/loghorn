@@ -57,23 +57,35 @@ func archiveName(first, last int, tag string, gen int) string {
 	return n + ".g" + strconv.Itoa(gen) + ".parquet"
 }
 
+// importArchiveName is the name of an import file: rows of one day, of one
+// tag (app or test), written by an import's publish. A day may hold several,
+// which coexist until archiveDay replaces them.
+func importArchiveName(day int, tag string, gen int) string {
+	return archivePrefix + dayName(day) + "." + tag + ".i" + strconv.Itoa(gen) + ".parquet"
+}
+
 // parseArchiveName reads an archive's name; ok is false for anything else.
 // tag is app or test, or "" for a mixed file: untagged, legacy (gen 0) or
-// an earlier version's producer file (legacyProducer).
-func parseArchiveName(name string) (first, last int, tag string, legacyProducer bool, gen int, ok bool) {
+// an earlier version's producer file (legacyProducer). imported is set for
+// an import file (importArchiveName), which is tagged and of one day.
+func parseArchiveName(name string) (first, last int, tag string, legacyProducer bool, gen int, imported, ok bool) {
 	rest, ok1 := strings.CutPrefix(name, archivePrefix)
 	rest, ok2 := strings.CutSuffix(rest, ".parquet")
 	if !ok1 || !ok2 {
-		return 0, 0, "", false, 0, false
+		return 0, 0, "", false, 0, false, false
 	}
 	parts := strings.Split(rest, ".")
 	switch len(parts) {
 	case 1: // legacy
 	case 2, 3:
 		g, found := strings.CutPrefix(parts[len(parts)-1], "g")
+		if !found && len(parts) == 3 && (parts[1] == tagApp || parts[1] == tagTest) {
+			g, found = strings.CutPrefix(parts[2], "i")
+			imported = found
+		}
 		n, err := strconv.Atoi(g)
 		if !found || err != nil || n < 1 || g != strconv.Itoa(n) {
-			return 0, 0, "", false, 0, false
+			return 0, 0, "", false, 0, false, false
 		}
 		gen = n
 		if len(parts) == 3 {
@@ -83,29 +95,29 @@ func parseArchiveName(name string) (first, last int, tag string, legacyProducer 
 			case isProducerKey(p):
 				legacyProducer = true
 			default:
-				return 0, 0, "", false, 0, false
+				return 0, 0, "", false, 0, false, false
 			}
 		}
 	default:
-		return 0, 0, "", false, 0, false
+		return 0, 0, "", false, 0, false, false
 	}
 	days := strings.Split(parts[0], "_")
-	if len(days) > 2 || (len(days) == 2 && gen == 0) {
-		return 0, 0, "", false, 0, false
+	if len(days) > 2 || (len(days) == 2 && (gen == 0 || imported)) {
+		return 0, 0, "", false, 0, false, false
 	}
 	var ds []int
 	for _, s := range days {
 		d, err := time.Parse("2006-01-02", s)
 		if err != nil {
-			return 0, 0, "", false, 0, false
+			return 0, 0, "", false, 0, false, false
 		}
 		ds = append(ds, int(d.Unix()/86400))
 	}
 	first, last = ds[0], ds[len(ds)-1]
 	if last <= first && len(ds) == 2 {
-		return 0, 0, "", false, 0, false
+		return 0, 0, "", false, 0, false, false
 	}
-	return first, last, tag, legacyProducer, gen, true
+	return first, last, tag, legacyProducer, gen, imported, true
 }
 
 // isProducerKey reports whether s is an earlier version's producer key: 12
@@ -163,7 +175,7 @@ func (e *Engine) nextGen() int {
 	entries, _ := os.ReadDir(e.archiveDir())
 	for _, en := range entries {
 		name := strings.TrimSuffix(en.Name(), ".tmp")
-		if _, _, _, _, n, ok := parseArchiveName(name); ok {
+		if _, _, _, _, n, _, ok := parseArchiveName(name); ok {
 			g = max(g, n)
 		} else if s, ok := strings.CutPrefix(name, "commit-"); ok {
 			if n, err := strconv.Atoi(strings.TrimSuffix(s, ".json")); err == nil {
@@ -309,9 +321,9 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 	}
 	for _, f := range out {
 		// Every new file is tagged: an untagged one would hold both kinds
-		// of rows.
-		_, _, tag, _, g, ok := parseArchiveName(f.name)
-		ok = ok && tag != ""
+		// of rows. An import file is written by a publish only.
+		_, _, tag, _, g, imported, ok := parseArchiveName(f.name)
+		ok = ok && tag != "" && !imported
 		if !ok || g == 0 || (meta.Gen != 0 && g != meta.Gen) {
 			return nil, fmt.Errorf("archive commit: bad file name %q", f.name)
 		}
@@ -327,7 +339,7 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 		return nil, err
 	}
 	for i, f := range out {
-		added[i].first, added[i].last, added[i].tag, _, added[i].gen, _ = parseArchiveName(f.name)
+		added[i].first, added[i].last, added[i].tag, _, added[i].gen, _, _ = parseArchiveName(f.name)
 	}
 	if err := writeJournal(dir, meta.Gen, commitJSON); err != nil {
 		removeTmps(dir, out)

@@ -532,3 +532,114 @@ func TestViewsByMode(t *testing.T) {
 	}
 	check("overlapping")
 }
+
+// writeImport puts an import file of rows (of one day and tag) into dir's
+// archive folder, as a publish would have left it.
+func writeImport(t *testing.T, dir string, day int, tag string, gen int, rows []record.Record) {
+	t.Helper()
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	addSync(t, e, rows...)
+	archives := filepath.Join(dir, ArchiveDir)
+	for _, d := range []string{archives, e.archiveDir()} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The engine writes only under its own folder: move the file over.
+	name := importArchiveName(day, tag, gen)
+	path := filepath.Join(e.archiveDir(), name)
+	e.wmu.Lock()
+	defer e.wmu.Unlock()
+	if err := e.exportParquet(e.wc, "SELECT "+columnList()+" FROM loghorn_db.main.records", path, kvMetadata(SchemaVersion)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, filepath.Join(archives, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// importDay writes three test import files and one app one of archDay into
+// dir, and returns their records' count.
+func importDay(t *testing.T, dir string) int {
+	t.Helper()
+	for gen := 1; gen <= 3; gen++ {
+		writeImport(t, dir, archDay, tagTest, gen, tagRows(t, archDay, gen*10, 3, true))
+	}
+	writeImport(t, dir, archDay, tagApp, 4, tagRows(t, archDay, 100, 2, false))
+	return 11
+}
+
+func TestDayOfOnlyImportsCollapses(t *testing.T) {
+	dir := t.TempDir()
+	total := importDay(t, dir)
+	var r warnRig
+	o := FileOptions{Dir: dir, KeepDays: 3}
+	e := r.open(t, o)
+	defer func() { e.Close() }()
+	if err := e.Archive(archDay + 1); err != nil {
+		t.Fatal(err)
+	}
+	names := fileNames(e)
+	slices.Sort(names)
+	if len(names) != 2 || !strings.Contains(names[0], ".app.g") || !strings.Contains(names[1], ".test.g") {
+		t.Errorf("archives %v, want one .app. and one .test. export", names)
+	}
+	var n, distinct int
+	if err := e.DB().QueryRow("SELECT count(*), count(DISTINCT _id) FROM all_records").Scan(&n, &distinct); err != nil || n != total || distinct != total {
+		t.Errorf("rows %d, distinct %d, want %d (%v)", n, distinct, total, err)
+	}
+	e.Close()
+	e = r.open(t, o)
+	if w := r.superseded(); len(w) != 0 {
+		t.Errorf("warnings at the next open: %q", w)
+	}
+}
+
+func TestRestartKeepsImportFilesCurrent(t *testing.T) {
+	dir := t.TempDir()
+	total := importDay(t, dir)
+	var r warnRig
+	e := r.open(t, FileOptions{Dir: dir, KeepDays: 3})
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	stamp := func(e *Engine) string {
+		t.Helper()
+		e.wmu.Lock()
+		defer e.wmu.Unlock()
+		s, err := e.instancesStamp(e.dest.alias)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := stamp(e)
+	if before == "" {
+		t.Fatal("no _instances stamp")
+	}
+	e.Close()
+	e = r.open(t, FileOptions{Dir: dir, KeepDays: 3, ArchiveCap: 1})
+	defer e.Close()
+	if got := stamp(e); got != before {
+		t.Errorf("stamp %q, want %q (no rebuild)", got, before)
+	}
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.arch.files) != 4 {
+		t.Errorf("archives %v, want the four import files", fileNames(e))
+	}
+	for _, f := range e.arch.files {
+		if f.superseded || !f.imported {
+			t.Errorf("%s: superseded %v, imported %v", filepath.Base(f.path), f.superseded, f.imported)
+		}
+	}
+	if w := r.superseded(); len(w) != 0 {
+		t.Errorf("warnings %q", w)
+	}
+	var n int
+	if err := e.DB().QueryRow("SELECT count(*) FROM all_records").Scan(&n); err != nil || n != total {
+		t.Errorf("rows %d, want %d (%v)", n, total, err)
+	}
+}

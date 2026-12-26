@@ -171,7 +171,7 @@ func noMixed(t *testing.T, st splitState) {
 		if strings.HasSuffix(n, " (superseded)") {
 			continue
 		}
-		if _, _, tag, _, _, _ := parseArchiveName(n); tag == "" {
+		if _, _, tag, _, _, _, _ := parseArchiveName(n); tag == "" {
 			t.Errorf("mixed file %s left", n)
 		}
 	}
@@ -394,7 +394,7 @@ func TestSplitResumesAfterCrash(t *testing.T) {
 	st := readSplit(t, dir)
 	mixed := 0
 	for _, n := range st.names {
-		if _, _, tag, _, _, _ := parseArchiveName(n); tag == "" {
+		if _, _, tag, _, _, _, _ := parseArchiveName(n); tag == "" {
 			mixed++
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,13 +25,14 @@ const archivePrefix = "records-"
 // archiveFile is one published archive: days first..last, its tag (app,
 // test, or "" for a mixed file; legacyProducer for an earlier version's
 // producer file, mixed too), the commit's gen (0 for a legacy name) and the
-// file's size. A superseded file (markSuperseded) is
+// file's size; imported for an import file. A superseded file (markSuperseded) is
 // listed but never read: only expiry and the cap delete it.
 type archiveFile struct {
 	first, last    int
 	tag            string
 	legacyProducer bool
 	gen            int
+	imported       bool
 	path           string
 	bytes          int64
 	superseded     bool
@@ -97,11 +99,11 @@ func listArchives(dir string) ([]archiveFile, error) {
 			os.Remove(filepath.Join(dir, name))
 			continue
 		}
-		first, last, tag, legacyProducer, gen, ok := parseArchiveName(name)
+		first, last, tag, legacyProducer, gen, imported, ok := parseArchiveName(name)
 		if !ok {
 			continue
 		}
-		f := archiveFile{first: first, last: last, tag: tag, legacyProducer: legacyProducer, gen: gen, path: filepath.Join(dir, name)}
+		f := archiveFile{first: first, last: last, tag: tag, legacyProducer: legacyProducer, gen: gen, imported: imported, path: filepath.Join(dir, name)}
 		if fi, err := en.Info(); err == nil {
 			f.bytes = fi.Size()
 		}
@@ -276,9 +278,17 @@ func (e *Engine) archive(today int) error {
 	e.schemaMu.Unlock()
 	var errs []error
 	if p := e.dest; p.file {
+		done := map[int]bool{} // the days exported above the collapse
 		for _, d := range e.closedDays(p, today) {
+			done[d] = true
 			if err := e.archiveDay(p, d); err != nil {
 				e.warnOnce(fmt.Sprintf("loghorn: DuckDB archive of %s failed (%s); its records stay in %s", dayName(d), firstLine(err), FileName))
+				errs = append(errs, err)
+			}
+		}
+		for _, d := range e.collapseDays(today, done) {
+			if err := e.archiveDay(p, d); err != nil {
+				e.warnOnce(fmt.Sprintf("loghorn: DuckDB archive of %s failed (%s); its files stay as they are", dayName(d), firstLine(err)))
 				errs = append(errs, err)
 			}
 		}
@@ -291,7 +301,7 @@ func (e *Engine) archive(today int) error {
 		e.warnOnce("loghorn: DuckDB archive merge failed (the files stay as they are, and the merge is tried again later): " + firstLine(err))
 		errs = append(errs, err)
 	}
-	if err := e.enforceCap(); err != nil {
+	if err := e.enforceCap(today); err != nil {
 		e.warnOnce("loghorn: DuckDB archive cap failed (tried again at the next archive): " + firstLine(err))
 		errs = append(errs, err)
 	}
@@ -321,6 +331,28 @@ func (e *Engine) closedDays(p *part, today int) []int {
 		}
 	}
 	return out
+}
+
+// collapseDays are the closed days (before today) not in done that hold more
+// than one current single-day file of one tag, as a day written by imports
+// alone does: archiveDay makes them one file per tag.
+func (e *Engine) collapseDays(today int, done map[int]bool) []int {
+	type key struct {
+		day int
+		tag string
+	}
+	n := map[key]int{}
+	var days []int
+	for _, f := range e.arch.files {
+		if f.superseded || f.first != f.last || f.first >= today || done[f.first] {
+			continue
+		}
+		k := key{f.first, f.tag}
+		if n[k]++; n[k] == 2 && !slices.Contains(days, f.first) {
+			days = append(days, f.first)
+		}
+	}
+	return days
 }
 
 // archiveDay exports one day of p in one commit: the day's hot rows, with

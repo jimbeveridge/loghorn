@@ -390,7 +390,9 @@ float64 math.
   files exist. A file put back by hand (or left by a lost journal) whose
   rows a later commit holds is superseded (`markSuperseded`, from names
   alone): never read, warned about at open, deleted by expiry or first by
-  the cap; any other file put in by hand is read as current. A merge must
+  the cap. Import files (`.i<gen>`, `importArchiveName`) of one day coexist:
+  none supersedes another, and only `archiveDay` replaces a day's files. The
+  cap spares today's files; any other file put in by hand is read as current. A merge must
   consume every current file of its tag its range overlaps (`mergeGroups`),
   or the names stop telling which files it replaced. Archives are tagged
   (`.app.`: `_test` false, `.test.`: true; `archiveName`), and `commit`
