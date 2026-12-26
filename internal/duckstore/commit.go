@@ -149,6 +149,9 @@ type commitMeta struct {
 	// folder synced: from then on the files may be replaced by later
 	// commits, so recovery finishes the commit without looking for them.
 	Published bool `json:"published,omitempty"`
+	// Import is the scratch file (import-<n>.duckdb) an import's publish
+	// moves to its files (publishImport).
+	Import string `json:"import,omitempty"`
 }
 
 // newFile is one file a commit publishes: its name and the SELECT of the

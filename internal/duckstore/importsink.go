@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,9 @@ type importPart struct {
 	path     string
 	rawBytes int64
 	closed   bool
+	// published: its side tables are in the database file (publishImport
+	// step 3), so it is never published again. Set by the publish.
+	published bool
 }
 
 // ImportSink writes import requests into scratch DuckDB files attached
@@ -49,9 +53,16 @@ type ImportSink struct {
 	pending []*importPart // closed parts not yet published
 	running int           // requests begun (Import) and not Done
 	closed  bool          // closeImports ran: no more requests
-	idle    *time.Timer   // publishes the open part once requests stop (Task 6)
+	idle    *time.Timer   // publishes the open part once requests stop (idlePublish)
 	warned  map[string]bool
+	// publishing: a background publisher (publishPending) runs; pubWG
+	// counts it, for closeImports to wait on.
+	publishing bool
+	pubWG      sync.WaitGroup
 }
+
+// errStopping is what a request gets once the sink is closed.
+var errStopping = errors.New("import: serve is stopping")
 
 // Import gives the engine's import sink, making it on first use, and counts
 // a request begun: the caller calls Done when the request ends. It fails for
@@ -81,7 +92,7 @@ func (e *Engine) Import() (*ImportSink, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.closed {
-		return nil, errors.New("duckdb: imports are closed")
+		return nil, errStopping
 	}
 	k.running++
 	if k.idle != nil {
@@ -90,11 +101,31 @@ func (e *Engine) Import() (*ImportSink, error) {
 	return k, nil
 }
 
-// Done ends a request Import began.
+// Done ends a request Import began. Once none is under way, the open part
+// is published after Engine.importIdle (idlePublish), unless another
+// request begins first.
 func (k *ImportSink) Done() {
 	k.mu.Lock()
+	defer k.mu.Unlock()
 	k.running--
-	k.mu.Unlock()
+	if k.running == 0 && !k.closed {
+		if k.idle != nil {
+			k.idle.Stop()
+		}
+		k.idle = time.AfterFunc(k.e.importIdle, k.idlePublish)
+	}
+}
+
+// idlePublish closes the open part and publishes the pending ones, when no
+// request is under way.
+func (k *ImportSink) idlePublish() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.closed || k.running > 0 {
+		return
+	}
+	k.rotate()
+	k.kick()
 }
 
 // warnf warns msg through the engine's warn, once per first line. Sink
@@ -118,7 +149,7 @@ func (k *ImportSink) Write(recs []record.Record) (refused int, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.closed {
-		return 0, errors.New("duckdb: imports are closed")
+		return 0, errStopping
 	}
 	if len(recs) == 0 {
 		return 0, nil
@@ -182,8 +213,8 @@ func (k *ImportSink) writeLocked(ip *importPart, recs []record.Record, refused *
 	return nil
 }
 
-// rotate closes the open part: it takes no more writes and waits to be
-// published. With mu held.
+// rotate closes the open part: it takes no more writes and is published in
+// the background (kick). With mu held.
 func (k *ImportSink) rotate() {
 	if k.open == nil {
 		return
@@ -191,6 +222,55 @@ func (k *ImportSink) rotate() {
 	k.open.closed = true
 	k.pending = append(k.pending, k.open)
 	k.open = nil
+	k.kick()
+}
+
+// kick starts the background publisher, unless one runs, none is pending or
+// the sink is closed (closeImports then publishes itself). With mu held.
+func (k *ImportSink) kick() {
+	if k.closed || k.publishing || len(k.pending) == 0 {
+		return
+	}
+	k.publishing = true
+	k.pubWG.Add(1)
+	go func() {
+		defer k.pubWG.Done()
+		k.drain()
+		k.mu.Lock()
+		k.publishing = false
+		k.mu.Unlock()
+	}()
+}
+
+// drain publishes the pending parts one at a time, oldest first, taking mu
+// only to pick the next one (never while the publish holds wmu). It stops
+// at a part left pending: a failed publish (warned once) or one put off
+// (publishImport step 0); the next trigger tries it again.
+func (k *ImportSink) drain() {
+	for {
+		k.mu.Lock()
+		if len(k.pending) == 0 {
+			k.mu.Unlock()
+			return
+		}
+		ip := k.pending[0]
+		k.mu.Unlock()
+		err := k.e.publishImport(ip)
+		k.mu.Lock()
+		// A part the stopImportAfter hook stopped is left as a crash leaves
+		// it, for the next open.
+		done := ip.published || errors.Is(err, errStopped)
+		if done {
+			k.pending = slices.DeleteFunc(k.pending, func(x *importPart) bool { return x == ip })
+		}
+		if err != nil && !errors.Is(err, errStopped) {
+			k.warnf(fmt.Sprintf("loghorn: DuckDB: publishing import %s failed (%s); it stays in %s/ and is tried again later", filepath.Base(ip.path), firstLine(err), ImportDir))
+		}
+		k.mu.Unlock()
+		if !done {
+			return
+		}
+	}
 }
 
 // openPart makes and attaches the next scratch file, creates its tables on

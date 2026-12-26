@@ -91,6 +91,9 @@ type Engine struct {
 	stopCommitAfter         int                      // tests: stop a commit after step 1 (first rename), 2 (renames) or 3 (view swap); see commit
 	failReplaceSync         bool                     // tests: the folder sync after commit removes the replaced files fails
 	failImport              bool                     // tests: writes and probes on an import part fail
+	stopImportAfter         int                      // tests: stop a publish at its step k (1-6); see publishImport
+	afterImportExport       func() error             // tests: runs after a publish's export; an error stops it there
+	importIdle              time.Duration            // how long the sink waits with no request before publishing (defaultImportIdle)
 	warned                  map[string]bool          // warnings already given
 	ix                      *indexer                 // assigns records to _instances rows
 
@@ -197,7 +200,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 		warn = func(string) {}
 	}
 	e := &Engine{connector: c, db: db, wc: wc, in: in, parser: adapter.New(in), warn: warn,
-		warned: map[string]bool{}}
+		warned: map[string]bool{}, importIdle: defaultImportIdle}
 	e.cond = sync.NewCond(&e.mu)
 	e.ix = newIndexer(
 		func(k pidKey) (pidSession, bool) { return e.loadSessionOn(e.wc, e.warnOnce, k) },
@@ -420,9 +423,10 @@ func (e *Engine) writer() {
 	}
 }
 
-// Close writes what is queued, stops the writer and closes DuckDB, after
-// checkpointing the database file.
+// Close publishes the import parts (closeImports), writes what is queued,
+// stops the writer and closes DuckDB, after checkpointing the database file.
 func (e *Engine) Close() error {
+	e.closeImports()
 	return e.close(e.closeFiles)
 }
 
