@@ -97,6 +97,9 @@ func (e *Engine) probe(c *sql.Conn, p *part) error {
 	if p.file && e.failWrites {
 		return errors.New("write refused (test)")
 	}
+	if p.imported && e.failImport {
+		return errors.New("import write refused (test)")
+	}
 	if err := execOn(c, "BEGIN TRANSACTION"); err != nil {
 		return err
 	}
@@ -115,6 +118,9 @@ func (e *Engine) writeTx(c *sql.Conn, ix *indexer, p *part, recs []record.Record
 	b, commit := ix.assign(recs)
 	if p.file && e.failWrites {
 		return errors.New("write refused (test)")
+	}
+	if p.imported && e.failImport {
+		return errors.New("import write refused (test)")
 	}
 	if e.rejectRow != nil {
 		for _, r := range recs {

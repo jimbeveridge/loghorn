@@ -90,8 +90,15 @@ type Engine struct {
 	noHotFilter             bool                     // tests: archives are read without leaving out the hot ids (archiveSelects)
 	stopCommitAfter         int                      // tests: stop a commit after step 1 (first rename), 2 (renames) or 3 (view swap); see commit
 	failReplaceSync         bool                     // tests: the folder sync after commit removes the replaced files fails
+	failImport              bool                     // tests: writes and probes on an import part fail
 	warned                  map[string]bool          // warnings already given
 	ix                      *indexer                 // assigns records to _instances rows
+
+	// impMu guards imp and impNext. It comes after the sink's mutex and
+	// before wmu in the lock order.
+	impMu   sync.Mutex
+	imp     *ImportSink // made by the first Import
+	impNext int         // the least scratch number not yet given out (nextImportN)
 
 	// modelMu guards the table model's views: WithModel replaces them
 	// holding it, and queries over them hold it for reading. model is the
@@ -442,6 +449,12 @@ func (e *Engine) close(before func() error) error {
 }
 
 func (e *Engine) closeDB() error {
+	e.impMu.Lock()
+	k := e.imp
+	e.impMu.Unlock()
+	if k != nil {
+		k.closeConn()
+	}
 	e.wc.Close()
 	err := e.db.Close()
 	if cerr := e.connector.Close(); err == nil {

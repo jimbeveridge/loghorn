@@ -185,7 +185,7 @@ func (e *Engine) oldInstances(catalog string) (bool, error) {
 	return n == 0, err
 }
 
-// closeFiles checkpoints the database file at Close, so the next open
+// closeFiles checkpoints the database file and the import parts at Close, so the next open
 // needn't replay its write-ahead log, and reports the records this run
 // skipped (a full queue, DuckDB failing): they are lost.
 func (e *Engine) closeFiles() error {
@@ -200,7 +200,7 @@ func (e *Engine) closeFiles() error {
 		e.warn(fmt.Sprintf("loghorn: DuckDB skipped %d records this run; they are lost", skipped))
 	}
 	for _, p := range e.parts {
-		if p.file {
+		if p.file || p.imported {
 			errs = append(errs, e.exec("CHECKPOINT "+ident(p.alias)))
 		}
 	}

@@ -202,11 +202,14 @@ func (e *Engine) archiveSelects(tag string) []string {
 	return out
 }
 
-// hotIDs selects the ids in the tables (file and memory).
+// hotIDs selects the ids in the tables (file and memory). An import part's
+// ids are not hot: no archive holds them until the part is published.
 func (e *Engine) hotIDs() string {
-	q := make([]string, len(e.parts))
-	for i, p := range e.parts {
-		q[i] = "SELECT _id FROM " + p.ref()
+	var q []string
+	for _, p := range e.parts {
+		if !p.imported {
+			q = append(q, "SELECT _id FROM "+p.ref())
+		}
 	}
 	return strings.Join(q, " UNION ALL ")
 }
