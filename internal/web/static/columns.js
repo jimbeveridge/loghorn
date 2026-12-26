@@ -59,6 +59,13 @@ export function unhide(hide, path) {
   return (hide || []).filter((p) => p !== path);
 }
 
+// appLabel names the header's selected app in a sentence, so that an empty
+// result shows a query in the wrong app. "*" is All; "" (none chosen yet) has
+// no name: the server reads it as the app "default", not as All.
+export function appLabel(app) {
+  return app === "*" ? "All apps" : app;
+}
+
 // liveFrom maps a retired From to what it now reads as (mirrors app.js).
 function liveFrom(from) {
   return from === "this-run" ? "all" : from;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, stateKey, legacyStateKey, storedState, DEFAULT_FAV, exactRange, linkWithRange } from "../static/columns.js";
+import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, stateKey, legacyStateKey, storedState, DEFAULT_FAV, exactRange, linkWithRange } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -24,6 +24,12 @@ test("fillOn: unset with pins is off", () => assert.equal(fillOn({ columns: ["a"
 test("fillOn: explicit wins", () => {
   assert.equal(fillOn({ columns: ["a"], fill: true }), true);
   assert.equal(fillOn({ columns: [], fill: false }), false);
+});
+
+test("appLabel names the selected app", () => {
+  assert.equal(appLabel("loghorn"), "loghorn");
+  assert.equal(appLabel("*"), "All apps");
+  assert.equal(appLabel(""), "");
 });
 
 test("stableAdaptive keeps shown order, appends new", () => {

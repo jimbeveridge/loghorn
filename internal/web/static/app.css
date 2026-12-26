@@ -171,6 +171,8 @@ button:hover { border-color: var(--accent); }
 .fb-how[open] { flex-basis: 100%; order: 3; }
 .fb-hide { margin-left: auto; font-size: 12px; }
 .empty { color: var(--fg); font-weight: bold; padding: 24px 0; }
+/* Only the app name is bold in the empty result's note, when it has one. */
+#no-records:has(strong) { font-weight: normal; }
 main { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12.5px; }
 th { position: relative; text-align: left; vertical-align: bottom; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); padding: 6px 10px 4px 0; font-family: system-ui, sans-serif; }

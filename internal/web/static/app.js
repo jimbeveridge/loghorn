@@ -7,7 +7,7 @@ import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceURLParams } from "./trace.js";
 import { MAX_IDS, aggToFilters, badPrefix, legacyView, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
+import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { dropLegacyFocus, testsFromParams } from "./envs.js";
 import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, hideBranchBanner, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
@@ -1628,8 +1628,8 @@ async function modeChanged() {
 
 // syncNoRecords shows, when a result is empty, a note: when the focus has
 // no records at all (result.streamTotal 0), what it looks at (emptyText);
-// else one way out: clear the search when there is one, else switch to the
-// other mode.
+// else the selected app, in bold, and one way out: clear the
+// search when there is one, else switch to the other mode.
 function syncNoRecords(empty, result) {
   const note = $("no-records");
   note.hidden = !empty;
@@ -1638,19 +1638,21 @@ function syncNoRecords(empty, result) {
     note.replaceChildren(emptyText());
     return;
   }
+  const label = appLabel(state.app);
+  const found = ["No records found", ...(label ? [" in ", el("strong", "", label)] : []), "."];
   const link = el("button", "link inline-link");
   link.type = "button";
   if (state.search) {
     link.textContent = "Clear the search";
     link.title = "search: " + state.search;
     link.addEventListener("click", clearSearch);
-    note.replaceChildren("No records found. ", link, "?");
+    note.replaceChildren(...found, " ", link, "?");
     return;
   }
   const other = state.source === "otel" ? "log" : "otel";
   link.textContent = other === "log" ? "Logs" : "Spans";
   link.addEventListener("click", () => setMode(other));
-  note.replaceChildren("No records found. Switch to ", link, "?");
+  note.replaceChildren(...found, " Switch to ", link, "?");
 }
 
 // clearSearch empties the search box and runs the query without it.
