@@ -198,8 +198,9 @@ seen" read was found in Go or the web UI's JavaScript.
 ### Order of a multi-run import
 
 The last run stored becomes "latest", so an import of several runs must
-store them **oldest to newest** (the user's requirement). One job's records
-already arrive in time order.
+store them **oldest to newest** (the user's requirement). Within one
+request ids follow the order the lines arrive in, which for artifact files
+(#45) need not be time order; only the order across runs matters here.
 
 Today `storeSince` (`cmd_import_store_gh.go:118`) goes **newest first**, on
 purpose: `-gh-max-mb` and GitHub's rate limit can end a window early, and
@@ -238,12 +239,17 @@ and created with the same three tables as the file part (records, `_fields`,
 - It is in `e.parts` while open, with a new **`imported`** flag, so every
   view reads its rows at once (fact 5): `import`'s dedup query and the web
   view see a job as soon as its request is answered, as with hot rows
-  today. Every other loop over `e.parts` skips imported parts:
+  today. Of the other loops over `e.parts`, these skip imported parts:
   `hotIDs`/`hotDays` (its ids are never in a listed file while it is open,
   so they need no anti-join and don't make a day hot), `applyFill` (it
   must never UPDATE the scratch file over `wc`), and `expireTallies`.
+  These include them: `MaxSpanDuration` (`spanbound.go:23`; leaving them
+  out could make the aggregate's time bound too narrow) and `closeFiles`
+  (`files.go:202`), which checkpoints them too, after the graceful stop's
+  publish, so a part left unpublished is whole on disk for the next open.
   `dropInstances` already skips parts that aren't file-and-writable;
-  `closedDays` and `relabelHot` use `e.dest` only.
+  `closedDays` and `relabelHot` use `e.dest` only. The builder lists every
+  loop over `e.parts` on the branch's base and places each one.
 - Readers see a batch either in its import part or in its published files,
   never both and never neither: the swap happens in one `rebuildViews`
   under `schemaMu`.
@@ -271,6 +277,19 @@ creating its part when none is open. It has its **own connection**
   open import parts. Its caches cover only the import's processes.
 - **`ImportSink.Flush()`** writes the buffer and returns once committed;
   `handleImport` calls it before answering, in place of `Store.Flush`.
+- **Write failures stay inside the import.** `writeRows`' fallback (since
+  `9c8c4fb`: a refused record is tried in `e.mem`, and `fileFailed` moves
+  the whole session to memory; `probe` runs on `wc`) is never used for a
+  scratch part. The sink's rule: a batch the scratch part refuses is
+  retried one record at a time on the sink's connection; a record refused
+  alone is skipped and counted in the request's result, and the request
+  fails if a probe of the scratch part fails too (the file, not a record,
+  is at fault). Neither case calls `fileFailed` or touches `e.dest`. A
+  failed request's rows stay out of the part (each write is one
+  transaction), so importing again stores those jobs.
+- **The sink takes `record.Record`s**, whoever made them: the recorder's
+  lines today, and already-normalized records (OTLP logs and spans from
+  artifacts, #45) through the same `ImportSink.Add`.
 - **Time state.** A record with no time takes `received` (serve passes
   `Now()`), else the sink's previous time, as `Store.add` does, but from the
   sink's own `last`, never the store's: shared, a `-gh-since` import would
@@ -287,27 +306,42 @@ creating its part when none is open. It has its **own connection**
 
 ### Publishing a batch
 
-**When:** at the end of an import request when the open part's `_raw`
-bytes reach **`importBatchBytes` = 256 MiB**; otherwise **30 s** after the
+**When:** as soon as the open part's `_raw` bytes reach
+**`importBatchBytes` = 256 MiB**, checked after every buffer the sink
+writes, not only at the end of a request: the part closes to appends and
+publishes in the background, and the request goes on in the next part (an
+artifact can make one request larger than a batch). A part is therefore at
+most `importBatchBytes` plus one buffer. Otherwise **30 s** after the
 last import request ended with none running; and at a graceful serve stop.
 So a 212 MB build makes about one file, and a 20-build day about 20 until
 midnight collapses them (fact 7).
 
-**`Engine.PublishImport(part)`** (new). Steps 1–3 run on the sink's
-connection, off the writer; only step 4 takes `wmu` and `schemaMu`.
+**`Engine.PublishImport(part)`** (new). Step 1, the slow one, runs on the
+sink's connection, off the writer; steps 2–3 take `wmu` and `schemaMu` and
+are short (renames, a sync, a small upsert).
 
+0. **If the file part has failed** (`e.failed`: live records have moved to
+   memory), don't publish: warn once, keep the part attached (its rows stay
+   readable this run), and leave the scratch file for the next open's
+   recovery.
 1. Close the part to appends. For each (arrival day, tag) with rows, export
-   `records-<day>.<tag>.g<gen>.parquet.tmp` from the part (`exportParquet`,
-   refactored to take a connection), and check the files against the part's
-   rows (`writeCommit`'s checks, same refactor).
-2. Write the journal: `commitMeta` gains **`Import string`**, the scratch
-   file's name. Rename the files, sync, mark the journal `Published`
-   (as `commit` does).
-3. Nothing to replace: earlier files of the day stay (see "A day's
-   import files" below). The gen comes from `nextGen` under a new small
-   `genMu` that the writer's commits take too, so a publish and a midnight
-   `archiveDay` never share or reorder gens.
-4. Under `wmu` and `schemaMu`, in **one DuckDB transaction on `wc`**:
+   a gen-less `import-<n>.<day>.<tag>.parquet.tmp` from the part
+   (`exportParquet`, refactored to take a connection), and check the files
+   against the part's rows (`writeCommit`'s checks, same refactor).
+2. Under `wmu` and `schemaMu`, **take the gen** from `nextGen` (writer
+   state, as for every commit), write the journal (`commitMeta` gains
+   **`Import string`**, the scratch file's name), rename the files to
+   `records-<day>.<tag>.i<gen>.parquet`, sync, and mark the journal
+   `Published` (as `commit` does). Nothing is replaced: earlier files of
+   the day stay (see "A day's import files" below). Taking the gen here, not
+   before the export, is what keeps a publish from being lost at midnight:
+   `Archive` holds `wmu` from start to end (`archive.go:243`), so an
+   `archiveDay(D)` or a merge either finishes before this step (and the
+   import file's higher gen is not superseded by it) or starts after it,
+   with the import file already in its listing. Test: `archiveDay` of the
+   batch's day commits between steps 1 and 2; after a reopen the import's
+   rows are read exactly once.
+3. Still under both locks, in **one DuckDB transaction on `wc`**:
    upsert the part's `_fields` into the file part's `_fields` and its
    `_instances` into the file part's `_instances` (the same `ON CONFLICT`
    rules as fact 4, as `INSERT … SELECT` from the attached part), and insert
@@ -317,12 +351,12 @@ connection, off the writer; only step 4 takes `wmu` and `schemaMu`.
    becomes `tests[k] = true`, and cached pid sessions for pids the part
    touched are dropped (the loaders re-read them), restoring fact 3's
    assumption.
-5. Detach and delete the scratch file, delete the journal, then delete the
+4. Detach and delete the scratch file, delete the journal, then delete the
    `_meta` marker.
 
 **Recovery at open**, extending `recoverCommits`, and run **before**
 `noteSuperseded` and `EnsureInstances` (a rebuild of `_instances` from the
-listed files before step 4 would count the side rows twice):
+listed files before step 3 would count the side rows twice):
 
 - A journal with `Import` whose files aren't all present and that isn't
   marked `Published`: undone as today (its files deleted); the scratch file
@@ -331,8 +365,10 @@ listed files before step 4 would count the side rows twice):
   (Today's rule for an ordinary journal, "all files present means complete,
   delete the journal", would here leave a scratch file with no journal,
   published a second time.) Then: no `import-applied:<gen>` marker → step
-  4 from the still-present scratch file, then step 5; marker present →
-  step 5 only.
+  3 from the still-present scratch file, then step 4; marker present →
+  step 4 only.
+- A gen-less `import-*.parquet.tmp` with no journal: a crash in step 1;
+  deleted (its scratch file is re-published).
 - A scratch file with no journal: an unpublished batch; re-attached as an
   import part and published at the next trigger.
 
@@ -372,7 +408,8 @@ forbids today.
 - Expiry, the cap and the merge still run only from `archive()`, never
   from a publish. The archive can be over its cap until the next midnight
   by a day's imports (~280 MB on a 20-build day). Open scratch files are
-  outside the cap; their size is bounded by `importBatchBytes`.
+  outside the cap; each is bounded by `importBatchBytes` plus one buffer
+  (see "When" above).
 - `-temp` imports.
 
 ### Read cost of today's files (measure, then decide)
@@ -409,11 +446,11 @@ its Parquet statistics); under it, the measurement is recorded.
 - A query issued right after an import request's 200 sees its rows, and
   again after its batch is published.
 - A crash at each step of `PublishImport` (the `stopCommitAfter` hooks,
-  plus new ones around step 4 and step 5) leaves, after the next open, every
+  plus new ones around steps 2, 3 and 4) leaves, after the next open, every
   row exactly once and tallies and `_instances` counted once.
 - After the day is archived, that day has one `.test.` file.
-- Decisions recorded in `docs/DECISIONS.md` after the import command's
-  D-043..D-048: waiting producers reserve queue room outside `s.mu`;
+- Decisions recorded in `docs/DECISIONS.md` from D-058 (D-057 is the
+  last on `main`): waiting producers reserve queue room outside `s.mu`;
   imports publish from scratch files, numbering from blocks of the live
   counter so ids follow arrival.
 - After an import, the web view's default focus is the import's newest run,
@@ -450,9 +487,17 @@ its Parquet statistics); under it, the measurement is recorded.
    without hot rows.
 9. Recovery re-attaches scratch files before today's counter is seeded.
 10. Import parts are flagged and skipped by `hotIDs`/`hotDays`,
-    `applyFill` and `expireTallies`.
+    `applyFill` and `expireTallies`; `MaxSpanDuration` and `closeFiles`
+    include them.
 11. Import recovery treats "all files present" as published and runs
     before `_instances` can be rebuilt.
+12. A publish takes its gen under `wmu`, after the export, so a midnight
+    archive or merge can't supersede it (found by the #45 session).
+13. A scratch-part write failure skips the bad record or fails the
+    request, never moves live records to memory; no publish while the file
+    part has failed.
+14. The batch size is checked after every buffer, not only at the end of a
+    request.
 
 ## Left to the builder
 
