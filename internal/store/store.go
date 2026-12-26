@@ -149,11 +149,24 @@ func (s *Store) AddWait(r record.Record, received time.Time) {
 const liveDay = -1
 
 // add is Add with the id's day given; wait makes it wait for room in the
-// writer's queue rather than skip (input that must not be lost: replays, the text upgrade).
+// writer's queue rather than skip (input that must not be lost: replays, the
+// text upgrade). The wait is a reservation taken before s.mu: waiting under
+// s.mu would hold up every live Add (D-058). Ids and SetTime fills still
+// reach the writer in order, because both are queued under s.mu.
 func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 	put := s.e.Add
 	if wait {
-		put = s.e.AddWait
+		s.e.Reserve()
+		used := false
+		defer func() {
+			if !used {
+				s.e.Unreserve()
+			}
+		}()
+		put = func(r record.Record) {
+			used = true
+			s.e.AddReserved(r)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -139,7 +139,10 @@
 - Input that is deleted once recorded (the incoming spool) must go through
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
-  lost. A memory-fallback serve adopts nothing.
+  lost. `AddWait` waits for its queue slot (`Engine.Reserve`, up to half the
+  queue) before it takes `s.mu`, so it never holds up a live `Add`; never
+  wait for engine room under `s.mu` (D-058). A memory-fallback serve adopts
+  nothing.
 - `internal/collect` stays free of DuckDB, `wrap` and `recorder`
   (`cmd/loghorn-ci` builds without cgo). A failed write answers a status SDKs
   don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC

@@ -64,6 +64,7 @@ type Engine struct {
 	mu        sync.Mutex
 	cond      *sync.Cond
 	queue     []item
+	reserved  int    // queue slots held by Reserve, not yet filled
 	added     uint64 // records accepted by Add (queued or skipped)
 	committed uint64 // records written or given up on
 	closing   bool
@@ -246,20 +247,12 @@ func (e *Engine) Version() uint64 { return e.version.Load() }
 
 // Add queues r for writing; r.Seq is its _id. It never blocks on DuckDB:
 // past the queue bound the record is skipped, and so lost, and counted (see
-// closeFiles).
-func (e *Engine) Add(r record.Record) { e.add(r, false) }
-
-// AddWait is Add for input that must not be lost (replays, the one-time
-// import of old text logs): when the queue is full it waits for room instead
-// of skipping.
-func (e *Engine) AddWait(r record.Record) { e.add(r, true) }
-
-func (e *Engine) add(r record.Record, wait bool) {
+// closeFiles). Input that must not be lost reserves its slot first
+// (Reserve, then AddReserved); Store.AddWait does that before taking s.mu,
+// so its wait never holds up a live Add.
+func (e *Engine) Add(r record.Record) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for wait && len(e.queue) >= e.maxQueue && !e.closing {
-		e.cond.Wait()
-	}
 	e.added++
 	if e.closing {
 		e.committed++
@@ -276,6 +269,56 @@ func (e *Engine) add(r record.Record, wait bool) {
 	}
 	e.queue = append(e.queue, item{r: r})
 	e.cond.Broadcast()
+}
+
+// Reserve waits for room in the writer's queue and holds one slot for a
+// later AddReserved (or Unreserve). Reservations stop at half the queue, so
+// a waiting producer always leaves the other half to Add (D-058). It
+// returns at once once the engine is closing.
+func (e *Engine) Reserve() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for len(e.queue)+e.reserved >= max(1, e.maxQueue/2) && !e.closing {
+		e.cond.Wait()
+	}
+	e.reserved++
+}
+
+// AddReserved queues r in a slot Reserve held. It never skips: the slot
+// was counted against the queue bound when it was reserved.
+func (e *Engine) AddReserved(r record.Record) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reserved--
+	e.added++
+	if e.closing {
+		e.committed++
+		return
+	}
+	e.queue = append(e.queue, item{r: r})
+	e.cond.Broadcast()
+}
+
+// Unreserve gives back a slot Reserve held without queueing anything.
+func (e *Engine) Unreserve() {
+	e.mu.Lock()
+	e.reserved--
+	e.cond.Broadcast()
+	e.mu.Unlock()
+}
+
+// PauseWriter holds the writer before its next batch until resume is
+// called (for tests, like SetMaxQueue).
+func (e *Engine) PauseWriter() (resume func()) {
+	e.wmu.Lock()
+	return e.wmu.Unlock
+}
+
+// Queued is the number of items in the writer's queue (for tests).
+func (e *Engine) Queued() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.queue)
 }
 
 // SetMaxQueue changes the queue bound (for tests and tuning).
@@ -339,7 +382,7 @@ func (e *Engine) writer() {
 		if len(e.queue) == 0 {
 			e.queue = nil
 		}
-		e.cond.Broadcast() // room for AddWait
+		e.cond.Broadcast() // room for Reserve
 		e.mu.Unlock()
 
 		e.wmu.Lock()

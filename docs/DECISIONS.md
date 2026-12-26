@@ -972,6 +972,25 @@ or has not yet answered.
 
 ---
 
+## D-058 Waiting producers reserve queue room before s.mu
+
+- **Date:** 2026-12-25
+- **Decision:** `Store.AddWait` (spool adoption, replays, the text upgrade,
+  imports until they build Parquet themselves) reserves a slot in the
+  writer's queue (`Engine.Reserve`) before it takes `s.mu`, and reservations
+  stop at half the queue. Live `Add` still skips only at the full queue.
+- **Why:** Waiting for room under `s.mu` blocked every live `Store.Add`
+  behind it, and an SDK whose OTLP request timed out dropped its batch. The
+  ordering rule is kept: records reach the writer in id order and in order
+  with `SetTime`, because both are still queued under `s.mu`.
+- **Alternatives:** relaxing the order, by numbering records outside `s.mu`.
+  Rejected: a record for a day the writer has already closed would go to
+  memory only.
+- **Would reopen it:** live records skipped while a waiting producer runs
+  (the half it leaves too small), or a producer that must not wait at all.
+
+---
+
 ## Open questions
 
 - **O-1 Scope split** — *Resolved 2026-11-23 by D-010 (one design).* Asked

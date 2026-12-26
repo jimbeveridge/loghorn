@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -682,5 +683,84 @@ func TestRelationReadsLogSpanKindFromAttributes(t *testing.T) {
 	vals, bad := g.relation(record.SourceLog, "*", schema.Field{Path: "span.kind", Type: schema.TString})
 	if len(vals) != 1 || vals[0] != "client" || bad[0] {
 		t.Errorf("log span.kind: %v %v", vals, bad)
+	}
+}
+
+// waitFor polls cond every millisecond for up to d.
+func waitFor(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestReserveLeavesLiveHalf: producers that reserve their slots stop at
+// half the queue, so live Adds still fit in the other half and skip only at
+// the full queue (D-058).
+func TestReserveLeavesLiveHalf(t *testing.T) {
+	g := newRig(t)
+	e := g.e
+	e.SetMaxQueue(10)
+	resume := e.PauseWriter()
+	paused := true
+	defer func() {
+		if paused {
+			resume()
+		}
+	}()
+	var mu sync.Mutex
+	seq := 0
+	next := func() record.Record {
+		mu.Lock()
+		defer mu.Unlock()
+		seq++
+		return withSeq(logRec(t, "s", "api", ""), seq)
+	}
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				r := next()
+				e.Reserve()
+				e.AddReserved(r)
+			}
+		}()
+	}
+	// The writer may have taken one batch before it paused; then the
+	// reservations fill half the queue.
+	waitFor(t, 5*time.Second, "half the queue reserved", func() bool { return e.Queued() == 5 })
+	for i := range 5 {
+		done := make(chan struct{})
+		go func() { e.Add(next()); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("live Add %d blocked", i)
+		}
+	}
+	if n := e.Queued(); n != 10 {
+		t.Fatalf("queued %d, want 10", n)
+	}
+	e.Add(next())
+	e.mu.Lock()
+	skipped := e.skipped
+	e.mu.Unlock()
+	if skipped != 1 {
+		t.Fatalf("skipped %d, want 1", skipped)
+	}
+	paused = false
+	resume()
+	wg.Wait()
+	if !e.Sync(time.Minute) {
+		t.Fatal("sync timed out")
+	}
+	if n := g.one(`SELECT count(*) FROM memory.main.records`); n != int64(150+5) {
+		t.Fatalf("stored %v, want %d", n, 150+5)
 	}
 }
