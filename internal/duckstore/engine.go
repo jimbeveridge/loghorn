@@ -229,6 +229,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 func (e *Engine) start() {
 	e.wdone = make(chan struct{})
 	go e.writer()
+	e.armPending()
 }
 
 // ReadLock keeps the views' tables in place while a query runs; call the

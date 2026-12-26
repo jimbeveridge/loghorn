@@ -71,7 +71,15 @@ func openFileEngine(in config.Input, warn func(string), o FileOptions) (*Engine,
 		e.closeDB()
 		return nil, err
 	}
+	if err := e.attachImports(); err != nil {
+		e.closeDB()
+		return nil, err
+	}
 	if err := e.loadArchives(); err != nil {
+		e.closeDB()
+		return nil, err
+	}
+	if err := e.pendImports(); err != nil {
 		e.closeDB()
 		return nil, err
 	}

@@ -66,14 +66,18 @@ func (e *Engine) keepDays() int {
 }
 
 // loadArchives lists the archives in the files' directory, finishing or
-// undoing any commit a crash interrupted, and notes the superseded ones
+// undoing any commit a crash interrupted (import publishes too, after
+// attachImports: recoverImports), and notes the superseded ones
 // (noteSuperseded).
 func (e *Engine) loadArchives() error {
-	files, err := listArchives(e.archiveDir())
+	files, imports, err := listArchives(e.archiveDir())
 	if err != nil {
 		return err
 	}
 	e.arch.files = files
+	if err := e.recoverImports(imports); err != nil {
+		return err
+	}
 	if err := e.noteSuperseded(); err != nil {
 		e.warnOnce("loghorn: DuckDB: " + firstLine(err))
 	}
@@ -83,14 +87,16 @@ func (e *Engine) loadArchives() error {
 // listArchives lists the archives in dir, oldest first. Writer side: it
 // removes exports a crash left unfinished and finishes or undoes
 // interrupted commits (recoverCommits), then marks the superseded archives
-// (markSuperseded). A missing dir has none.
-func listArchives(dir string) ([]archiveFile, error) {
+// (markSuperseded). It returns the journals of interrupted import publishes,
+// which it leaves alone: their files, if present, are listed. A missing dir
+// has none.
+func listArchives(dir string) ([]archiveFile, []commitMeta, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var files []archiveFile
 	for _, en := range entries {
@@ -109,13 +115,13 @@ func listArchives(dir string) ([]archiveFile, error) {
 		}
 		files = append(files, f)
 	}
-	files, err = recoverCommits(dir, files)
+	files, imports, err := recoverCommits(dir, files)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files = sortArchives(files)
 	markSuperseded(files)
-	return files, nil
+	return files, imports, nil
 }
 
 // sortArchives orders archives oldest first: by first day, last day, gen.

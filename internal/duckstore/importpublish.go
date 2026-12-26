@@ -305,6 +305,96 @@ func (e *Engine) finishImport(gen int, scratch string) error {
 	return e.exec("DELETE FROM "+ident(fileAlias)+".main."+MetaTable+" WHERE key = ?", importAppliedKey+strconv.Itoa(gen))
 }
 
+// recoverImports finishes or undoes, at open, the import publishes a crash
+// interrupted, given their journals (listArchives) and the scratch parts
+// attachImports re-attached. It runs after the archives are listed and
+// before the superseded ones are noted, so before EnsureInstances rebuilds
+// _instances from the records: a publish's tallies are in the database file
+// before any rebuild reads its files. Nothing else runs yet, so it takes no
+// lock. For each journal:
+//
+//   - Every file present, or the journal marked published: the batch is
+//     published. Without its import-applied marker the side tables are added
+//     from the scratch part (which must be attached), then the publish is
+//     finished (step 4); with the marker, it is only finished (the scratch
+//     file may be gone).
+//   - Otherwise it is undone: its files are removed and the journal goes. The
+//     scratch part stays attached and is published again later.
+//
+// Then a marker left with no journal (step 4 stopped before deleting it) is
+// deleted.
+func (e *Engine) recoverImports(js []commitMeta) error {
+	meta := ident(fileAlias) + ".main." + MetaTable
+	if err := e.exec(metaDDL(fileAlias)); err != nil {
+		return err
+	}
+	dir := e.archiveDir()
+	for _, j := range js {
+		jpath := filepath.Join(dir, journalName(j.Gen))
+		published := j.Published
+		if !published {
+			present := map[string]bool{}
+			for _, f := range e.arch.files {
+				present[filepath.Base(f.path)] = true
+			}
+			published = true
+			for _, f := range j.Files {
+				published = published && present[f]
+			}
+		}
+		if !published {
+			gone := map[string]bool{}
+			for _, f := range j.Files {
+				p := filepath.Join(dir, f)
+				if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("import recovery: %w", err)
+				}
+				gone[p] = true
+			}
+			e.arch.files = slices.DeleteFunc(e.arch.files, func(f archiveFile) bool { return gone[f.path] })
+			if err := syncFile(dir); err != nil {
+				return err
+			}
+			if err := os.Remove(jpath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := syncFile(dir); err != nil {
+				return err
+			}
+			continue
+		}
+		var applied int
+		if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM "+meta+" WHERE key = ?", importAppliedKey+strconv.Itoa(j.Gen)).Scan(&applied); err != nil {
+			return err
+		}
+		alias := ""
+		if n, ok := importN(j.Import); ok {
+			alias = "import_" + strconv.Itoa(n)
+		}
+		i := slices.IndexFunc(e.parts, func(p *part) bool { return p.imported && p.alias == alias })
+		if applied == 0 {
+			if i < 0 {
+				return fmt.Errorf("import recovery: %s: published import %s has no scratch file to add its tallies from", jpath, j.Import)
+			}
+			if err := e.applyImport(e.parts[i], j.Gen); err != nil {
+				return fmt.Errorf("import recovery: %s: %w", j.Import, err)
+			}
+		}
+		if i >= 0 {
+			e.parts = slices.Delete(e.parts, i, i+1)
+		}
+		if err := e.finishImport(j.Gen, filepath.Join(e.files.Dir, ImportDir, j.Import)); err != nil {
+			return fmt.Errorf("import recovery: %s: %w", j.Import, err)
+		}
+	}
+	// No import journal is left: a marker still there lost its journal.
+	if err := e.exec("DELETE FROM " + meta + " WHERE starts_with(key, '" + importAppliedKey + "')"); err != nil {
+		return err
+	}
+	markSuperseded(e.arch.files)
+	return nil
+}
+
 // closeImports publishes the import parts at Close, before the writer
 // stops: the sink takes no more requests, the background publisher
 // finishes, and the open part and every pending one are published. A part

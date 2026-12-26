@@ -483,7 +483,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	// two are the same. A day still in the table as well (a crash between
 	// publishing its archive and deleting its rows) is counted once, as
 	// archiveSelects reads it.
-	archives, err := listArchives(filepath.Join(filepath.Dir(f.path), ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(filepath.Dir(f.path), ArchiveDir))
 	if err != nil {
 		return err
 	}

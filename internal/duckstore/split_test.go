@@ -102,7 +102,7 @@ type splitState struct {
 
 func readSplit(t *testing.T, dir string) splitState {
 	t.Helper()
-	files, err := listArchives(filepath.Join(dir, ArchiveDir))
+	files, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}

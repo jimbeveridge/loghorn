@@ -72,23 +72,11 @@ func (e *Engine) Import() (*ImportSink, error) {
 		return nil, errors.New("duckdb: an import needs the database file")
 	}
 	e.impMu.Lock()
-	k := e.imp
-	if k == nil {
-		c, err := e.db.Conn(bg)
-		if err != nil {
-			e.impMu.Unlock()
-			return nil, fmt.Errorf("duckdb: %w", err)
-		}
-		k = &ImportSink{e: e, c: c, warned: map[string]bool{}}
-		k.ix = newIndexer(
-			func(pk pidKey) (pidSession, bool) { return e.loadSessionOn(k.c, k.warnf, pk) },
-			func(pk procKey) bool { return e.loadTestOn(k.c, k.warnf, pk) })
-		e.wmu.Lock()
-		k.ix.runAttrs = e.ix.runAttrs
-		e.wmu.Unlock()
-		e.imp = k
-	}
+	k, err := e.sinkLocked()
 	e.impMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.closed {
@@ -100,6 +88,116 @@ func (e *Engine) Import() (*ImportSink, error) {
 	}
 	return k, nil
 }
+
+// sinkLocked gives the engine's import sink, making it if there is none.
+// With impMu held.
+func (e *Engine) sinkLocked() (*ImportSink, error) {
+	if e.imp != nil {
+		return e.imp, nil
+	}
+	c, err := e.db.Conn(bg)
+	if err != nil {
+		return nil, fmt.Errorf("duckdb: %w", err)
+	}
+	k := &ImportSink{e: e, c: c, warned: map[string]bool{}}
+	k.ix = newIndexer(
+		func(pk pidKey) (pidSession, bool) { return e.loadSessionOn(k.c, k.warnf, pk) },
+		func(pk procKey) bool { return e.loadTestOn(k.c, k.warnf, pk) })
+	e.wmu.Lock()
+	k.ix.runAttrs = e.ix.runAttrs
+	e.wmu.Unlock()
+	e.imp = k
+	return k, nil
+}
+
+// attachImports attaches, at open, the scratch files an earlier run left in
+// ImportDir (import-<n>.duckdb, in n order) as imported parts, so their rows
+// are read (and seed MaxSeq) at once, and gives out scratch numbers above
+// theirs. A file a crash left half made gets its missing tables. A file that
+// can't be attached fails the open: its rows' ids would otherwise be given
+// out again.
+func (e *Engine) attachImports() error {
+	dir := filepath.Join(e.files.Dir, ImportDir)
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
+	var ns []int
+	for _, de := range ents {
+		if n, ok := importN(de.Name()); ok && de.Name() == scratchName(n) {
+			ns = append(ns, n)
+		}
+	}
+	slices.Sort(ns)
+	for _, n := range ns {
+		path := filepath.Join(dir, scratchName(n))
+		p := &part{alias: "import_" + strconv.Itoa(n), imported: true}
+		if err := e.exec("ATTACH " + lit(path) + " AS " + ident(p.alias)); err != nil {
+			return fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
+		}
+		for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())} {
+			if err := e.exec(ddl); err != nil {
+				return fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
+			}
+		}
+		e.parts = append(e.parts, p)
+		e.impMu.Lock()
+		e.impNext = max(e.impNext, n+1)
+		e.impMu.Unlock()
+	}
+	return nil
+}
+
+// pendImports makes the scratch parts still attached after recovery the
+// sink's pending ones (making the sink), to be published once idle (start)
+// or at Close.
+func (e *Engine) pendImports() error {
+	var pend []*importPart
+	for _, p := range e.parts {
+		if !p.imported {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(p.alias, "import_"))
+		if err != nil {
+			return fmt.Errorf("duckdb: import part %s: %w", p.alias, err)
+		}
+		pend = append(pend, &importPart{p: p, n: n, path: filepath.Join(e.files.Dir, ImportDir, scratchName(n)), closed: true})
+	}
+	if len(pend) == 0 {
+		return nil
+	}
+	e.impMu.Lock()
+	k, err := e.sinkLocked()
+	e.impMu.Unlock()
+	if err != nil {
+		return err
+	}
+	k.mu.Lock()
+	k.pending = append(k.pending, pend...)
+	k.mu.Unlock()
+	return nil
+}
+
+// armPending starts the idle timer for parts pending at open (pendImports).
+func (e *Engine) armPending() {
+	e.impMu.Lock()
+	k := e.imp
+	e.impMu.Unlock()
+	if k == nil {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if len(k.pending) > 0 && !k.closed && k.running == 0 && k.idle == nil {
+		k.idle = time.AfterFunc(e.importIdle, k.idlePublish)
+	}
+}
+
+// scratchName is scratch file n's name.
+func scratchName(n int) string { return "import-" + strconv.Itoa(n) + ".duckdb" }
 
 // Done ends a request Import began. Once none is under way, the open part
 // is published after Engine.importIdle (idlePublish), unless another
@@ -286,7 +384,7 @@ func (k *ImportSink) openPart() error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "import-"+strconv.Itoa(n)+".duckdb")
+	path := filepath.Join(dir, scratchName(n))
 	p := &part{alias: "import_" + strconv.Itoa(n), imported: true}
 	if err := execOn(k.c, "ATTACH "+lit(path)+" AS "+ident(p.alias)); err != nil {
 		return fmt.Errorf("duckdb: import: %s: %s", path, firstLine(err))

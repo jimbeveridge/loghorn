@@ -25,7 +25,7 @@ const v4ColumnNames = v3ColumnNames + `, vcs.repository.url.full, vcs.ref.head.n
 func downgradeV4(t *testing.T, dir string) {
 	t.Helper()
 	e := rawEngine(t)
-	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}

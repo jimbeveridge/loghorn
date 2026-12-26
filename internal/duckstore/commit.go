@@ -450,11 +450,16 @@ func (e *Engine) unpublish(out []newFile, gen int) {
 // (its published files are deleted; what it replaces is still whole,
 // since a replaced file is deleted only after every file of the commit is
 // published). A file without a journal is complete, legacy ones included.
-func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
+//
+// An import publish's journal (Import set) is left alone and returned: its
+// side tables go to the database file and its rows sit in a scratch part,
+// so only the engine can finish or undo it (recoverImports).
+func recoverCommits(dir string, files []archiveFile) ([]archiveFile, []commitMeta, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var imports []commitMeta
 	present := map[string]bool{}
 	for _, f := range files {
 		present[filepath.Base(f.path)] = true
@@ -486,6 +491,10 @@ func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", p, err))
 			continue
 		}
+		if m.Import != "" {
+			imports = append(imports, m)
+			continue
+		}
 		del := m.Replaces // complete: finish it
 		for _, f := range m.Files {
 			if m.Published {
@@ -513,7 +522,7 @@ func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
 		syncFile(dir)
 	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("archive recovery: %w", errors.Join(errs...))
+		return nil, nil, fmt.Errorf("archive recovery: %w", errors.Join(errs...))
 	}
-	return slices.DeleteFunc(files, func(f archiveFile) bool { return slices.Contains(drop, filepath.Base(f.path)) }), nil
+	return slices.DeleteFunc(files, func(f archiveFile) bool { return slices.Contains(drop, filepath.Base(f.path)) }), imports, nil
 }
