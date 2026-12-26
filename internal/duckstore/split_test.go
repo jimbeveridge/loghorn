@@ -54,7 +54,7 @@ func exportMixed(t *testing.T, from, to string, del bool, files ...mixFile) {
 	}
 	var conds []string
 	for _, f := range files {
-		if err := e.exportParquet("SELECT "+columnList()+" FROM s.main.records WHERE "+f.cond, filepath.Join(to, ArchiveDir, f.name), kvMetadata(SchemaVersion)); err != nil {
+		if err := e.exportParquet(e.wc, "SELECT "+columnList()+" FROM s.main.records WHERE "+f.cond, filepath.Join(to, ArchiveDir, f.name), kvMetadata(SchemaVersion)); err != nil {
 			t.Fatal(err)
 		}
 		conds = append(conds, "("+f.cond+")")
@@ -562,7 +562,7 @@ func TestSplitLowMemory(t *testing.T) {
 	// file's, as the earlier layout held them.
 	app, test := filepath.Join(dir, ArchiveDir, archiveName(d, d, tagApp, 1)), filepath.Join(dir, ArchiveDir, archiveName(d, d, tagTest, 1))
 	raw := rawEngine(t)
-	if err := raw.exportParquet(archiveSelect([]string{app, test}), filepath.Join(dir, ArchiveDir, mixName(d, d, 1)), kvMetadata(SchemaVersion)); err != nil {
+	if err := raw.exportParquet(raw.wc, archiveSelect([]string{app, test}), filepath.Join(dir, ArchiveDir, mixName(d, d, 1)), kvMetadata(SchemaVersion)); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{app, test} {

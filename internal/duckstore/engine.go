@@ -192,7 +192,9 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 	e := &Engine{connector: c, db: db, wc: wc, in: in, parser: adapter.New(in), warn: warn,
 		warned: map[string]bool{}}
 	e.cond = sync.NewCond(&e.mu)
-	e.ix = newIndexer(e.loadSession, e.loadTest)
+	e.ix = newIndexer(
+		func(k pidKey) (pidSession, bool) { return e.loadSessionOn(e.wc, e.warnOnce, k) },
+		func(k procKey) bool { return e.loadTestOn(e.wc, e.warnOnce, k) })
 	e.maxQueue = MaxQueue
 	for _, st := range []string{
 		"SET memory_limit = " + lit(strconv.FormatInt(memoryLimit>>20, 10)+"MiB"),

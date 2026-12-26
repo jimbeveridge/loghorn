@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
@@ -26,9 +27,9 @@ import (
 func (e *Engine) write(batch []record.Record) {
 	defer e.archiveAtMidnight(batch)
 	p := e.dest
-	if err := e.writeTx(p, batch); err != nil {
+	if err := e.writeTx(e.wc, e.ix, p, batch); err != nil {
 		if p.file {
-			if e.writeTx(e.mem, batch) == nil {
+			if e.writeTx(e.wc, e.ix, e.mem, batch) == nil {
 				e.fileFailed(err)
 				err = nil
 			}
@@ -57,10 +58,10 @@ func (e *Engine) writeRows(p *part, batch []record.Record) {
 	var first error
 	for i := range batch {
 		rec := batch[i : i+1]
-		err := e.writeTx(p, rec)
+		err := e.writeTx(e.wc, e.ix, p, rec)
 		if err != nil && p.file {
 			fileErr := err
-			if err = e.writeTx(e.mem, rec); err == nil {
+			if err = e.writeTx(e.wc, e.ix, e.mem, rec); err == nil {
 				e.fileFailed(fileErr)
 				p = e.mem
 			}
@@ -68,9 +69,9 @@ func (e *Engine) writeRows(p *part, batch []record.Record) {
 		if err == nil {
 			continue
 		}
-		perr := e.probe(e.mem)
+		perr := e.probe(e.wc, e.mem)
 		if perr != nil && p.file {
-			perr = e.probe(p)
+			perr = e.probe(e.wc, p)
 		}
 		if perr != nil {
 			n := len(batch) - i
@@ -92,26 +93,26 @@ func (e *Engine) writeRows(p *part, batch []record.Record) {
 
 // probe reports whether p takes a write that no data can spoil: an empty
 // record, appended and rolled back.
-func (e *Engine) probe(p *part) error {
+func (e *Engine) probe(c *sql.Conn, p *part) error {
 	if p.file && e.failWrites {
 		return errors.New("write refused (test)")
 	}
-	if err := e.exec("BEGIN TRANSACTION"); err != nil {
+	if err := execOn(c, "BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	err := e.appendRows(p, []record.Record{{}}, []bool{false})
-	if rerr := e.exec("ROLLBACK"); err == nil {
+	err := e.appendRows(c, p, []record.Record{{}}, []bool{false})
+	if rerr := execOn(c, "ROLLBACK"); err == nil {
 		err = rerr
 	}
 	return err
 }
 
-// writeTx appends recs to p and adds their tallies and _instances rows, and
+// writeTx appends recs to p, on c, and adds their tallies and _instances rows, and
 // relabels the earlier rows of the processes the batch made a test, all or
-// nothing. The indexer's pid sessions and marks move only once the batch
+// nothing. ix's pid sessions and marks move only once the batch
 // commits.
-func (e *Engine) writeTx(p *part, recs []record.Record) error {
-	b, commit := e.ix.assign(recs)
+func (e *Engine) writeTx(c *sql.Conn, ix *indexer, p *part, recs []record.Record) error {
+	b, commit := ix.assign(recs)
 	if p.file && e.failWrites {
 		return errors.New("write refused (test)")
 	}
@@ -122,26 +123,26 @@ func (e *Engine) writeTx(p *part, recs []record.Record) error {
 			}
 		}
 	}
-	if err := e.exec("BEGIN TRANSACTION"); err != nil {
+	if err := execOn(c, "BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	err := e.appendRows(p, recs, b.test)
+	err := e.appendRows(c, p, recs, b.test)
 	if err == nil {
-		err = e.saveTallies(p, recs)
+		err = e.saveTallies(c, p, recs)
 	}
 	if err == nil {
-		err = e.saveInstances(p, b.rows)
+		err = e.saveInstances(c, p, b.rows)
 	}
 	if err == nil {
-		err = e.relabel(p, b.marked)
+		err = e.relabel(c, p, b.marked)
 	}
 	if err == nil {
-		if err = e.exec("COMMIT"); err == nil {
+		if err = execOn(c, "COMMIT"); err == nil {
 			commit()
 			return nil
 		}
 	}
-	e.exec("ROLLBACK") // fails harmlessly when DuckDB already aborted it
+	execOn(c, "ROLLBACK") // fails harmlessly when DuckDB already aborted it
 	return err
 }
 
@@ -271,15 +272,15 @@ func row(r record.Record, test bool) []driver.Value {
 		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r), test}
 }
 
-func (e *Engine) appendRows(p *part, recs []record.Record, test []bool) error {
-	return e.appendTo(p.alias, recordsTable, recs, test)
+func (e *Engine) appendRows(c *sql.Conn, p *part, recs []record.Record, test []bool) error {
+	return e.appendTo(c, p.alias, recordsTable, recs, test)
 }
 
 // appendTo appends recs to table (with the records columns) in catalog, on
-// the writer's connection, so inside its open transaction. test[i] is
+// c, so inside its open transaction. test[i] is
 // recs[i]'s _test; with test nil, each record's own mark (isTestMark).
-func (e *Engine) appendTo(catalog, table string, recs []record.Record, test []bool) error {
-	return e.wc.Raw(func(dc any) error {
+func (e *Engine) appendTo(c *sql.Conn, catalog, table string, recs []record.Record, test []bool) error {
+	return c.Raw(func(dc any) error {
 		a, err := duckdb.NewAppender(dc.(driver.Conn), catalog, "main", table)
 		if err != nil {
 			return err
@@ -306,10 +307,10 @@ type tallyKey struct {
 type tallies map[tallyKey]*schema.Tally
 
 // saveTallies adds recs' field paths to p's catalog's tallies.
-func (e *Engine) saveTallies(p *part, recs []record.Record) error {
+func (e *Engine) saveTallies(c *sql.Conn, p *part, recs []record.Record) error {
 	tl := tallies{}
 	tl.add(recs)
-	return e.insertTallies(p, tl)
+	return e.insertTallies(c, p, tl)
 }
 
 // add counts recs' field paths.
@@ -328,8 +329,11 @@ func (tl tallies) add(recs []record.Record) {
 	}
 }
 
+// fieldsUpsert ends an insert into _fields: a path already counted adds up.
+const fieldsUpsert = " ON CONFLICT DO UPDATE SET n = n + excluded.n, kinds = kinds | excluded.kinds"
+
 // insertTallies adds tl to p's catalog's tallies.
-func (e *Engine) insertTallies(p *part, tl tallies) error {
+func (e *Engine) insertTallies(c *sql.Conn, p *part, tl tallies) error {
 	keys := make([]tallyKey, 0, len(tl))
 	for k := range tl {
 		keys = append(keys, k)
@@ -348,8 +352,8 @@ func (e *Engine) insertTallies(p *part, tl tallies) error {
 			t := tl[k]
 			args = append(args, k.day, k.app, k.source, k.path, int64(t.Count), int32(t.Kinds))
 		}
-		sb.WriteString(" ON CONFLICT DO UPDATE SET n = n + excluded.n, kinds = kinds | excluded.kinds")
-		if err := e.exec(sb.String(), args...); err != nil {
+		sb.WriteString(fieldsUpsert)
+		if err := execOn(c, sb.String(), args...); err != nil {
 			return err
 		}
 		keys = keys[n:]
@@ -382,8 +386,12 @@ func (e *Engine) applyFill(f *fill) {
 	e.version.Add(1)
 }
 
-func (e *Engine) exec(q string, args ...any) error {
-	_, err := e.wc.ExecContext(bg, q, args...)
+// exec runs q on the writer's connection.
+func (e *Engine) exec(q string, args ...any) error { return execOn(e.wc, q, args...) }
+
+// execOn runs q on c; an error carries the statement.
+func execOn(c *sql.Conn, q string, args ...any) error {
+	_, err := c.ExecContext(bg, q, args...)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, q)
 	}

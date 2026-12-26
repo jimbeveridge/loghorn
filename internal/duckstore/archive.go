@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -370,7 +371,7 @@ func (e *Engine) archiveDay(p *part, day int) error {
 // the file's _ts, _env, _test and vcs columns are what the writer stores (checkStored).
 func (e *Engine) validateRows(src, file string, attrs bool) error {
 	dst := archiveSelect([]string{file})
-	if err := e.compareRows(src, dst, attrs, true); err != nil {
+	if err := e.compareRows(e.wc, src, dst, attrs, true); err != nil {
 		return err
 	}
 	return e.checkStored(dst)
@@ -441,7 +442,7 @@ func orRows(err error, format string, n int64) error {
 // with once, src's rows count once per _id (dedup). Each row is reduced to
 // its _id and hashes before any dedup, so the dedup sorts narrow rows: over
 // whole rows it spilled, and took ~10 s for a day of 1M wide rows under 1 GB.
-func (e *Engine) compareRows(src, dst string, attrs, once bool) error {
+func (e *Engine) compareRows(c *sql.Conn, src, dst string, attrs, once bool) error {
 	if e.failArchive {
 		return errors.New("validation refused (test)")
 	}
@@ -460,10 +461,10 @@ func (e *Engine) compareRows(src, dst string, attrs, once bool) error {
 	}
 	agg += " FROM "
 	var a, b [6]any
-	if err := e.wc.QueryRowContext(bg, agg+"("+from+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
+	if err := c.QueryRowContext(bg, agg+"("+from+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
 		return fmt.Errorf("validating, reading the source: %w", err)
 	}
-	if err := e.wc.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
+	if err := c.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
 		return fmt.Errorf("validating, reading the copy: %w", err)
 	}
 	if fmt.Sprint(a) != fmt.Sprint(b) {

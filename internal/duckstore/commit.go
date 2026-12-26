@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -321,32 +322,45 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 	if err != nil {
 		return nil, err
 	}
-	removeTmps := func() {
-		for _, f := range out {
-			os.Remove(filepath.Join(dir, f.name+".tmp"))
-		}
+	added, err := e.writeFiles(e.wc, dir, out, commitJSON)
+	if err != nil {
+		return nil, err
 	}
+	for i, f := range out {
+		added[i].first, added[i].last, added[i].tag, _, added[i].gen, _ = parseArchiveName(f.name)
+	}
+	if err := writeJournal(dir, meta.Gen, commitJSON); err != nil {
+		removeTmps(dir, out)
+		return nil, err
+	}
+	return added, nil
+}
+
+// writeFiles writes each file of out to dir as <name>.tmp on c, carrying
+// commitJSON, checks that together they hold their sources' rows, one per
+// _id, and syncs them. It returns their entries with path (the published
+// name) and bytes; it does not parse the names. On failure it removes the
+// temporaries.
+func (e *Engine) writeFiles(c *sql.Conn, dir string, out []newFile, commitJSON []byte) ([]archiveFile, error) {
 	var srcs, tmps []string
 	var added []archiveFile
 	for _, f := range out {
 		tmp := filepath.Join(dir, f.name+".tmp")
-		kv := []string{kvCommitKey, string(commitJSON)}
 		os.Remove(tmp)
-		if err := e.exportParquet(f.src, tmp, kvMetadata(SchemaVersion, kv...)); err != nil {
-			removeTmps()
+		if err := e.exportParquet(c, f.src, tmp, kvMetadata(SchemaVersion, kvCommitKey, string(commitJSON))); err != nil {
+			removeTmps(dir, out)
 			return nil, err
 		}
 		srcs = append(srcs, "("+f.src+")")
 		tmps = append(tmps, tmp)
-		first, last, tag, _, gen, _ := parseArchiveName(f.name)
-		added = append(added, archiveFile{first: first, last: last, tag: tag, gen: gen, path: filepath.Join(dir, f.name)})
+		added = append(added, archiveFile{path: filepath.Join(dir, f.name)})
 	}
 	// The files together hold the sources' rows, each _id once.
 	got := archiveSelect(tmps)
-	err = e.compareRows(strings.Join(srcs, " UNION ALL "), got, true, true)
+	err := e.compareRows(c, strings.Join(srcs, " UNION ALL "), got, true, true)
 	if err == nil {
 		var n, distinct int64
-		if err = e.wc.QueryRowContext(bg, "SELECT count(*), count(DISTINCT _id) FROM ("+got+")").Scan(&n, &distinct); err == nil && n != distinct {
+		if err = c.QueryRowContext(bg, "SELECT count(*), count(DISTINCT _id) FROM ("+got+")").Scan(&n, &distinct); err == nil && n != distinct {
 			err = fmt.Errorf("archive commit: %d rows for %d ids", n, distinct)
 		}
 	}
@@ -359,14 +373,18 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 			}
 		}
 	}
-	if err == nil {
-		err = writeJournal(dir, meta.Gen, commitJSON)
-	}
 	if err != nil {
-		removeTmps()
+		removeTmps(dir, out)
 		return nil, err
 	}
 	return added, nil
+}
+
+// removeTmps removes the temporaries writeFiles made for out in dir.
+func removeTmps(dir string, out []newFile) {
+	for _, f := range out {
+		os.Remove(filepath.Join(dir, f.name+".tmp"))
+	}
 }
 
 // writeJournal writes a commit's journal whole (through a temporary file)

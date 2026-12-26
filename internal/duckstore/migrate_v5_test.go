@@ -308,7 +308,7 @@ func TestEnvOfMatchesSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := record.Record{Seq: i + 1, AppKey: "shop", Time: time.Date(2025, 11, 20, 10, 0, 0, 0, time.UTC), Fields: c.fields, Raw: []byte("x")}
-		if err := e.appendTo("memory", tbl, []record.Record{rec}, []bool{false}); err != nil {
+		if err := e.appendTo(e.wc, "memory", tbl, []record.Record{rec}, []bool{false}); err != nil {
 			t.Fatal(err)
 		}
 		var env string

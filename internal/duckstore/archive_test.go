@@ -467,7 +467,7 @@ func TestViewsByMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wmu.Lock()
-	err := e.exportParquet("SELECT "+columnList()+" FROM "+e.dest.ref(), filepath.Join(e.archiveDir(), archiveName(mixedDay, mixedDay, "", 1)), kvMetadata(SchemaVersion))
+	err := e.exportParquet(e.wc, "SELECT "+columnList()+" FROM "+e.dest.ref(), filepath.Join(e.archiveDir(), archiveName(mixedDay, mixedDay, "", 1)), kvMetadata(SchemaVersion))
 	if err == nil {
 		err = e.exec("DELETE FROM " + e.dest.ref())
 	}

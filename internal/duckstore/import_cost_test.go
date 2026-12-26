@@ -178,7 +178,7 @@ func importCopies(t *testing.T, e *Engine, day time.Time) []archiveFile {
 	src := "SELECT " + columnList() + " FROM " + scratch
 	for k := range costFiles {
 		path := filepath.Join(e.archiveDir(), archiveName(archDay, archDay, tagTest, 100+k))
-		if err := e.exportParquet(src, path, kvMetadata(SchemaVersion)); err != nil {
+		if err := e.exportParquet(e.wc, src, path, kvMetadata(SchemaVersion)); err != nil {
 			t.Fatal(err)
 		}
 		fi, err := os.Stat(path)
