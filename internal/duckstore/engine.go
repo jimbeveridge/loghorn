@@ -87,6 +87,7 @@ type Engine struct {
 	rejectRow               func(record.Record) bool // tests: rows to refuse as bad data
 	tmpDir                  string                   // an in-memory engine's spill folder: made when DuckDB spills, removed at Close
 	failHotDays             bool                     // tests: the hot days can't be read
+	noHotFilter             bool                     // tests: archives are read without leaving out the hot ids (archiveSelects)
 	stopCommitAfter         int                      // tests: stop a commit after step 1 (first rename), 2 (renames) or 3 (view swap); see commit
 	failReplaceSync         bool                     // tests: the folder sync after commit removes the replaced files fails
 	warned                  map[string]bool          // warnings already given

@@ -187,7 +187,7 @@ func (e *Engine) archiveSelects(tag string) []string {
 		if g.expired {
 			where = append(where, fmt.Sprintf("_id >= %d", int64(e.arch.cutoff)<<32))
 		}
-		if g.overlap {
+		if g.overlap && !e.noHotFilter {
 			where = append(where, "_id NOT IN ("+e.hotIDs()+")")
 		}
 		q := archiveSelect(paths[g])
