@@ -21,7 +21,8 @@ import (
 )
 
 // logRec normalizes one log line of stream with extra JSON members, the way
-// the recorder does.
+// the recorder does. A top-level "service.instance.id" in extra makes no
+// instance identity: a process test uses ixRec(app, ixT0, "service.instance.id", ...).
 func logRec(t *testing.T, svc, stream, extra string) record.Record {
 	t.Helper()
 	line := fmt.Sprintf(`{"timestamp":"2026-11-23T10:00:00.123456789Z","severity":"INFO","message":"m","labels":{"schema":%q},"service":{"name":%q}%s}`, stream, svc, extra)

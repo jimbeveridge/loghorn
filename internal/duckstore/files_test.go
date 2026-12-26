@@ -25,6 +25,8 @@ func openFiles(t *testing.T, dir string, warn func(string)) *Engine {
 	return e
 }
 
+// addSync uses Add, which skips records past the queue bound (200,000): a
+// test adding that many must use Reserve and AddReserved.
 func addSync(t *testing.T, e *Engine, rs ...record.Record) {
 	t.Helper()
 	for _, r := range rs {

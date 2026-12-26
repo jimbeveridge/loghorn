@@ -17,7 +17,8 @@ import (
 //  1. it covers one day D and another single-day file of D that is not an
 //     import file, of any tag, has a higher gen: every export of D replaces
 //     all of D's single-day files (archiveDay). An import file supersedes
-//     nothing: a day's import files coexist;
+//     nothing: a day's import files coexist. So while a day can hold
+//     several files, only archiveDay (all tags) may write a .g file of it;
 //  2. it is a single-day file of D and a merged file of its tag covering D
 //     has a higher gen: the merge consumed it (late rows exported after the
 //     merge have a higher gen than the merged file, and are current);

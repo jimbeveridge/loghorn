@@ -202,7 +202,9 @@ func (e *Engine) publishImport(ip *importPart) error {
 
 // applyImport adds part p's _fields and _instances rows to the database
 // file's, with the import-applied:<gen> marker, in one transaction on the
-// writer's connection. With wmu and schemaMu held.
+// writer's connection. With wmu and schemaMu held. The COMMIT comes before
+// rebuildViews drops p, so a test reading tallies while a publish may run
+// holds e.ReadLock(); an unlocked read can count both.
 func (e *Engine) applyImport(p *part, gen int) error {
 	db := ident(fileAlias) + ".main."
 	if err := e.exec(metaDDL(fileAlias)); err != nil {

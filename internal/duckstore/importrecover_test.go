@@ -48,7 +48,8 @@ func crashPublish(t *testing.T, dir string, recs []record.Record, arm func(e *En
 }
 
 // checkTallies checks the database file holds the part's tallies once, and
-// all_fields reads them once.
+// all_fields reads them once. The tally across every part is the view
+// all_fields, not _fields.
 func checkTallies(t *testing.T, e *Engine, fields, inst int) {
 	t.Helper()
 	if n := queryInt(t, e, "SELECT coalesce(sum(n), 0) FROM all_fields"); n != fields {
@@ -228,7 +229,8 @@ func TestImportUnpublishedPartReadAfterReopen(t *testing.T) {
 	rowsOnce(t, e, 7)
 	waitFor(t, 10*time.Second, "the re-attached part published", func() bool {
 		// The scratch file goes after the marker is written, the marker
-		// last (step 4).
+		// last (step 4): wait for both gone. Import files appear at step 2,
+		// before the marker exists, so they alone prove nothing.
 		return len(scratchNames(t, dir)) == 0 && len(importFiles(t, dir)) == 1 &&
 			queryInt(t, e, "SELECT count(*) FROM loghorn_db.main._meta WHERE key LIKE 'import-applied:%'") == 0
 	})

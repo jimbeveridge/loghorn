@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// peakRSS is the test process's peak resident set size in bytes.
+// peakRSS is the test process's peak resident set size in bytes. The
+// engine's memory limit is SELECT current_setting('memory_limit').
 func peakRSS() int64 {
 	var ru syscall.Rusage
 	syscall.Getrusage(syscall.RUSAGE_SELF, &ru)

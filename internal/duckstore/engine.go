@@ -325,7 +325,9 @@ func (e *Engine) Unreserve() {
 }
 
 // PauseWriter holds the writer before its next batch until resume is
-// called (for tests, like SetMaxQueue).
+// called (for tests, like SetMaxQueue). To park the writer: PauseWriter,
+// Add one record, wait for Queued() == 0; it then holds that batch on wmu
+// and takes nothing else.
 func (e *Engine) PauseWriter() (resume func()) {
 	e.wmu.Lock()
 	return e.wmu.Unlock
@@ -364,7 +366,8 @@ func (e *Engine) SetRejectRow(reject func(record.Record) bool) {
 }
 
 // SetTime gives recs, added earlier with no time, the time t. It is applied
-// in order with the records queued around it.
+// in order with the records queued around it. Its fill item is appended
+// without a bound check, so a fill can push the queue past maxQueue.
 func (e *Engine) SetTime(recs []record.Record, t time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
