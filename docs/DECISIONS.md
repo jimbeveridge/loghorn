@@ -991,6 +991,48 @@ or has not yet answered.
 
 ---
 
+## D-059 Imports publish from scratch files and number from blocks of the live counter
+
+- **Date:** 2026-12-25
+- **Decision:** An import's rows go to a scratch DuckDB file in
+  `duckdb-import/` (the import sink, on its own connection and indexer) and
+  are published as `.i<gen>` Parquet files in `duckdb-archive/`
+  (`publishImport`: after 256 MiB of `_raw`, 30 s idle, or at stop). Its ids
+  come from blocks of 4,096 of the live counter (`Store.TakeIDs`), one block
+  per request at a time, so ids follow arrival and the last import is
+  "latest" until the next live record. A multi-run `-gh-since` import
+  downloads newest first and stores oldest first. Chosen by the user
+  (option B of the spec, `docs/superpowers/specs/2026-12-20-import-archive-design.md`).
+- **Why:** A 212 MB build (~2,000 files of JSON) is about 14 MB once in a
+  Parquet archive; through the writer it bloated `loghorn.duckdb` to a
+  batch's size and held the writer for each export. "Latest" means arrival
+  (the user). Measured (`TestImportAtScale`, Apple M5 Pro, 48 GB,
+  `memory_limit` 4 GiB): a synthetic build of 213 MB of `_raw` (2,117,360
+  records in 40 jobs) imported five times on one day stored and published
+  in 24 s the first time and 0.16 s each repeat (all 40 jobs found by
+  `StoredSpansSQL`, 0 records stored); `loghorn.duckdb` grew by no more
+  than the live records' own share (−0.14 MB after it, under the 1 MB
+  bound); `duckdb-archive/` grew 42.2 MB, from the first import only (the
+  synthetic lines compress worse than a real build's 14 MB);
+  `duckdb-import/` was empty after `Close`; peak RSS 2,551 MB, under the
+  limit + 512 MiB; a live producer at 1,000 records/s lost none and its
+  worst `Add` was 1.05 ms (0.13 ms with no import), under the +50 ms
+  bound. Reading a day's import files beside 200,000 hot rows (20 files of
+  14 MB, Task 2's `TestImportFilesReadCost`) added under 3 ms to the dedup
+  and page queries (6.2 → 8.5 ms, 4.3 → 5.8 ms), far under 50 ms, so the
+  per-file id bounds the spec held in reserve were not built.
+- **Alternatives:** A, store through the writer, then archive the
+  import's rows: every invariant holds untouched, but the rows are
+  compressed twice, pass through `loghorn.duckdb` (bloating it to a
+  batch's size) and the writer is held 2–3 s for each batch's export. C,
+  rewrite one file per day at each import: rejected, quadratic rewriting,
+  and a day's files are already merged once.
+- **Would reopen it:** a reader that needs a day's ids contiguous (an
+  import block's range interleaves with live ids), or a day's import files
+  measured adding over 50 ms to a query.
+
+---
+
 ## Open questions
 
 - **O-1 Scope split** — *Resolved 2026-11-23 by D-010 (one design).* Asked

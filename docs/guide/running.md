@@ -219,7 +219,9 @@ With a run, `-gh-all-jobs` reads every job's log, one at a time, and tags each r
 with `gh.job` and `gh.job_id`. It prints each job's log size as it goes.
 `-gh-since TIME` (`3d`, `12h` or an RFC 3339 time) imports every job of every
 completed run since then, in the current repository or the one a repository URL names;
-`-gh-workflow` and `-gh-branch` narrow it. A stored GitHub job comes with its trace: a
+`-gh-workflow` and `-gh-branch` narrow it. It downloads the newest runs first
+and stores nothing until downloading ends, then stores the oldest run first, so the
+newest run is the latest one stored. A stored GitHub job comes with its trace: a
 span per job and step, with the error and warning lines of its log as events on the
 step they came from. With `-temp`, `-gh-trace` shows a single run as a trace instead:
 only failed jobs' logs are downloaded, and the trace keeps only their error and warning

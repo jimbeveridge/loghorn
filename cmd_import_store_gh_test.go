@@ -2,9 +2,11 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const stubRunURL = "https://github.com/o/r/actions/runs/900"
@@ -385,5 +387,71 @@ func TestImportSinceBudgetStoresNewestOldestFirst(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Errorf("temp dir holds %v, want nothing", left)
+	}
+}
+
+// stopServe stops a serve startServe started and waits until it exits.
+func stopServe(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	if err := terminate(cmd); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve exited with %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("serve did not stop on SIGTERM")
+	}
+}
+
+// importFiles is how many import files (.i<gen>) e's archive holds; it
+// fails t if a scratch file is left in duckdb-import/.
+func (e serveEnv) importFiles(t *testing.T) int {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(e.data, "duckdb-import", "*")); len(left) != 0 {
+		t.Errorf("scratch files left after serve stopped: %v", left)
+	}
+	m, err := filepath.Glob(filepath.Join(e.data, "duckdb-archive", "*.test.i*.parquet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(m)
+}
+
+// Import files published at a stop stay current across restarts: a run
+// imported, serve restarted, a second run imported and serve restarted
+// again keep both runs' rows, with no superseded file and no rebuild of
+// the run index at either start.
+func TestImportFilesSurviveRestart(t *testing.T) {
+	e := newServeEnv(t)
+	env, _ := withStubGH(t, nil)
+	cmd, log1 := e.startServe(t)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	stopServe(t, cmd)
+	if n := e.importFiles(t); n != 1 {
+		t.Errorf("%d import files after the first stop, want 1", n)
+	}
+	cmd, log2 := e.startServe(t)
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("after the first restart: %q, want run 900's 3 logs and 7 spans", got)
+	}
+	e.importGH(t, env, 0, "-gh-run", "https://github.com/o/r/actions/runs/901", "-gh-all-jobs")
+	before := e.ghCounts(t, true)
+	stopServe(t, cmd)
+	if n := e.importFiles(t); n != 2 {
+		t.Errorf("%d import files after the second stop, want 2", n)
+	}
+	_, log3 := e.startServe(t)
+	if after := e.ghCounts(t, true); after != before || before == "logs\tspans\n3\t7\n" {
+		t.Errorf("after the second restart: %q, before it %q (want equal, with run 901's rows)", after, before)
+	}
+	for i, l := range []*lockedBuf{log1, log2, log3} {
+		if s := l.String(); strings.Contains(s, "superseded") || strings.Contains(s, "indexing runs") {
+			t.Errorf("serve %d's log:\n%s", i+1, s)
+		}
 	}
 }

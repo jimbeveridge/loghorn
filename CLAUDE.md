@@ -403,6 +403,16 @@ float64 math.
   versions and are superseded once a higher-gen tagged file contains their
   range (rule 4). A current mixed file blocks its week's merges until the
   v5 finish splits it.
+- Imports never go through the writer (D-059). `store.ImportRequest`
+  numbers its records from id blocks (`Store.TakeIDs`) and writes them to
+  the import sink (`ImportSink`, `importsink.go`), whose scratch parts are
+  `duckdb-import/import-<n>.duckdb` on a connection of their own.
+  `publishImport` (`importpublish.go`) is the only writer of `.i<gen>`
+  files: export, journal, rename, side tables once under the
+  `import-applied:<gen>` marker, then the scratch file and marker go;
+  recovery at open finishes or re-attaches what a crash left. Lock order:
+  sink mutex → `impMu` → `wmu` → `schemaMu` (`e.mu` a leaf); never take
+  the sink mutex under `wmu` or `schemaMu`.
 - Each mode reads its own view: `all_app_records` / `all_test_records`
   (`recordsView(tests)`, `RecordsView` from package store) over the hot
   tables and that tag's archives (`archiveSelects(tag)`), with mixed files
