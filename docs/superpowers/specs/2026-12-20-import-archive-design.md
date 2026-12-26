@@ -32,7 +32,8 @@ records** (Part 1), and it shares the store's time state with live records
   `Store.Add` blocks or is skipped because an import is running.
 - What `import` relies on keeps working: a stored job is visible to its
   dedup query as soon as its request is answered, and a crash at any point
-  loses no row and counts none twice.
+  loses no row and counts none twice (except a request cut off partway; see
+  Known limitations).
 
 ## Non-goals
 
@@ -284,9 +285,9 @@ creating its part when none is open. It has its **own connection**
   retried one record at a time on the sink's connection; a record refused
   alone is skipped and counted in the request's result, and the request
   fails if a probe of the scratch part fails too (the file, not a record,
-  is at fault). Neither case calls `fileFailed` or touches `e.dest`. A
-  failed request's rows stay out of the part (each write is one
-  transaction), so importing again stores those jobs.
+  is at fault). Neither case calls `fileFailed` or touches `e.dest`. Each
+  buffer is its own transaction, so a request that fails on a later buffer
+  keeps the buffers before it (see Known limitations).
 - **The sink takes `record.Record`s**, whoever made them: the recorder's
   lines today, and already-normalized records (OTLP logs and spans from
   artifacts, #45) through the same `ImportSink.Add`.
@@ -327,7 +328,12 @@ are short (renames, a sync, a small upsert).
 1. Close the part to appends. For each (arrival day, tag) with rows, export
    a gen-less `import-<n>.<day>.<tag>.parquet.tmp` from the part
    (`exportParquet`, refactored to take a connection), and check the files
-   against the part's rows (`writeCommit`'s checks, same refactor).
+   against the part's rows (`writeCommit`'s checks, same refactor). The
+   commit each file carries under `kvCommitKey` has no gen yet: an import
+   file carries `{Import: <scratch name>}` with `Gen` 0 and no `Files`, its
+   gen being in its name and its full commit in the journal. The only
+   non-test reader, `migrate.go:276`, copies the value through unchanged;
+   the builder confirms nothing else needs `Gen` from it.
 2. Under `wmu` and `schemaMu`, **take the gen** from `nextGen` (writer
    state, as for every commit), write the journal (`commitMeta` gains
    **`Import string`**, the scratch file's name), rename the files to
@@ -425,6 +431,15 @@ filter per file to the hot ids inside that file's `_id` range (bounds from
 its Parquet statistics); under it, the measurement is recorded.
 
 ## Known limitations
+
+- **A request cut off partway keeps what it stored.** A request writes in
+  buffers of `maxBatch` records, each its own transaction, and a buffer may
+  be published before the request ends. A job's span, the dedup marker, is
+  sent last (`storeGHRun`), so importing again stores the whole job and the
+  rows of the earlier buffers are then there twice. `main` has the same
+  limit and says so (`storeFailure`, `cmd_import_store_gh.go:369`). The
+  goal "a crash loses no row and counts none twice" holds for every request
+  that was answered; a request cut off partway is this exception.
 
 - **A test mark relabels only within its import part.** `relabel` reaches
   rows in the part being written, not rows already published or hot. The
