@@ -321,3 +321,37 @@ func TestRemoveReplacedTakesSuperseded(t *testing.T) {
 	e = openFiles(t, dir, nil)
 	rowsOnce(t, e, 0)
 }
+
+// An index whose stamp is of another config still waits for its rebuild: a
+// removal never stamps it as current.
+func TestRemoveReplacedOutdatedStamp(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	mustImport(t, e, append(ghJob(t, "11", archDay, 100, "old"), ghJob(t, "11", archDay, 5000, "new")...))
+	publish(t, e, takeOpen(t, e))
+	stamp := func() string {
+		e.wmu.Lock()
+		defer e.wmu.Unlock()
+		s, err := e.instancesStamp(e.dest.alias)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	current := stamp()
+	e.wmu.Lock()
+	err := e.exec("UPDATE loghorn_db.main._meta SET value = 'outdated' WHERE key = 'instances_config'")
+	e.wmu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.RemoveReplaced(replaced11(archDay, 5000)); err != nil || n != 5 {
+		t.Fatalf("removed %d, %v; want 5", n, err)
+	}
+	if got := stamp(); current == "" || got == current {
+		t.Errorf("stamp %q after the removal, want it not current (%q)", got, current)
+	}
+}

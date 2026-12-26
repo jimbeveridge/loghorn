@@ -39,9 +39,10 @@ const (
 //     (rewriteWithout), and deletes the ones still in a table.
 //  4. Subtracts what the rows had added, and stamps the index again. An
 //     index row that other records share keeps its time bounds. The index
-//     stays unstamped, for the next open to rebuild, when it had no stamp
-//     before (an earlier removal failed after step 2, and its rows were never
-//     subtracted) or a pid's rows don't tell which session they were in.
+//     stays unstamped, for the next open to rebuild, when it wasn't
+//     current before (an earlier removal failed after step 2 and its rows were
+//     never subtracted, or a rebuild for a new config failed) or a pid's rows
+//     don't tell which session they were in.
 //
 // _fields has no rebuild: after a crash or failure in step 3 its counts (the
 // field picker's) stay too high until the days expire.
@@ -80,7 +81,7 @@ func (e *Engine) RemoveReplaced(r Replaced) (int64, error) {
 	if err := e.rewriteWithout(); err != nil {
 		return 0, err
 	}
-	return n, e.forgetGone(stamp != "")
+	return n, e.forgetGone(stamp == instancesConfig(e.ix.runAttrs))
 }
 
 // lockPublished publishes the import parts and takes wmu with none attached:
