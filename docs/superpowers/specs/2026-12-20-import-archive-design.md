@@ -1,309 +1,464 @@
-# Imports archive at once — design
+# Imports go straight to Parquet — design
 
-**Date:** 2026-12-20 · **Status:** draft, for the user's review ·
-**Follows:** `2026-12-16-import-command-design.md` (`loghorn import`, being
-built on branch `import-cmd`); this spec starts from that branch's code.
+**Date:** 2026-12-20, revised 2026-12-21 to approach B, 2026-12-25 to id
+blocks · **Status:** draft,
+for the user's review · **Follows:** `2026-12-16-import-command-design.md`
+(`loghorn import`, merged to `main` as `8fcd6c7`). Not in scope here: CI
+capture (`loghorn collect`, issue #40, its own spec).
 
 ## Why
 
 A stored import is a large, finished batch. One build's CI telemetry is
-about 212 MB of JSON across ~2,000 files, and 14 MB once it is in an
-archive's Parquet. Today (on `import-cmd`) an import's rows go through
-`AddWait` into the hot table and stay there until the day closes, so 20
-builds in a day hold ~4 GB of JSON's worth of rows in `loghorn.duckdb`, and
-the file keeps its high-water size after the midnight archive deletes them.
-Nothing will ever be added to an imported job, so there is no reason to keep
-its rows hot: they can go to Parquet as soon as they are stored.
+about 212 MB of JSON across ~2,000 files, and 14 MB once in an archive's
+Parquet. Today an import's rows go through the store into the hot table and
+stay there until midnight, so 20 builds a day hold ~4 GB of JSON's worth of
+rows in `loghorn.duckdb`, and the file keeps that high-water size after the
+midnight archive deletes them. Nothing is ever added to an imported job, so
+its rows can go to Parquet at once, without passing through
+`loghorn.duckdb` at all.
 
-Separately, an import can make serve **lose live records**, which this spec
-also fixes (Part 1).
+Two problems found along the way are fixed too: an import can **block live
+records** (Part 1), and it shares the store's time state with live records
+(below).
 
 ## Goals
 
-- An import's rows leave the hot table within seconds of being stored, for
-  Parquet files in `duckdb-archive/`, so `loghorn.duckdb` grows by at most
-  one batch (below) however many imports a day brings.
-- No live record is skipped, and no live `Store.Add` blocks, because an import is running.
-- Every existing invariant holds without new code to keep it: `_instances`,
-  tallies, the test relabel, dedup of imported jobs, the commit journal and
-  its recovery, expiry and the cap.
+- An import's rows never enter `loghorn.duckdb`; only their small
+  `_instances` and tallies rows do. A 212 MB build leaves ~14 MB in
+  `duckdb-archive/` and nothing else once published.
+- An import's memory stays within DuckDB's memory limit (its rows are on
+  disk, in a scratch file, not in RAM).
+- An import never holds the writer while it compresses, and no live
+  `Store.Add` blocks or is skipped because an import is running.
+- What `import` relies on keeps working: a stored job is visible to its
+  dedup query as soon as its request is answered, and a crash at any point
+  loses no row and counts none twice.
 
 ## Non-goals
 
-- Reading OTLP JSON Lines artifacts, the GitHub action and the slim
-  receiver: a second spec (CI capture).
+- Reading OTLP JSON Lines artifacts and downloading them (#45; #40
+  covers producing them). Their rows take this design's path once stored.
 - Storing metrics (they stay discarded).
-- `-temp` imports: their store is in memory and has no archive; unchanged.
-- Changing what an `_id`'s day means (below).
+- `-temp` imports: an in-memory store with no archive; unchanged.
+- Changing what an `_id`'s day means.
 
 ## Anti-goals
 
-- Live records skipped or delayed past the queue because of an import.
-- Rows lost or stored twice if serve crashes mid-import or mid-commit.
+- Live records delayed or skipped because of an import.
+- Rows lost or duplicated, or tallies and `_instances` counted twice, after
+  a crash.
 - A day ending with dozens of archive files that never merge.
 
-## What the code does today (the facts this design rests on)
+## What the code does today (facts this design rests on)
 
-1. **An `_id` carries its arrival day**, not its record's time:
-   `r.Seq = day<<32 + n`, with `day` the local date on arrival
-   (`internal/store/store.go`, `Add` / `add`, D-011's storage design). Every
-   row of an import done today is on today's day number, whatever days its
-   timestamps cover. Archive files are grouped by that day; a query's time
-   cut still prunes, by each row group's `_ts` min/max. Consequence, kept on
-   purpose: an old run imported with `-gh-since` is kept `keep-days` from the
-   day it was imported.
-2. **One writer queue for everything**, bounded by `MaxQueue` (200,000,
-   `internal/duckstore/engine.go`). `Engine.Add` skips a record when the
-   queue is full (lost, one "writer is behind" warning); `Engine.AddWait`
-   waits for room. But `Store.add` (`internal/store/store.go`) numbers,
-   times and hands each record to the engine **while holding `s.mu`**, so
-   that records reach the writer in id order and in order with `SetTime`.
-   An import's `AddWait` that waits for room therefore waits holding `s.mu`,
-   and every live `Store.Add` (a running process's recorder, an OTLP
-   request) blocks behind it on the mutex. Live records are mostly
-   *delayed*, not dropped, but a blocked OTLP request can time out in the
-   sender's SDK, which then drops the batch: data lost on the far side.
-   When the writer frees room, live and import race for `s.mu`, and a live
-   record that wins into a full queue is skipped.
-3. **`writeTx`** (`internal/duckstore/writer.go`) stores a batch's rows, its
-   tallies, its `_instances` rows and the test relabel in one transaction,
-   using the writer's indexer (writer state, touched only by the writer
-   goroutine).
-4. **`commit(out, replaces, hotLo, hotHi)`** (`internal/duckstore/commit.go`)
-   writes files as `.tmp`, checks they hold exactly their sources' rows,
-   journals, renames, then under `schemaMu` swaps the listing, deletes the
-   hot rows `hotLo <= _id < hotHi` and rebuilds the views. A crash anywhere
-   is finished or undone by `recoverCommits`.
-5. **At midnight `archiveDay`** (`internal/duckstore/archive.go`) exports the
-   closed day's hot rows together with *every* current single-day file of
-   that day, of either tag, into one `.app.` and one `.test.` file that
-   replace them. So any number of single-day files for a day collapse into
-   one per tag when the day closes, rewritten once.
-6. **The cap evicts test files first** (`capVictim`, `cap.go`), oldest first,
-   keeping the newest; imports therefore never push out app data, only
-   shorten how far back test data reaches.
-7. **`MaxSeq(day)`** reads `all_records` (hot and archive), so numbering
-   after a restart continues past ids already in Parquet.
+1. **An `_id` is `day << 32 + n`**, `day` the local arrival date and `n` a
+   per-day counter (`internal/store/store.go`, `add`). Code depends on the
+   day half (`archiveDay`/`closedDays` select `_id` ranges of a day, expiry
+   cuts at `cutoff << 32`, `dropInstances` deletes by day ranges, `dayOf`),
+   on uniqueness (export keeps one row per `_id`; the commit check counts
+   distinct ids; reads skip archived ids still hot), and on the counter:
+   after a restart `MaxSeq(day)` (`duckstore/read.go`) takes the largest
+   stored `n` of the day and numbering continues above it. An old run
+   imported with `-gh-since` is therefore kept `keep-days` from the day it
+   was imported (kept on purpose).
+2. **`Store.add` holds `s.mu` while it numbers, times and hands a record to
+   the engine**, so records reach the writer in id order and in order with
+   `SetTime`. `Engine.Add` skips a record when the queue (`MaxQueue`
+   200,000) is full; `Engine.AddWait` waits for room, and so waits holding
+   `s.mu`, blocking every live `Store.Add` behind it. A blocked OTLP request
+   can time out in the sender's SDK, which then drops the batch.
+3. **`writeTx`** (`duckstore/writer.go`) stores a batch's rows, tallies,
+   `_instances` rows and test relabel in one transaction, using the
+   writer's `indexer` (`instances.go`): writer state under `wmu`, with
+   caches of pid sessions and test marks that assume "only this writer
+   marks a test, so a cached false stays right".
+4. **Tallies and `_instances` are additive upserts** (`insertTallies`,
+   `saveInstances`: `ON CONFLICT … n = n + excluded.n`, min/max of times and
+   ids). Applying a batch's rows twice counts them twice.
+5. **Every query reads every part.** `rebuildViews` (`tables.go`) unions
+   each `e.parts` catalog's records, `_fields` and `_instances` with the
+   archive's files. Parts are attached DuckDB catalogs (`part{alias,
+   writable, file}`).
+6. **`commit`** (`commit.go`) writes files as `.tmp`, checks them against
+   their sources, journals (`commit-<gen>.json`), renames, then under
+   `schemaMu` swaps the listing and rebuilds the views; `recoverCommits`
+   finishes or undoes it at the next open. Its export and check run on the
+   writer's connection `wc`.
+7. **At midnight `archiveDay`** replaces every current single-day file of
+   the closed day, of either tag, with one `.app.` and one `.test.` file.
+   But it runs only for days with hot rows in the file part (`closedDays`
+   reads `e.dest`), so a day that has only import files is never collapsed
+   by it.
+8. **A day's single-day files can't coexist today.** `markSuperseded`
+   (`superseded.go`, rule 1), run at every open, marks every single-day file
+   of a day superseded when another single-day file of that day, of any tag,
+   has a higher gen, because every `archiveDay` replaces them all. Superseded
+   files aren't read, are evicted first, and make `_instances` rebuild.
+9. **The cap evicts test files first** (`capVictim`), keeping only the
+   single newest test file; it and expiry run from `archive()`, which runs
+   at midnight **and at open**. Gens come from `nextGen`, writer state.
+10. **`seqUnread` = 2³¹** (`store.go`): when a day's stored ids can't be
+    read, live numbering starts there.
 
 ## Approaches considered
 
-- **A. Archive right after storing (chosen by the user).** The import stores
-  its rows through the writer as today; once a batch of them is committed, a
-  commit exports exactly those rows to Parquet and deletes them from the hot
-  table. Every invariant in fact 3 holds because nothing about the write
-  changes. Cost: the rows are compressed twice (DuckDB's native format, then
-  Parquet), a few seconds of CPU per build, and the writer is held for the
-  export (about 2–3 s per 212 MB build at zstd 9, from `export.go`'s measured
-  3.5 s per 280 MB), which the queue absorbs as it absorbs the midnight
-  archive today.
-- **B. Write the rows straight to Parquet.** No hot table at all. Rejected:
-  `_instances` comes from the writer's indexer, so the rows would still pass
-  through the writer, and the side tables would be updated outside the
-  transaction that publishes the file, needing their own recovery.
-- **C. One file per day, rewritten at each import.** Rejected: the 20th
-  import rewrites the 19 before it (quadratic), and fact 5 already merges a
-  day's files once, at midnight.
+- **A. Store through the writer, then archive the import's rows.** Every
+  invariant of fact 3 holds untouched, but the rows are compressed twice,
+  pass through `loghorn.duckdb` (bloating it to a batch's size), and the
+  writer is held for the 2–3 s export of each batch.
+- **B. Build each batch in a scratch DuckDB file and publish it as Parquet
+  (chosen by the user).** The import has its own connection, scratch file
+  and indexer; it compresses off the writer; only a short final step takes
+  the writer's locks. Costs: an import-owned indexer, id blocks taken from
+  the live counter, and a publish step whose side-table upsert must apply
+  exactly once.
+- **C. Rewrite one file per day at each import.** Rejected: quadratic
+  rewriting, and fact 7 already merges a day's files once.
 
-## Part 1 — live records keep room in the queue
+An in-memory scratch table was rejected for B: a large import would hold
+gigabytes in RAM. A scratch *file* keeps the rows on disk, gives its space
+back when deleted (unlike `loghorn.duckdb`), and, attached to the engine's
+DuckDB instance, shares its one memory limit.
 
-A waiting producer must never wait while holding `s.mu`, and must leave
-room in the queue for live records. Both without giving up fact 2's
-ordering rule (numbering and the hand-off to the engine stay together
-under `s.mu`): **the wait moves before the lock, as a reservation.**
+## Part 1 — waiting producers never block live records
 
-- **`Engine.Reserve()`** (new) blocks, holding only `e.mu` through its
-  `cond.Wait`, until `len(e.queue) + e.reserved < e.maxQueue/2`, then
-  increments `e.reserved`.
-- **`Engine.AddReserved(r)`** (new) appends without waiting and decrements
-  `e.reserved`. It never skips.
-- **`Store.add` with `wait`**: calls `s.e.Reserve()` *before* `s.mu.Lock()`,
-  then numbers, times and calls `AddReserved` under `s.mu` as today. A
-  reservation is taken per record; if `add` returns early without a put, it
-  releases it (`Engine.Unreserve`).
-- `Engine.Add` (live) is unchanged: it skips only at `maxQueue`. Waiting
-  producers stop at half, so live records always have at least
-  `maxQueue/2` (100,000) slots, less the reservations in flight (one per
-  concurrent waiting producer).
-- `Engine.AddWait` stays for callers outside `Store` (if any; else it
-  becomes `Reserve` + `AddReserved`).
-- Every `Store.AddWait` caller is affected (imports, spool adoption,
-  replays, the text upgrade); each only gets slower to fill the queue,
-  never loses records.
-- **Tests:** (1) with a small `SetMaxQueue` and a blocked writer, producers
-  saturating `Store.AddWait` leave live `Store.Add` calls *returning
-  without blocking* and queued, not skipped, until live records alone fill
-  the other half; (2) ids still reach the writer in order and `SetTime`
-  still lands after the records it times (the existing ordering tests,
-  run with a saturating producer alongside).
+Still needed under B: spool adoption, replays and the text upgrade use
+`Store.AddWait` too. The wait moves before `s.mu`, as a reservation, and
+stops at half the queue; fact 2's ordering rule is kept.
 
-Part 1 is independent of Part 2 and protects the import on `import-cmd`
-as built; it should land first, as its own change.
+- **`Engine.Reserve()`** (new) waits on `e.cond`, holding only `e.mu`, until
+  `len(e.queue) + e.reserved < e.maxQueue/2`, then increments `e.reserved`.
+- **`Engine.AddReserved(r)`** (new) appends without waiting, decrements
+  `e.reserved`, never skips. **`Engine.Unreserve()`** releases an unused
+  reservation.
+- **`Store.add` with `wait`** calls `s.e.Reserve()` before `s.mu.Lock()`,
+  then numbers, times and calls `AddReserved` under `s.mu` as today
+  (releasing the reservation if it returns without a put).
+- `Engine.Add` (live) is unchanged and skips only at `maxQueue`, so live
+  records keep at least `maxQueue/2` slots, less one per concurrent waiting
+  producer.
+- **Tests:** with a small `SetMaxQueue` and a held writer, producers
+  saturating `Store.AddWait` leave live `Store.Add` calls returning without
+  blocking and queued, not skipped, until live records alone fill the other
+  half; the existing id-order and `SetTime`-order tests pass with a
+  saturating producer alongside.
 
-## Part 2 — an import's rows are archived as soon as they are stored
+Part 1 is independent of Part 2 and lands first, as its own change.
 
-### Ids: an import numbers its rows in reserved blocks
+## Part 2 — imports build Parquet in a scratch file
 
-So that "this import's rows" is a short list of `_id` ranges with no live
-row inside them, an import's records are numbered from blocks of ids
-reserved for it, not from the shared counter one record at a time.
+### Ids: imports take blocks from the live counter
 
-- **`Store.NewImport() *Import`** (new, `internal/store`). `Import.AddWait(r,
-  received)` is `Store.AddWait` (Part 1's reservation, then the hand-off
-  under `s.mu`) except for two things:
-  - **Numbering:** under `s.mu` it takes the next id from its current
-    block, and when the block is used up (or `s.liveDay` has moved on)
-    reserves a new one by advancing `s.seq[day]` by
-    **`importBlock` = 65,536** ids at once. The unused end of a block is a
-    gap in the day's ids; nothing reuses it.
-  - **Its own time state.** The `Import` keeps its own `last` and `pending`
-    in place of the store's `s.last` / `s.pending`. Shared, an import with
-    `-gh-since` would time live untimed records with months-old times
-    (`SetTime(s.pending, …)`) and give imported records live times; that
-    already happens on `import-cmd` and this fixes it. An imported record
-    with no time takes `received` (serve passes `Now()`), else the import's
-    previous time; records still untimed when the import closes stay so,
-    which leaves them hot (below) until midnight.
-- `Import.Ranges() [][2]int64` gives its blocks' `[lo, hi)` ranges, cut at
-  the last id actually used; `Import.Close()` ends it.
-- The recorder (`recorder.Options`) and `handleImport`'s span path use the
-  import's `AddWait` in place of `Store.AddWait`. One `Import` per request.
-- Ranges cross a day only where a new block was reserved after midnight,
-  so each range is within one day.
+Imports number from the same per-day counter as live records, so ids follow
+arrival across both. Readers that take the highest id as "latest" keep
+their meaning (the user's choice: an import just run is the newest thing,
+and a live run after it is newer again): `store/facets.go` (`laterFirst` at
+:129 and :212, `DefaultFocus`'s `max(last_id)` at :228, the latest
+environment at :255) and `Engine.Context` (`read.go:280`, a log's
+neighbours by `_id`) are unchanged. No cursor-style "ids above the last
+seen" read was found in Go or the web UI's JavaScript.
 
-**Builder must check:** nothing assumes a day's ids are dense or that a
-later arrival has a larger id. `MaxSeq` takes the max and `exportBounds`
-sorts by `_time, _id`: fine. No Go code finds new rows by "`_id` above the
-last one seen" (checked); the web UI's JavaScript (`internal/web/static/`)
-has not been checked for such a cursor and must be.
+- **`Store.TakeIDs() (day, first, n int)`** (new): under `s.mu`, picks the
+  day as `add` does for `liveDay` (`max(DayNumber(now), s.liveDay)`, never
+  back, so imports and live records agree on today), seeds that day's
+  counter as `add` does (`readSeq` the first time a day is used), advances
+  it by **`importIDBlock` = 4,096** and returns the block. That step is all
+  an import holds `s.mu` for.
+- **A block lives for one import request at most.** Each request numbers
+  from blocks of its own (concurrent requests never share one), takes the
+  next block when one runs out, and drops what is left when the request
+  ends. So every request starts above every id already given out, and a
+  live run that began before it can't sit above it; a live run that starts
+  during a long request interleaves with it, as arrival order says. A
+  block whose day differs from the day `TakeIDs` would now return is dropped
+  too (the sink compares on each new block; a request across midnight
+  numbers its later records in the new day).
+- **Gaps are allowed.** The unused end of a block, and a block whose batch
+  was lost in a crash, hold no row. The builder confirms that no reader
+  needs a day's ids to be contiguous (none known: the export's dedup, the
+  commit check's distinct count and the hot anti-join need only
+  uniqueness).
+- **Startup order.** At open, recovery re-attaches every scratch file left
+  by a crash **before** `open.go` seeds today's counter with `MaxSeq`
+  (`all_records` includes attached import parts), so numbering resumes
+  above every id in them; a later day's `readSeq` reads the same views.
+  Test: crash with a scratch part holding ids, reopen; the next live id and
+  the next block are above them.
+- **A scratch file that can't be attached fails the open**, naming the
+  file, as `ready` fails it when it can't read a day's ids
+  (`open.go:116-123`). Going on without it would let new blocks reuse its
+  ids, and a later open that did attach it would lose rows to the export's
+  one-row-per-`_id` rule.
+- `seqUnread` (fact 10) is unchanged: imports and live records share one
+  counter, so nothing else can collide with it.
+- **A day's import files cover id ranges that live ids fall inside.** That
+  only matters to the per-file filter of "Read cost" below, which narrows
+  by the hot ids inside a file's range.
 
-### The archive step
+### Order of a multi-run import
 
-**`Engine.ArchiveImported(ranges [][2]int64) error`** (new, writer side,
-takes `wmu`). For each day the ranges touch, it builds the source
+The last run stored becomes "latest", so an import of several runs must
+store them **oldest to newest** (the user's requirement). One job's records
+already arrive in time order.
 
-```sql
-SELECT <columns> FROM <hot> WHERE (<ranges predicate>) AND _time IS NOT NULL
-```
+Today `storeSince` (`cmd_import_store_gh.go:118`) goes **newest first**, on
+purpose: `-gh-max-mb` and GitHub's rate limit can end a window early, and
+newest first keeps the newest runs; importing again goes on with the older
+ones. **The user's choice: download newest first, store oldest first.**
 
-and commits one `records-<day>.<tag>.g<gen>.parquet` per tag with rows
-(`_test IS NOT TRUE` → app, `_test` → test, as `archiveDay` splits them),
-**replacing nothing**: earlier files of the day stay, and fact 5 collapses
-them at midnight.
+- `storeSince` keeps its loop as it is (newest first, the `-gh-max-mb`
+  budget, the dedup check that skips jobs serve has, the rate-limit stop),
+  but each run's job logs and spans go to a temporary folder
+  (`os.MkdirTemp`, removed when the command ends, whatever the outcome)
+  instead of to serve.
+- When the loop ends, for any reason, the downloaded runs are sent to serve
+  **oldest first** (by run creation time), each through `storeJob` as
+  today, with its root span. A rate-limit or budget stop therefore stores
+  every run downloaded so far, and the message still says how many were
+  left.
+- Costs, accepted: the window's raw job logs sit on the importing machine's
+  disk until the command ends, and nothing of the window is visible in
+  loghorn until its downloads finish. A failure while sending leaves the
+  runs not yet sent unstored; importing again downloads them again (the
+  dedup check skips what was stored).
+- Known limit: when an early stop is resumed by a second import, the older
+  runs that import stores arrive later and are "latest" until the next live
+  run or import. Arrival order can't avoid that.
+- A single-run import is unchanged. `-temp` imports (`tempSince`, also
+  newest first) are out of scope.
 
-- `commit`'s hot deletion takes a predicate instead of `hotLo, hotHi`:
-  `commit(out, replaces, hotWhere string)`, with `""` for none; existing
-  callers pass `_id >= lo AND _id < hi`. The rule in `writeCommit` stands:
-  the sources must select every row the predicate deletes, each once — here
-  both use the same predicate.
-- **Rows without a time stay hot.** A record stored with no time waits for
-  the next real time (D-023, `SetTime` / `applyFill`, which updates hot rows
-  only); archiving it first would freeze it untimed. Imported records nearly
-  always carry their own times, so this leaves little behind, and midnight
-  archives it.
-- A range whose rows are all gone already (the midnight archive took its
-  day first) yields no file; nothing fails.
+### The scratch part
 
-### When the archive step runs
+An **import part** is a scratch DuckDB file,
+`<data dir>/duckdb-import/import-<n>.duckdb` (the same disk as
+`duckdb-archive/`), attached to the engine's instance under its own alias
+and created with the same three tables as the file part (records, `_fields`,
+`_instances`, from the existing DDL).
 
-Per request would make one file per GitHub job (thousands for a window of
-runs); per whole import is unknown to serve, which sees one request per job
-or file. So serve batches:
+- It is in `e.parts` while open, with a new **`imported`** flag, so every
+  view reads its rows at once (fact 5): `import`'s dedup query and the web
+  view see a job as soon as its request is answered, as with hot rows
+  today. Every other loop over `e.parts` skips imported parts:
+  `hotIDs`/`hotDays` (its ids are never in a listed file while it is open,
+  so they need no anti-join and don't make a day hot), `applyFill` (it
+  must never UPDATE the scratch file over `wc`), and `expireTallies`.
+  `dropInstances` already skips parts that aren't file-and-writable;
+  `closedDays` and `relabelHot` use `e.dest` only.
+- Readers see a batch either in its import part or in its published files,
+  never both and never neither: the swap happens in one `rebuildViews`
+  under `schemaMu`.
+- At most one import part is open for appends at a time; concurrent import
+  requests append to it under the sink's mutex. A part being published is
+  closed to appends; new appends open the next one.
 
-- serve keeps the ranges of finished import requests not yet archived, and
-  their `_raw` bytes (counted as the import goes).
-- At the end of an import request, if those bytes reach
-  **`importArchiveBytes` = 64 MiB**, it calls `ArchiveImported` with all of
-  them.
-- Otherwise, **30 s** after the last import request ended with none still
-  running, it archives what is pending.
-- On a failure, the ranges stay pending and are tried at the next trigger;
-  the rows are safe in the hot table meanwhile, and midnight archives them
-  if nothing else does. A restart forgets pending ranges: midnight archives
-  those rows too.
-- Where the trigger lives (serve, store or engine) is the builder's call;
-  `ArchiveImported` is the only new engine entry point.
+### The import sink
 
-So a 212 MB build makes about four files and the DuckDB file grows by about
-one batch; a day of 20 builds has ~80 small files until midnight makes them
-one per tag.
+**`Engine.Import() *ImportSink`** (new, `duckstore`) returns the open sink,
+creating its part when none is open. It has its **own connection**
+(`e.db.Conn`, never `wc`), its **own indexer** and its **own time state**.
+
+- **`ImportSink.Add(r record.Record)`** buffers; a buffer of `maxBatch`
+  records is written by **`writeTx` run against the import part, the sink's
+  connection and the sink's indexer** (refactor: `writeTx`, `appendRows`,
+  `saveTallies`, `saveInstances`, `relabel` take the connection and indexer
+  instead of using `e.wc` and `e.ix`). Rows, tallies, `_instances` rows and
+  the relabel of the batch land in the import part in one scratch
+  transaction.
+- The sink's indexer is `newIndexer(load, loadTest)` with the same loaders,
+  changed to take a connection (`loadSession` and `loadTest` query on
+  `e.wc` today, which from the sink would run inside the writer's open
+  transaction). They read `all_instances`: the live tables, the archive and
+  open import parts. Its caches cover only the import's processes.
+- **`ImportSink.Flush()`** writes the buffer and returns once committed;
+  `handleImport` calls it before answering, in place of `Store.Flush`.
+- **Time state.** A record with no time takes `received` (serve passes
+  `Now()`), else the sink's previous time, as `Store.add` does, but from the
+  sink's own `last`, never the store's: shared, a `-gh-since` import would
+  time live untimed records with months-old times and give imported records
+  live times (a bug on `main` today). A time that doesn't fit
+  (`TimeFits`) is stored untimed, as `Store.add` does.
+- **Numbering and app key:** `r.Seq = day<<32 + n`, `day` and `n` from the
+  request's current block (`Store.TakeIDs`); `AppKey` falls back as
+  `Store.add` does.
+  These live in a thin `store`-side wrapper so the store's rules stay in one
+  package; `recorder.Options.Store` (`*store.Store` today) becomes an
+  interface the wrapper satisfies, or a second field for imports (the
+  builder's call).
+
+### Publishing a batch
+
+**When:** at the end of an import request when the open part's `_raw`
+bytes reach **`importBatchBytes` = 256 MiB**; otherwise **30 s** after the
+last import request ended with none running; and at a graceful serve stop.
+So a 212 MB build makes about one file, and a 20-build day about 20 until
+midnight collapses them (fact 7).
+
+**`Engine.PublishImport(part)`** (new). Steps 1–3 run on the sink's
+connection, off the writer; only step 4 takes `wmu` and `schemaMu`.
+
+1. Close the part to appends. For each (arrival day, tag) with rows, export
+   `records-<day>.<tag>.g<gen>.parquet.tmp` from the part (`exportParquet`,
+   refactored to take a connection), and check the files against the part's
+   rows (`writeCommit`'s checks, same refactor).
+2. Write the journal: `commitMeta` gains **`Import string`**, the scratch
+   file's name. Rename the files, sync, mark the journal `Published`
+   (as `commit` does).
+3. Nothing to replace: earlier files of the day stay (see "A day's
+   import files" below). The gen comes from `nextGen` under a new small
+   `genMu` that the writer's commits take too, so a publish and a midnight
+   `archiveDay` never share or reorder gens.
+4. Under `wmu` and `schemaMu`, in **one DuckDB transaction on `wc`**:
+   upsert the part's `_fields` into the file part's `_fields` and its
+   `_instances` into the file part's `_instances` (the same `ON CONFLICT`
+   rules as fact 4, as `INSERT … SELECT` from the attached part), and insert
+   a `_meta` row **`import-applied:<gen>`**; commit. Then remove the part
+   from `e.parts`, add the files to the listing, `rebuildViews`, and bring
+   the writer's indexer up to date: every process the part marked a test
+   becomes `tests[k] = true`, and cached pid sessions for pids the part
+   touched are dropped (the loaders re-read them), restoring fact 3's
+   assumption.
+5. Detach and delete the scratch file, delete the journal, then delete the
+   `_meta` marker.
+
+**Recovery at open**, extending `recoverCommits`, and run **before**
+`noteSuperseded` and `EnsureInstances` (a rebuild of `_instances` from the
+listed files before step 4 would count the side rows twice):
+
+- A journal with `Import` whose files aren't all present and that isn't
+  marked `Published`: undone as today (its files deleted); the scratch file
+  is re-attached as an import part and published at the next trigger.
+- **All files present, or marked `Published`:** the batch is published.
+  (Today's rule for an ordinary journal, "all files present means complete,
+  delete the journal", would here leave a scratch file with no journal,
+  published a second time.) Then: no `import-applied:<gen>` marker → step
+  4 from the still-present scratch file, then step 5; marker present →
+  step 5 only.
+- A scratch file with no journal: an unpublished batch; re-attached as an
+  import part and published at the next trigger.
+
+Because the scratch file is deleted only after the marker commits, and the
+marker commits in the same transaction as the upsert, the side rows apply
+exactly once.
+
+### A day's import files
+
+Several import files of one day must stay current together, which fact 8
+forbids today.
+
+- **Names:** an import file is `records-<day>.<tag>.i<gen>.parquet` (`i`
+  in place of `g`; same gen sequence). `parseArchiveName` and
+  `archiveFile` gain an `imported` flag.
+- **`markSuperseded` rule 1 narrows:** a single-day file of day D is
+  superseded by a higher-gen single-day file of D **that is not an import
+  file** (only `archiveDay` and its collapse, below, replace a day's
+  files). An import file never supersedes anything; an import file
+  published after `archiveDay(D)` (a part open across midnight) stays
+  current beside that day's archive, holding disjoint rows. Rules 2–4
+  apply to import files as to others.
+- **Closed days collapse even without hot rows.** `archive()` also runs
+  `archiveDay` (no hot rows) for each closed day with more than one current
+  single-day file of a tag, so a day of only imports still ends as one
+  file per tag (fact 7's rewrite, once). Without this a 20-build day keeps
+  20 files until the weekly merge, which caps a merge at 128 MiB.
+- **The cap spares today's files.** `capVictim` never picks a file whose
+  last day is today, nor an open import part, at open or at midnight; if
+  nothing else may go, it warns as it does now. Otherwise a restart while
+  over the cap would evict today's earlier imports and their `_instances`
+  rows, and `import` would store those jobs again.
 
 ### What stays as it is
 
-- `_instances`, tallies and the relabel: written by `writeTx`, untouched.
-  Their `first_id` / `last_id` still name the rows wherever they live.
-- Dedup of imported jobs (`/api/sql` over `spans`): the views read the
-  archive, and `ArchiveImported` returns only after `rebuildViews`.
-- Expiry, the cap and the merge: they see ordinary single-day files, and
-  **still run only from `archive()`** (midnight and open), never from
-  `ArchiveImported`. Run there, the cap (`capVictim` keeps only the newest
-  test file) would evict today's earlier import files before midnight
-  collapses them, and their `_instances` rows with them
-  (`dropInstances`), so `import`'s dedup would store those jobs again. The
-  price: the archive can sit over its cap until midnight by one day's
-  imports (~280 MB on a 20-build day).
-- The `-temp` path.
+- Tallies key on the arrival day from the id; unchanged.
+- Expiry, the cap and the merge still run only from `archive()`, never
+  from a publish. The archive can be over its cap until the next midnight
+  by a day's imports (~280 MB on a 20-build day). Open scratch files are
+  outside the cap; their size is bounded by `importBatchBytes`.
+- `-temp` imports.
 
 ### Read cost of today's files (measure, then decide)
 
-`archiveSelects` reads every file whose day still has hot rows behind
-`_id NOT IN (<all hot ids>)`, so nothing is read twice after a crash
-between a commit's view swap and its hot delete. Today always has live hot
-rows, so every import file of today (~80 on a 20-build day) takes that
-anti-join on every query, `import`'s dedup over `spans` and the web view
-included. Until now this was rare (late rows, crashes).
-
-The plan's first Part 2 task measures it: 80 files of ~3.5 MB beside
-200,000 hot rows, timing the dedup query and a web-view page query with and
-without the filter. If the filter adds more than **50 ms** to either, a
-task narrows it per file to the hot ids inside that file's own `_id`
-range (`_id NOT IN (SELECT _id FROM hot WHERE _id BETWEEN <file min> AND
-<file max>)`, the bounds read from the file's Parquet statistics at load).
-Under 50 ms, the measurement is recorded and nothing changes.
+`archiveSelects` reads every file whose day has hot rows behind
+`_id NOT IN (<all hot ids>)`. Today always has live hot rows, so every
+import file of today takes that anti-join on every query (open import
+parts' ids are not in it, above). With ~20 files on a 20-build day this is
+likely small, but it is new on the common path. The plan's first Part 2
+task measures 20 files of ~14 MB beside 200,000 live hot rows, timing `import`'s dedup query and a web-view page query with and
+without the filter. Over **50 ms** added to either, a task narrows the
+filter per file to the hot ids inside that file's `_id` range (bounds from
+its Parquet statistics); under it, the measurement is recorded.
 
 ## Known limitations
 
-- **A late test mark misses archived rows.** `relabel` updates hot rows
-  only. If a process is first marked a test after its rows were archived,
-  those rows keep `_test` false. This already happens to rows archived at
-  midnight; reserved blocks keep live rows out of import files, so it can
-  only affect an imported process whose mark arrives in a later request, a
-  case the import design avoids by tagging a whole job up front
-  (`-tests`, GitHub records marked as tests).
-- Ids gain gaps (the unused end of each block).
+- **A test mark relabels only within its import part.** `relabel` reaches
+  rows in the part being written, not rows already published or hot. The
+  import tags GitHub records as tests up front, so this matters only for an
+  imported process marked a test by a later batch.
+- A batch crossing midnight makes files for both arrival days, each
+  published together.
 
 ## Done when
 
-- Part 1's tests, plus: an import saturating the queue on a running serve
-  while a live run writes leaves `skipped` at 0.
+- Part 1's tests.
 - Importing the same 212 MB build five times on one day: `loghorn.duckdb`
-  ends no more than one batch (~64 MiB of `_raw`) larger than it started;
-  `duckdb-archive/` holds the test rows in about 14 MB per import; queries,
-  the web view and `import`'s dedup (the second to fifth imports skip every
-  job) behave as with hot rows.
+  grows only by `_instances` and tallies rows (well under 1 MB);
+  `duckdb-archive/` gains ~14 MB per import; `duckdb-import/` is empty once
+  the batches are published; peak RSS stays within the memory limit plus
+  Go's own; the second to fifth imports skip every job.
+- During those imports a live run on the same serve loses no record and its
+  `Store.Add` calls never block longer than they do with no import.
+- A query issued right after an import request's 200 sees its rows, and
+  again after its batch is published.
+- A crash at each step of `PublishImport` (the `stopCommitAfter` hooks,
+  plus new ones around step 4 and step 5) leaves, after the next open, every
+  row exactly once and tallies and `_instances` counted once.
 - After the day is archived, that day has one `.test.` file.
-- A crash at each `stopCommitAfter` point during `ArchiveImported` loses no
-  row and duplicates none on the next open (as the commit tests do today).
-- New decisions recorded in `docs/DECISIONS.md` (D-049 on, after
-  `import-cmd`'s D-043..D-048): AddWait leaves half the queue to live
-  records; imports archive at once in reserved id blocks.
+- Decisions recorded in `docs/DECISIONS.md` after the import command's
+  D-043..D-048: waiting producers reserve queue room outside `s.mu`;
+  imports publish from scratch files, numbering from blocks of the live
+  counter so ids follow arrival.
+- After an import, the web view's default focus is the import's newest run,
+  including a second import after a live run that followed the first; a
+  live run that starts later takes the focus back.
+- A `-gh-since` window of several runs stops early on `-gh-max-mb`: the
+  newest runs are the ones stored, in oldest-to-newest id order, and the
+  temporary folder is gone afterwards.
+- A restart mid-day with import files and open parts present keeps them
+  all current (no superseded warning, no `_instances` rebuild, no cap
+  eviction of today), and a day of only imports ends as one file per tag.
 
 ## Claude's calls (for the user to check)
 
-1. Part 1 keeps the ordering rule and moves the wait before `s.mu` as a
-   reservation, rather than relaxing the order (found by the builder check:
-   the first draft's fix, a lower wait bound inside `Engine.add`, would
-   have kept producers waiting under `s.mu` longer).
-2. An `Import` keeps its own `last` / `pending` time state.
-3. The cap and expiry stay at midnight; the archive may be over its cap by
-   a day's imports until then.
-4. The per-file read filter is measured first and narrowed only past
-   50 ms.
-5. `importBlock` 65,536, `importArchiveBytes` 64 MiB, 30 s idle.
+1. Part 1 keeps the ordering rule and adds a reservation step before
+   `s.mu`, rather than relaxing the order.
+2. Imports take id blocks of 4,096 from the live counter (the user chose
+   arrival as "latest"; this replaced an earlier split of each day's range,
+   which put every import above the day's live ids). A block lives for one
+   import request at most, so a later import is always above earlier live
+   runs. `TakeIDs` picks the day as live records do. Gaps are allowed. A
+   scratch file that can't be attached fails the open.
+3. Open import parts are attached and in the views, so dedup and the web
+   view see imported rows before they are published.
+4. One open scratch part shared by concurrent import requests; 256 MiB
+   batches; 30 s idle; publish at graceful stop.
+5. The side-table upsert applies exactly once through a `_meta` marker
+   written in the same transaction, with the scratch file kept until then.
+6. The cap and expiry run only from `archive()`, and the cap never evicts
+   today's files.
+7. The per-file read filter is measured first and narrowed only past 50 ms.
+8. Import files get their own name (`.i<gen>`), narrowing `markSuperseded`
+   rule 1 so they coexist; closed days with several files collapse even
+   without hot rows.
+9. Recovery re-attaches scratch files before today's counter is seeded.
+10. Import parts are flagged and skipped by `hotIDs`/`hotDays`,
+    `applyFill` and `expireTallies`.
+11. Import recovery treats "all files present" as published and runs
+    before `_instances` can be rebuilt.
 
 ## Left to the builder
 
-- Where the batching trigger lives, and its tests' clock.
-- The exact shape of the ranges predicate (a few `OR`ed `BETWEEN`s is
-  expected; there are few blocks per batch).
-- Whether `importBlock`, `importArchiveBytes` and the 30 s idle become
-  settings; constants are fine for now.
+- Whether the import path's `writeTx` is a refactor of the writer's (one
+  function, connection and indexer as parameters) or a sibling; one is
+  preferred.
+- The recorder's interface change.
+- Where the publish trigger lives (serve or engine) and its test clock.
+- Whether `importBatchBytes` and the idle time become settings.
