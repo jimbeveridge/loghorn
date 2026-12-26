@@ -93,13 +93,16 @@ README's requirement with it.
 ## Homebrew tap
 
 `release.yml` writes `Formula/loghorn.rb` (from `scripts/homebrew-formula.sh`) to the
-`homebrew-loghorn` repository of the same owner, when the `HOMEBREW_TAP_TOKEN`
+`homebrew-tap` repository of the same owner, when the `HOMEBREW_TAP_TOKEN`
 secret is set; without it the step is skipped with a notice. To set it up:
 
-1. Create the public repository `homebrew-loghorn`.
+1. Create the public repository `homebrew-tap`.
 2. Create a fine-grained token with Contents read and write on that repository only.
 3. Add it to this repository as the Actions secret `HOMEBREW_TAP_TOKEN`.
 
-Users then install with `brew install jimbeveridge/loghorn/loghorn`. Once the
-first release has reached the tap, add that line to the README's Quick start and to
-`.github/release-notes.md`; until then they don't mention Homebrew.
+Users then install with `brew install jimbeveridge/tap/loghorn`. When the token
+expires, the release's `homebrew` job fails: replace the secret and re-run that job.
+
+`homebrew.yml` installs the latest release from a formula that the script writes, on Linux
+when the script changes, and on both Macs too for a pull request or when it is run from
+the Actions tab.

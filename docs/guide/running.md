@@ -23,8 +23,8 @@ loghorn service install   # or in the background, from every login
 - `loghorn service install` installs the service and starts serve now. It records this
   binary's path and, when set, `LOGHORN_DATA_DIR`, `LOGHORN_SOCKET`, `XDG_CONFIG_HOME`
   and `XDG_STATE_HOME`, since a service doesn't start from your shell. Run it again
-  after moving loghorn or changing those; it replaces the earlier install. Like `serve`,
-  it refuses to run from an AI coding agent's shell.
+  after moving or upgrading loghorn, or changing those; it replaces the earlier install.
+  Like `serve`, it refuses to run from an AI coding agent's shell.
 - `loghorn service start` starts the installed service now (after a crash on Windows,
   or a manual stop). On Windows it is also what login runs.
 - `loghorn service stop` stops serve now and keeps the service: your next login or

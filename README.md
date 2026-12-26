@@ -55,6 +55,15 @@ release. Run it again to upgrade, then run `loghorn service install` again (or r
 on your `PATH` yourself. The macOS build isn't notarized, so macOS blocks one that a
 browser downloaded; the script's download isn't affected.
 
+Or install it with [Homebrew](https://brew.sh), on the same systems:
+
+```sh
+brew install jimbeveridge/tap/loghorn
+```
+
+`brew upgrade loghorn` upgrades it; then, too, run `loghorn service install` again (or
+restart `serve`).
+
 On older systems, [build from source](#build-from-source).
 
 ### Windows

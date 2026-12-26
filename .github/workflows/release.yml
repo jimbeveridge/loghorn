@@ -165,7 +165,7 @@ jobs:
           gh release download "$TAG" --pattern checksums.txt --dir pkg
           bash scripts/homebrew-formula.sh "$TAG" pkg/checksums.txt > loghorn.rb
           cat loghorn.rb
-          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-loghorn.git" tap
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-tap.git" tap
           mkdir -p tap/Formula
           cp loghorn.rb tap/Formula/loghorn.rb
           cd tap
