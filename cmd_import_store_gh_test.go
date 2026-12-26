@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -368,18 +371,49 @@ func TestImportSinceStoresOldestFirst(t *testing.T) {
 }
 
 // -gh-max-mb is spent on the newest runs, though the oldest is stored first,
-// and the downloaded logs are removed.
+// and the downloaded logs are removed. Of three runs, the budget fills on
+// run 901's last log, so run 902 (the oldest) is cut: runs 900 and 901 are
+// stored, every span of 901 numbered before any of 900.
 func TestImportSinceBudgetStoresNewestOldestFirst(t *testing.T) {
 	e := newServeEnv(t)
 	e.startServe(t)
-	env, _ := withStubGH(t, map[string]string{"log11.txt": bigLog})
+	runs := strings.Replace(strings.Replace(stubRuns, `"total_count":2`, `"total_count":3`, 1), `"run_attempt":1}]}`,
+		`"run_attempt":1},
+{"id":902,"name":"ci","head_branch":"main","head_sha":"cccc","status":"completed","conclusion":"success","created_at":"2026-11-14T19:59:00Z","run_attempt":1}]}`, 1)
+	env, dir := withStubGH(t, map[string]string{"runs.json": runs, "log22.txt": bigLog})
 	tmp := t.TempDir()
 	env = append(env, "TMPDIR="+tmp, "TMP="+tmp)
 	r := e.importGH(t, env, 0, "-gh-since", "3d", "-gh-max-mb", "1", "https://github.com/o/r")
-	wantStderr(t, r, "loghorn: stored 1 job of 1 run since ")
-	q := e.runIn(t, nil, nil, "query", "-sql", "SELECT DISTINCT loghorn.attr(attributes, 'gh.job_id') AS job FROM logs", "-tests")
-	if want := "job\n11\n"; q.stdout != want {
-		t.Errorf("%q, want only the newest run's job 11 (stderr %q)", q.stdout, q.stderr)
+	wantStderr(t, r, "loghorn: warning: 1 run not read: ", "loghorn: stored 4 jobs of 2 runs since ")
+	if stubCalled(t, dir, "/runs/902/") {
+		t.Error("run 902's jobs were listed")
+	}
+	q := e.runIn(t, nil, nil, "query", "-sql", "SELECT DISTINCT loghorn.attr(attributes, 'gh.job_id') AS job FROM logs ORDER BY job", "-tests")
+	if want := "job\n11\n12\n21\n22\n"; q.stdout != want {
+		t.Errorf("%q, want the jobs of runs 900 and 901 (stderr %q)", q.stdout, q.stderr)
+	}
+	q = e.runIn(t, nil, nil, "query", "-sql", "SELECT trace_id, name FROM spans ORDER BY seq", "-tests")
+	if q.code != 0 {
+		t.Fatalf("query: code %d stderr %q", q.code, q.stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(q.stdout), "\n")[1:]
+	older := "" // run 901's trace, known by its lint job
+	for _, l := range lines {
+		if id, name, _ := strings.Cut(l, "\t"); name == "lint" {
+			older = id
+		}
+	}
+	if older == "" || len(lines) != 10 {
+		t.Fatalf("want 10 spans with a lint job:\n%s", q.stdout)
+	}
+	newer := false
+	for _, l := range lines {
+		id, _, _ := strings.Cut(l, "\t")
+		if id != older {
+			newer = true
+		} else if newer {
+			t.Fatalf("a span of the older run follows one of the newer:\n%s", q.stdout)
+		}
 	}
 	left, err := os.ReadDir(tmp)
 	if err != nil {
@@ -387,6 +421,53 @@ func TestImportSinceBudgetStoresNewestOldestFirst(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Errorf("temp dir holds %v, want nothing", left)
+	}
+}
+
+// A signal while job logs download removes the temporary folder, and loghorn
+// exits with the signal's status; the same for -gh-since and -gh-run.
+func TestImportGHSignalRemovesTempDir(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	for _, args := range [][]string{{"-gh-since", "3d", "https://github.com/o/r"}, {"-gh-run", stubRunURL}} {
+		env, dir := withStubGH(t, map[string]string{"hold12": "x"})
+		tmp := t.TempDir()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := e.cmd(t, ctx, append([]string{"import"}, args...)...)
+		cmd.Env = append(cmd.Env, append(env, "TMPDIR="+tmp, "TMP="+tmp)...)
+		var errb bytes.Buffer
+		cmd.Stderr = &errb
+		if err := cmd.Start(); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		held := filepath.Join(dir, "held12")
+		for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Stat(held); err == nil {
+				break
+			}
+			if time.Since(start) > 20*time.Second {
+				cancel()
+				t.Fatalf("%q: job 12's log was never requested; stderr %q", args, errb.String())
+			}
+		}
+		if left, _ := os.ReadDir(tmp); len(left) != 1 {
+			t.Errorf("%q: temp dir holds %v during the download, want one folder", args, left)
+		}
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := cmd.Wait()
+		cancel()
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 128+int(syscall.SIGTERM) {
+			t.Errorf("%q: %v, want exit status %d; stderr %q", args, err, 128+int(syscall.SIGTERM), errb.String())
+		}
+		if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+			t.Errorf("%q: temp dir holds %v (%v), want nothing", args, left, err)
+		}
 	}
 }
 

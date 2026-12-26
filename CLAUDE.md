@@ -394,7 +394,8 @@ float64 math.
   rows a later commit holds is superseded (`markSuperseded`, from names
   alone): never read, warned about at open, deleted by expiry or first by
   the cap. Import files (`.i<gen>`, `importArchiveName`) of one day coexist:
-  none supersedes another, and only `archiveDay` replaces a day's files. The
+  none supersedes another, and only `archiveDay` (one day, every tag) or a
+  merge (a run of days, one tag, `mergeGroups`) replaces them. The
   cap spares today's files; any other file put in by hand is read as current. A merge must
   consume every current file of its tag its range overlaps (`mergeGroups`),
   or the names stop telling which files it replaced. Archives are tagged
@@ -410,7 +411,10 @@ float64 math.
   `publishImport` (`importpublish.go`) is the only writer of `.i<gen>`
   files: export, journal, rename, side tables once under the
   `import-applied:<gen>` marker, then the scratch file and marker go;
-  recovery at open finishes or re-attaches what a crash left. Lock order:
+  recovery at open finishes or re-attaches what a crash left. Scratch
+  parts are outside schema migration (`checkVersions` never sees
+  `duckdb-import/`): a `SchemaVersion` bump must publish or migrate any
+  pending part first, or it is read with the old columns. Lock order:
   sink mutex → `impMu` → `wmu` → `schemaMu` (`e.mu` a leaf); never take
   the sink mutex under `wmu` or `schemaMu`.
 - Each mode reads its own view: `all_app_records` / `all_test_records`

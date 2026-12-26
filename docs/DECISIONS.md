@@ -1001,11 +1001,16 @@ or has not yet answered.
   come from blocks of 4,096 of the live counter (`Store.TakeIDs`), one block
   per request at a time, so ids follow arrival and the last import is
   "latest" until the next live record. A multi-run `-gh-since` import
-  downloads newest first and stores oldest first. Chosen by the user
+  downloads newest first and stores oldest first. A single `-gh-run`
+  import now goes the same way, every job downloaded to a temporary
+  folder before any is stored (the spec had left it unchanged; the plan
+  routes both through one fetch-then-send path); the folder is removed
+  when the import ends, after a signal too. Chosen by the user
   (option B of the spec, `docs/superpowers/specs/2026-12-20-import-archive-design.md`).
 - **Why:** A 212 MB build (~2,000 files of JSON) is about 14 MB once in a
-  Parquet archive; through the writer it bloated `loghorn.duckdb` to a
-  batch's size and held the writer for each export. "Latest" means arrival
+  Parquet archive; through the writer, an import's rows stayed in
+  `loghorn.duckdb` until midnight archived their day, and they shared the
+  writer with live records. "Latest" means arrival
   (the user). Measured (`TestImportAtScale`, Apple M5 Pro, 48 GB,
   `memory_limit` 4 GiB): a synthetic build of 213 MB of `_raw` (2,117,360
   records in 40 jobs) imported five times on one day stored and published

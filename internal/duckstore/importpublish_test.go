@@ -356,6 +356,58 @@ func TestPublishAtBatchBytes(t *testing.T) {
 	}
 }
 
+// One request spans two part rotations and midnight (Review Focus 2): its
+// writes go to three parts, the middle one holding both days, and parts are
+// published while the request still writes. Every record is read once and
+// its tallies are counted once, before and after a reopen.
+func TestImportRequestAcrossRotationTalliesOnce(t *testing.T) {
+	old := importBatchBytes
+	importBatchBytes = 1000
+	t.Cleanup(func() { importBatchBytes = old })
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	e.importIdle = 50 * time.Millisecond
+	k, err := e.Import()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 6; i++ { // 400 bytes each: parts {1,2} {3,4} {5,6}
+		day := archDay
+		if i > 3 {
+			day = archDay + 1
+		}
+		r := withSeq(logRec(t, "s", "api", `,"n":1`), day<<32+i)
+		r.Raw = []byte(strings.Repeat("x", 400))
+		if _, err := k.Write([]record.Record{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k.Done()
+	check := func(when string) {
+		t.Helper()
+		defer e.ReadLock()() // as a reader does: a publish may still run
+		rowsOnce(t, e, 6)
+		if n := queryInt(t, e, "SELECT sum(n) FROM all_fields WHERE path = 'message'"); n != 6 {
+			t.Errorf("%s: the message field counts %d, want 6", when, n)
+		}
+	}
+	check("after Done") // parts and files mixed, as far as publishing got
+	waitFor(t, 10*time.Second, "every part published", func() bool {
+		return len(scratchNames(t, dir)) == 0 &&
+			queryInt(t, e, "SELECT count(*) FROM loghorn_db.main._meta WHERE key LIKE 'import-applied:%'") == 0
+	})
+	check("after publishing")
+	if n := len(importFiles(t, dir)); n != 4 { // one per part and day
+		t.Errorf("%d import files, want 4", n)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e = openFiles(t, dir, nil)
+	defer e.Close()
+	check("after reopen")
+}
+
 func TestPublishWhenIdle(t *testing.T) {
 	dir := t.TempDir()
 	e := openFiles(t, dir, nil)

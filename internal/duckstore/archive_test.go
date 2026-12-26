@@ -596,6 +596,31 @@ func TestDayOfOnlyImportsCollapses(t *testing.T) {
 	}
 }
 
+// A day of import files past the expiry cutoff is not collapsed (it would be
+// rewritten only to be deleted): the archive deletes its files as they are.
+func TestExpiredDayOfImportsIsNotCollapsed(t *testing.T) {
+	dir := t.TempDir()
+	importDay(t, dir)
+	var r warnRig
+	e := r.open(t, FileOptions{Dir: dir, KeepDays: 3})
+	defer e.Close()
+	if got := e.collapseDays(archDay, archDay+1, nil); !slices.Equal(got, []int{archDay}) {
+		t.Errorf("collapse days from the day itself: %v, want [%d]", got, archDay)
+	}
+	if got := e.collapseDays(archDay+1, archDay+2, nil); len(got) != 0 {
+		t.Errorf("collapse days past the cutoff: %v, want none", got)
+	}
+	if err := e.Archive(archDay + 10); err != nil {
+		t.Fatal(err)
+	}
+	if names := fileNames(e); len(names) != 0 {
+		t.Errorf("archives %v, want none", names)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, "*.parquet")); len(m) != 0 {
+		t.Errorf("files left: %v", m)
+	}
+}
+
 func TestRestartKeepsImportFilesCurrent(t *testing.T) {
 	dir := t.TempDir()
 	total := importDay(t, dir)

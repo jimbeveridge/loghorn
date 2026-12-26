@@ -720,6 +720,10 @@ func TestReserveLeavesLiveHalf(t *testing.T) {
 		seq++
 		return withSeq(logRec(t, "s", "api", ""), seq)
 	}
+	// Park the writer first: it takes this one record, then waits on wmu
+	// holding it, so it can take no batch of what follows before resume.
+	e.Add(next())
+	waitFor(t, 5*time.Second, "the writer parked", func() bool { return e.Queued() == 0 })
 	var wg sync.WaitGroup
 	for range 3 {
 		wg.Add(1)
@@ -732,8 +736,6 @@ func TestReserveLeavesLiveHalf(t *testing.T) {
 			}
 		}()
 	}
-	// The writer may have taken one batch before it paused; then the
-	// reservations fill half the queue.
 	waitFor(t, 5*time.Second, "half the queue reserved", func() bool { return e.Queued() == 5 })
 	for i := range 5 {
 		done := make(chan struct{})
@@ -760,7 +762,7 @@ func TestReserveLeavesLiveHalf(t *testing.T) {
 	if !e.Sync(time.Minute) {
 		t.Fatal("sync timed out")
 	}
-	if n := g.one(`SELECT count(*) FROM memory.main.records`); n != int64(150+5) {
-		t.Fatalf("stored %v, want %d", n, 150+5)
+	if n := g.one(`SELECT count(*) FROM memory.main.records`); n != int64(1+150+5) {
+		t.Fatalf("stored %v, want %d", n, 1+150+5)
 	}
 }

@@ -295,7 +295,7 @@ func (e *Engine) archive(today int) error {
 				errs = append(errs, err)
 			}
 		}
-		for _, d := range e.collapseDays(today, done) {
+		for _, d := range e.collapseDays(cutoff, today, done) {
 			if err := e.archiveDay(p, d); err != nil {
 				e.warnOnce(fmt.Sprintf("loghorn: DuckDB archive of %s failed (%s); its files stay as they are", dayName(d), firstLine(err)))
 				errs = append(errs, err)
@@ -342,10 +342,11 @@ func (e *Engine) closedDays(p *part, today int) []int {
 	return out
 }
 
-// collapseDays are the closed days (before today) not in done that hold more
-// than one current single-day file of one tag, as a day written by imports
-// alone does: archiveDay makes them one file per tag.
-func (e *Engine) collapseDays(today int, done map[int]bool) []int {
+// collapseDays are the closed days (before today, from cutoff on) not in done
+// that hold more than one current single-day file of one tag, as a day
+// written by imports alone does: archiveDay makes them one file per tag. A
+// day before cutoff is left to expireArchives, which deletes it next.
+func (e *Engine) collapseDays(cutoff, today int, done map[int]bool) []int {
 	type key struct {
 		day int
 		tag string
@@ -353,7 +354,7 @@ func (e *Engine) collapseDays(today int, done map[int]bool) []int {
 	n := map[key]int{}
 	var days []int
 	for _, f := range e.arch.files {
-		if f.superseded || f.first != f.last || f.first >= today || done[f.first] {
+		if f.superseded || f.first != f.last || f.first < cutoff || f.first >= today || done[f.first] {
 			continue
 		}
 		k := key{f.first, f.tag}

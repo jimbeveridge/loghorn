@@ -62,7 +62,7 @@ type ImportSink struct {
 }
 
 // errStopping is what a request gets once the sink is closed.
-var errStopping = errors.New("import: serve is stopping")
+var errStopping = errors.New("serve is stopping")
 
 // Import gives the engine's import sink, making it on first use, and counts
 // a request begun: the caller calls Done when the request ends. It fails for
@@ -334,20 +334,20 @@ func (k *ImportSink) kick() {
 	go func() {
 		defer k.pubWG.Done()
 		k.drain()
-		k.mu.Lock()
-		k.publishing = false
-		k.mu.Unlock()
 	}()
 }
 
 // drain publishes the pending parts one at a time, oldest first, taking mu
 // only to pick the next one (never while the publish holds wmu). It stops
 // at a part left pending: a failed publish (warned once) or one put off
-// (publishImport step 0); the next trigger tries it again.
+// (publishImport step 0); the next trigger tries it again. It clears
+// publishing in the same mu hold that decides to stop, so a part rotate
+// pends after that hold is kicked into a new publisher, never missed.
 func (k *ImportSink) drain() {
 	for {
 		k.mu.Lock()
 		if len(k.pending) == 0 {
+			k.publishing = false
 			k.mu.Unlock()
 			return
 		}
@@ -363,6 +363,9 @@ func (k *ImportSink) drain() {
 		}
 		if err != nil && !errors.Is(err, errStopped) {
 			k.warnf(fmt.Sprintf("loghorn: DuckDB: publishing import %s failed (%s); it stays in %s/ and is tried again later", filepath.Base(ip.path), firstLine(err), ImportDir))
+		}
+		if !done {
+			k.publishing = false
 		}
 		k.mu.Unlock()
 		if !done {

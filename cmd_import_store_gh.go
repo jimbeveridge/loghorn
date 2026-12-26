@@ -10,10 +10,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
@@ -153,12 +156,12 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 		fmt.Fprintln(env.stderr, "loghorn: no completed run since", since)
 		return 0
 	}
-	dir, err := os.MkdirTemp("", "loghorn-import-")
+	dir, done, err := importTempDir()
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
-	defer os.RemoveAll(dir)
+	defer done()
 	budget := o.gh.budget
 	var fetched []fetchedRun
 	var fetchErr error
@@ -294,11 +297,11 @@ func importableJobs(jobs []ghjob.Job) (in []ghjob.Job, running []ghjob.Job) {
 // (errRateLimit, with left set; the jobs downloaded before it are stored), a
 // log that can't be fetched or kept, or a broken request.
 func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) (runStored, error) {
-	dir, err := os.MkdirTemp("", "loghorn-import-")
+	dir, done, err := importTempDir()
 	if err != nil {
 		return runStored{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer done()
 	f, fetchErr := fetchGHRun(run, jobs, only, withRoot, o, path, sess, cfg, env, dir)
 	if fetchErr != nil && !errors.Is(fetchErr, errRateLimit) {
 		return f.res, fetchErr
@@ -308,6 +311,36 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 		return res, err
 	}
 	return res, fetchErr
+}
+
+// importTempDir makes the folder a stored GitHub import downloads job logs
+// to. The folder goes when the command ends, whatever the outcome: done
+// removes it, and a SIGINT, SIGTERM or SIGHUP before done removes it and
+// exits with the signal's status (128+N), as the signal's default would.
+func importTempDir() (dir string, done func(), err error) {
+	dir, err = os.MkdirTemp("", "loghorn-import-")
+	if err != nil {
+		return "", nil, err
+	}
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	stop := make(chan struct{})
+	go func() {
+		select {
+		case sig := <-sigs:
+			_ = os.RemoveAll(dir)
+			os.Exit(128 + signalNumber(sig))
+		case <-stop:
+		}
+	}()
+	var once sync.Once
+	return dir, func() {
+		once.Do(func() {
+			signal.Stop(sigs)
+			close(stop)
+			_ = os.RemoveAll(dir)
+		})
+	}, nil
 }
 
 // fetchGHRun downloads what storing run takes, writing each job's log to dir:
