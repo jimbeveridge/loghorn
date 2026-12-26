@@ -27,11 +27,13 @@ Store a finished log in loghorn serve: a file, stdin (-), or GitHub Actions
 jobs fetched with the gh CLI. Lines that name no app take -app (default: the
 file's base name, 'default' for stdin, the repository's name for GitHub).
 GitHub records are test data ('loghorn query -tests'), as are a file's with
--tests, and a GitHub job already stored is skipped. A run imports its first
-failed job (or its first job), -gh-all-jobs every job, and -gh-since every
-job of every completed run since TIME (3d, 12h, or RFC 3339) in the current
-repository or the one the URL names. A stored GitHub job comes with its
-trace: a span per job and step, with its error and warning lines as events.
+-tests. A GitHub job already stored is skipped, or with -replace fetched and
+stored again, and its earlier copy deleted once the new one is in. A run
+imports its first failed job (or its first job), -gh-all-jobs every job, and
+-gh-since every job of every completed run since TIME (3d, 12h, or RFC 3339)
+in the current repository or the one the URL names. A stored GitHub job comes
+with its trace: a span per job and step, with its error and warning lines as
+events.
 
 With -temp nothing is stored and no serve is needed: the records go to a
 temporary store with its own socket. '-- <command>' runs the command with
@@ -135,6 +137,7 @@ type importOpts struct {
 	src                importSrc
 	app                string // -app; "" = defaultApp, decided once the repository is known
 	tests, temp, serve bool
+	replace            bool     // -replace: import stored GitHub jobs again, in place of the stored copy
 	command            []string // after --
 	webPort            int
 	gh                 ghRunOpts
@@ -161,6 +164,7 @@ func cmdImport(args []string, env cliEnv) int {
 	serveFlag := fs.Bool("serve", false, "with -temp, keep the temporary store up until Ctrl-C; its socket path is the one line on stdout")
 	app := fs.String("app", "", "app of records that name none (default: the file's base name, 'default' for stdin, the repository's name for GitHub)")
 	tests := fs.Bool("tests", false, "store a file's or stdin's records as test data (GitHub records always are)")
+	replace := fs.Bool("replace", false, "with a GitHub import, store jobs already stored again and delete their earlier copy (default: skip them)")
 	webPort := fs.Int("web-port", 0, "with -temp, port for the web view (0 picks a free one)")
 	ghJob := fs.String("gh-job", "", "a GitHub Actions job's log, by job ID or job URL (needs gh)")
 	ghRun := fs.String("gh-run", "", "the first failed job of a GitHub Actions run, by run ID or run URL (needs gh)")
@@ -203,6 +207,10 @@ func cmdImport(args []string, env cliEnv) int {
 		return usageError(env, "-web-port needs -temp")
 	case *ghTrace && !*temp:
 		return usageError(env, "-gh-trace needs -temp: a stored import always stores the trace")
+	case *replace && !src.github():
+		return usageError(env, "-replace needs a GitHub import: other logs have no ID to find the earlier copy by")
+	case *replace && *temp:
+		return usageError(env, "-replace can't be used with -temp: a temporary store holds no earlier copy")
 	case set["gh-workflow"] && !since:
 		return usageError(env, "-gh-workflow needs -gh-since")
 	case set["gh-branch"] && !since:
@@ -223,7 +231,7 @@ func cmdImport(args []string, env cliEnv) int {
 		}
 	}
 	o := importOpts{
-		src: src, app: *app, tests: *tests, temp: *temp, serve: *serveFlag, command: command,
+		src: src, app: *app, tests: *tests, replace: *replace, temp: *temp, serve: *serveFlag, command: command,
 		webPort: *webPort, workflow: *ghWorkflow, branch: *ghBranch,
 		// One budget for the whole import, so a window of runs shares it.
 		gh: ghRunOpts{allJobs: *ghAllJobs || since, trace: *ghTrace, budget: &ghBudget{max: *ghMaxMB << 20}},

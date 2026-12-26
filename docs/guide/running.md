@@ -193,6 +193,15 @@ loghorn import -gh-all-jobs https://github.com/owner/repo/actions/runs/439549267
 loghorn import -gh-since 3d
 ```
 
+`-replace` imports GitHub jobs that are already stored again, for example after a
+loghorn update that reads more from a run. The new copy is stored first and the earlier
+one deleted after it, so nothing is lost if the import stops in between. A job whose log
+GitHub no longer has keeps its stored copy:
+
+```sh
+loghorn import -replace -gh-all-jobs https://github.com/owner/repo/actions/runs/43954926722
+```
+
 To look at a log without storing it, add `-temp`: the records go to a temporary store
 with its own socket, and nothing is kept. `-- <command>` runs the command with
 `LOGHORN_SOCKET` set to that socket, so `loghorn query`, `ui`, `here` and `status`

@@ -174,6 +174,30 @@ type ImportResult struct {
 	Records int `json:"records"`
 	Spans   int `json:"spans"`
 	Skipped int `json:"skipped"`
+	// FirstID is the first record's id (0: none stored). Records stored
+	// before this import have lower ones.
+	FirstID int64 `json:"first_id"`
+}
+
+// ReplacePath deletes the earlier copies of GitHub jobs an import stored
+// again (import -replace), taken on the socket only (POST): the body is a
+// ReplaceRequest, the answer a ReplaceResult once they are gone.
+const ReplacePath = "/api/import/replace"
+
+// ReplaceRequest names the jobs whose earlier copies go: their log records
+// by job ID, their spans and steps by the jobs' span IDs, and run root spans.
+// Only records with an id below Before go, which is the newer import's
+// first (ImportResult.FirstID).
+type ReplaceRequest struct {
+	JobIDs   []string `json:"job_ids,omitempty"`
+	JobSpans []string `json:"job_spans,omitempty"`
+	Roots    []string `json:"roots,omitempty"`
+	Before   int64    `json:"before"`
+}
+
+// ReplaceResult is how many records a ReplaceRequest deleted.
+type ReplaceResult struct {
+	Removed int64 `json:"removed"`
 }
 
 // ErrStopUnsupported is RequestStop's answer from a serve older than the

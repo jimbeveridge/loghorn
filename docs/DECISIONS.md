@@ -1036,6 +1036,30 @@ or has not yet answered.
   import block's range interleaves with live ids), or a day's import files
   measured adding over 50 ms to a query.
 
+## D-060 `import -replace` stores a GitHub job again and deletes the earlier copy
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (the flag); Claude (the rest)
+- **Decision:** With `-replace`, a GitHub import fetches and stores jobs it
+  would skip as already stored, then deletes their earlier copies with one
+  request on serve's socket (`/api/import/replace`): the job's log records
+  by `gh.job_id`, its spans by their IDs, all below the new copy's first
+  `_id`. The archives that hold them are rewritten without them through
+  `commit` (`Engine.RemoveReplaced`), and what they added to `_fields` and
+  `_instances` is subtracted. A file or stdin has no ID to find an earlier
+  copy by, so `-replace` refuses them, as it does `-temp`.
+- **Why:** A run imported by a loghorn that stored less (spans without
+  their repository) could not be mended: an import skips what is stored, and
+  an archive must not be edited by hand. Removing the file by hand left
+  the worktree list naming worktrees with no records. New first, old
+  second: a failure in between shows a record twice and is mended by
+  running it again, where the other order would lose it.
+- **Alternatives:** a general delete command (nothing else needs one yet, and
+  it can lose data); hiding replaced rows with a list of ids that every
+  query must check; rebuilding the whole index afterwards (it reads every
+  record).
+- **Would reopen it:** a need to delete anything other than a job just
+  stored again.
+
 ---
 
 ## Open questions

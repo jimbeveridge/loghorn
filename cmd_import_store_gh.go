@@ -33,7 +33,8 @@ import (
 // runStored counts what storing one run's jobs did.
 type runStored struct {
 	stored  int // jobs stored
-	skipped int // jobs already stored
+	skipped int // jobs already stored, and left as they are
+	again   int // jobs stored again in place of an earlier copy (-replace)
 	running int // jobs not yet completed, left out
 	unread  int // jobs left out at the -gh-max-mb limit
 	left    int // jobs not reached because the import stopped (rate limit)
@@ -51,8 +52,47 @@ type pendingJob struct {
 	h       sock.ImportHeader
 	logPath string // the job's log as ghLogData made it, in a temp file; "" = none
 	spans   [][]byte
-	jobID   int64 // 0 for the root
-	bytes   int   // job-log bytes as downloaded
+	jobID   int64  // 0 for the root
+	bytes   int    // job-log bytes as downloaded
+	spanID  string // the job's or root's span ID
+	again   bool   // serve has an earlier copy, which this one replaces
+}
+
+// replacing collects the earlier copies an import with -replace has stored
+// again, so that one request deletes them all: each request rewrites the
+// archives that hold them.
+type replacing struct{ q sock.ReplaceRequest }
+
+// sent notes that p is stored, its first record as id first.
+func (r *replacing) sent(p pendingJob, first int64) {
+	if first > 0 && (r.q.Before == 0 || first < r.q.Before) {
+		r.q.Before = first
+	}
+	switch {
+	case !p.again:
+	case p.jobID == 0:
+		r.q.Roots = append(r.q.Roots, p.spanID)
+	default:
+		r.q.JobIDs = append(r.q.JobIDs, strconv.FormatInt(p.jobID, 10))
+		r.q.JobSpans = append(r.q.JobSpans, p.spanID)
+	}
+}
+
+// finish deletes the earlier copies of what was sent. Until it succeeds
+// serve holds both copies, which its error says how to mend.
+func (r *replacing) finish(path string, stderr io.Writer) error {
+	if len(r.q.JobIDs)+len(r.q.Roots) == 0 {
+		return nil
+	}
+	fmt.Fprintln(stderr, "loghorn: deleting the earlier copy…")
+	n, err := shipper.Replace(path, r.q)
+	if err == nil && n == 0 {
+		err = errors.New("serve found no record of it")
+	}
+	if err != nil {
+		return fmt.Errorf("the new copy is stored, but the earlier one could not be deleted (%v), so both are there; import again with -replace to delete it", err)
+	}
+	return nil
 }
 
 // fetchedRun is a run downloaded and not yet stored.
@@ -202,11 +242,13 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 		return cmp.Or(cmp.Compare(a.created, b.created), cmp.Compare(len(a.run.Run), len(b.run.Run)), cmp.Compare(a.run.Run, b.run.Run))
 	})
 	var tot runStored
+	var rep replacing
 	stored := 0
 	for _, f := range fetched {
-		res, err := sendGHRun(f, path, cfg)
+		res, err := sendGHRun(f, path, cfg, &rep)
 		tot.stored += res.stored
 		tot.skipped += res.skipped
+		tot.again += res.again
 		tot.running += res.running
 		tot.unread += res.unread
 		tot.records += res.records
@@ -216,9 +258,13 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 			stored++
 		}
 		if err != nil {
-			fmt.Fprintln(env.stderr, "loghorn:", err)
+			fmt.Fprintln(env.stderr, "loghorn:", errors.Join(err, rep.finish(path, env.stderr)))
 			return 1
 		}
+	}
+	if err := rep.finish(path, env.stderr); err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return 1
 	}
 	if limited {
 		rateLimitStop(env.stderr, tot.stored, left, notReached)
@@ -232,6 +278,9 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 	s := fmt.Sprintf("loghorn: stored %s of %s since %s", plural(tot.stored, "job"), plural(stored, "run"), since)
 	if tot.bytes > 0 {
 		s += " (" + byteSize(tot.bytes) + ")"
+	}
+	if tot.again > 0 {
+		s += fmt.Sprintf("; replaced %d already stored", tot.again)
 	}
 	if tot.skipped > 0 {
 		s += fmt.Sprintf("; %d already stored", tot.skipped)
@@ -263,6 +312,9 @@ func runSummary(run string, r runStored) string {
 	}
 	if len(what) > 0 {
 		s += " (" + strings.Join(what, ", ") + ")"
+	}
+	if r.again > 0 {
+		s += fmt.Sprintf("; replaced %d already stored", r.again)
 	}
 	if r.skipped > 0 {
 		s += fmt.Sprintf("; %d already stored", r.skipped)
@@ -306,8 +358,9 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 	if fetchErr != nil && !errors.Is(fetchErr, errRateLimit) {
 		return f.res, fetchErr
 	}
-	res, err := sendGHRun(f, path, cfg)
-	if err != nil {
+	var rep replacing
+	res, err := sendGHRun(f, path, cfg, &rep)
+	if err := errors.Join(err, rep.finish(path, env.stderr)); err != nil {
 		return res, err
 	}
 	return res, fetchErr
@@ -346,8 +399,10 @@ func importTempDir() (dir string, done func(), err error) {
 // fetchGHRun downloads what storing run takes, writing each job's log to dir:
 // one request per job, its log's records then its spans, the job span last,
 // which is the job's dedup marker. Jobs whose marker serve already has are
-// skipped before any log is fetched. The run's root span is a request of its
-// own, once every job of the run has completed and when serve lacks it. The
+// skipped before any log is fetched, or with -replace fetched as well (a log
+// GitHub no longer has leaves the stored copy alone). The run's root span is
+// a request of its own, once every job of the run has completed and when
+// serve lacks it or -replace is given. The
 // run returned holds what was downloaded before an error.
 func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv, dir string) (fetchedRun, error) {
 	f := fetchedRun{run: run}
@@ -410,7 +465,7 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 
 	var todo []ghjob.Job
 	for _, j := range in {
-		if stored[ghtrace.JobSpanID(repo, j.ID)] {
+		if stored[ghtrace.JobSpanID(repo, j.ID)] && !o.replace {
 			res.skipped++
 		} else {
 			todo = append(todo, j)
@@ -439,7 +494,8 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 		fmt.Fprintf(env.stderr, "loghorn: job %s %q (%s)\n", l.id, l.name, byteSize(len(data)))
 		log := ghtrace.ReadLog(data)
 		spans := ghtrace.JobSpans(jobs, j, &log, topts)
-		p := pendingJob{h: importHeader(app, otlp.NewRunID(time.Now()), cfg.Input, l.attrs), spans: spans, jobID: j.ID, bytes: len(data)}
+		p := pendingJob{h: importHeader(app, otlp.NewRunID(time.Now()), cfg.Input, l.attrs), spans: spans, jobID: j.ID, bytes: len(data),
+			spanID: ghtrace.JobSpanID(repo, j.ID), again: stored[ghtrace.JobSpanID(repo, j.ID)]}
 		if entries := ghLogData(data, &l); len(entries) > 0 {
 			p.logPath = filepath.Join(dir, l.id+".log")
 			if err := os.WriteFile(p.logPath, entries, 0o600); err != nil {
@@ -448,15 +504,16 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 		}
 		f.jobs = append(f.jobs, p)
 	}
-	if rootOK && withRoot && !stored[rootID] {
-		f.root = &pendingJob{h: importHeader(app, otlp.NewRunID(time.Now()), cfg.Input, runAttrs(run.Host, repo, jobs)), spans: [][]byte{root}}
+	if rootOK && withRoot && (!stored[rootID] || o.replace) {
+		f.root = &pendingJob{h: importHeader(app, otlp.NewRunID(time.Now()), cfg.Input, runAttrs(run.Host, repo, jobs)), spans: [][]byte{root}, spanID: rootID, again: stored[rootID]}
 	}
 	return f, nil
 }
 
 // sendGHRun stores a fetched run in the serve at path, its jobs in order and
-// then its root, and returns f.res with what was stored added.
-func sendGHRun(f fetchedRun, path string, cfg config.Config) (runStored, error) {
+// then its root, and returns f.res with what was stored added. rep notes what
+// was stored, for the caller to finish.
+func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing) (runStored, error) {
 	res := f.res
 	for _, p := range f.jobs {
 		var log []byte
@@ -469,6 +526,10 @@ func sendGHRun(f fetchedRun, path string, cfg config.Config) (runStored, error) 
 		r, err := storeJob(path, p.h, log, p.spans, cfg)
 		if err != nil {
 			return res, storeFailure(fmt.Sprintf("job %d", p.jobID), err)
+		}
+		rep.sent(p, r.FirstID)
+		if p.again {
+			res.again++
 		}
 		res.stored++
 		res.records += r.Records
@@ -483,6 +544,7 @@ func sendGHRun(f fetchedRun, path string, cfg config.Config) (runStored, error) 
 			}
 			return res, fmt.Errorf("serve stopped answering while storing run %s's root span (%v); importing again stores it", f.run.Run, err)
 		}
+		rep.sent(*f.root, r.FirstID)
 		res.spans += r.Spans
 	}
 	return res, nil

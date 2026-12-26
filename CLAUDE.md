@@ -404,6 +404,11 @@ float64 math.
   versions and are superseded once a higher-gen tagged file contains their
   range (rule 4). A current mixed file blocks its week's merges until the
   v5 finish splits it.
+- Stored rows are deleted one by one only by `Engine.RemoveReplaced`
+  (`remove.go`, `import -replace`), after their newer copy is stored. It
+  rewrites whole archive groups through `commit`, the groups
+  `markSuperseded` expects, and subtracts the rows from `_fields` and
+  `_instances`: a new tally or index column must be handled there too.
 - Imports never go through the writer (D-059). `store.ImportRequest`
   numbers its records from id blocks (`Store.TakeIDs`) and writes them to
   the import sink (`ImportSink`, `importsink.go`), whose scratch parts are

@@ -106,6 +106,48 @@ func TestImportGHOneWorktree(t *testing.T) {
 	}
 }
 
+// -replace stores a stored run again and deletes the earlier copy: the store
+// then holds the run once, under new ids, and an import without it skips.
+func TestImportGHReplace(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	const ids = "SELECT (SELECT count(DISTINCT \"loghorn.run.id\") FROM logs) AS runs, (SELECT min(\"loghorn.run.id\") FROM logs) AS first"
+	before := e.runIn(t, nil, nil, "query", "-sql", ids, "-tests").stdout
+	resetCalls(t, dir)
+	r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	if n := stubCalls(t, dir, "/logs"); n != 2 {
+		t.Errorf("%d log requests, want both jobs' again", n)
+	}
+	wantStderr(t, r, "loghorn: run 900: stored 2 jobs (", "; replaced 2 already stored\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("test mode: %q, want 3 logs and 7 spans", got)
+	}
+	if after := e.runIn(t, nil, nil, "query", "-sql", ids, "-tests").stdout; after == before {
+		t.Errorf("the logs are still the first import's: %q", after)
+	}
+	r = e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	wantStderr(t, r, "loghorn: run 900: stored 0 jobs; 2 already stored\n")
+}
+
+// -replace with one job leaves the run's other job as it is, and with
+// nothing stored yet it is a plain import.
+func TestImportGHReplaceOneJob(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	if strings.Contains(r.stderr, "replaced") || strings.Contains(r.stderr, "deleting") {
+		t.Errorf("nothing was stored before: %q", r.stderr)
+	}
+	r = e.importGH(t, env, 0, "-gh-run", stubRunURL, "-replace")
+	wantStderr(t, r, "stored 1 job (", "; replaced 1 already stored\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("test mode: %q, want 3 logs and 7 spans", got)
+	}
+}
+
 // The same import again at once stores nothing new and fetches no log: the
 // first import's last answer came after its commit, so dedup sees it all.
 func TestImportGHRunTwiceStoresNothingNew(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
@@ -87,8 +88,31 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res.Skipped += refused
+	res.FirstID = req.FirstID()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
+}
+
+// handleReplace deletes the earlier copies of GitHub jobs an import stored
+// again. Only the socket mounts it.
+func (s *Server) handleReplace(w http.ResponseWriter, r *http.Request) {
+	if s.memory {
+		http.Error(w, "serve's store is in memory only ("+s.memoryWhy+"); it holds no earlier import", http.StatusServiceUnavailable)
+		return
+	}
+	var q sock.ReplaceRequest
+	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+		http.Error(w, "replace: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	n, err := s.st.RemoveReplaced(duckstore.Replaced{JobIDs: q.JobIDs, JobSpans: q.JobSpans, Roots: q.Roots, Before: q.Before})
+	if err != nil {
+		s.logf("removing replaced records failed: %s", firstLine(err))
+		http.Error(w, "replace: "+firstLine(err), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(sock.ReplaceResult{Removed: n})
 }
 
 // importOne stores one body line.

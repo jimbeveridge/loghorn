@@ -101,6 +101,8 @@ func TestImportUsageErrors(t *testing.T) {
 		{[]string{"-gh-run", "6", "-gh-all-jobs", "-gh-max-mb", "-1"}, "-gh-max-mb wants 0 (no limit) to"},
 		{[]string{"-gh-run", "6", "-gh-trace"}, "-gh-trace needs -temp: a stored import always stores the trace"},
 		{[]string{"-web-port", "0", "f"}, "-web-port needs -temp"},
+		{[]string{"-replace", "f"}, "-replace needs a GitHub import: other logs have no ID to find the earlier copy by"},
+		{[]string{"-replace", "-temp", "-serve", "-gh-run", "6"}, "-replace can't be used with -temp: a temporary store holds no earlier copy"},
 		{[]string{"-gh-since", "soon"}, `-gh-since "soon": want a relative time such as 3d or 12h, or RFC 3339`},
 		{[]string{"-temp", "-gh-job", "5", "-gh-all-jobs", "--", "true"}, "-gh-all-jobs needs a GitHub Actions run"},
 		{[]string{}, "import needs one log"},
