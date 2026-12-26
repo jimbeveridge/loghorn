@@ -97,7 +97,8 @@ const stubJobs901 = `{"total_count":2,"jobs":[
 // files replaces the default files (jobs.json, job12.json, log11.txt,
 // log12.txt) or adds others (log13.txt, say); an empty body removes one, so a
 // request for it fails as a missing log does. A file ratelimit<id> makes the
-// request for that job's log fail as GitHub's rate limit does. Each
+// request for that job's log fail as GitHub's rate limit does; a file
+// hold<id> makes it touch held<id> and wait (up to 10s) for a file release. Each
 // request's path is appended to <dir>/calls. It returns the environment to
 // run loghorn with, and the stub's directory.
 func withStubGH(t *testing.T, files map[string]string) ([]string, string) {
@@ -132,6 +133,7 @@ case "$last" in
   *"/actions/jobs/"*"/logs")
     id=${last%/logs}; id=${id##*/}
     if [ -f "$d/ratelimit$id" ]; then echo "API rate limit exceeded for user ID 1. (HTTP 403)" >&2; exit 1; fi
+    if [ -f "$d/hold$id" ]; then touch "$d/held$id"; i=0; while [ ! -f "$d/release" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; fi
     if [ -f "$d/log$id.txt" ]; then cat "$d/log$id.txt"; else echo "HTTP 404: no log $id" >&2; exit 1; fi ;;
   *"/actions/jobs/12") cat "$d/job12.json" ;;
   *) echo "HTTP 404: unexpected $last" >&2; exit 1 ;;

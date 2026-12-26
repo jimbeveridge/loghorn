@@ -139,7 +139,13 @@
 - Input that is deleted once recorded (the incoming spool) must go through
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
-  lost. A memory-fallback serve adopts nothing.
+  lost. `AddWait` waits for its queue slot (`Engine.Reserve`, up to half the
+  queue) before it takes `s.mu`, so it never holds up a live `Add`; never
+  wait for engine room under `s.mu` (D-058). A memory-fallback serve adopts
+  nothing. serve's `/import` is not such input: it goes through
+  `store.ImportRequest` (`recorder.Options.Import`) to the engine's import
+  sink, numbering from `Store.TakeIDs` blocks with its own time state; never
+  route an import through `AddWait` or `Store.Add`.
 - `internal/collect` stays free of DuckDB, `wrap` and `recorder`
   (`cmd/loghorn-ci` builds without cgo). A failed write answers a status SDKs
   don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
@@ -387,7 +393,10 @@ float64 math.
   files exist. A file put back by hand (or left by a lost journal) whose
   rows a later commit holds is superseded (`markSuperseded`, from names
   alone): never read, warned about at open, deleted by expiry or first by
-  the cap; any other file put in by hand is read as current. A merge must
+  the cap. Import files (`.i<gen>`, `importArchiveName`) of one day coexist:
+  none supersedes another, and only `archiveDay` (one day, every tag) or a
+  merge (a run of days, one tag, `mergeGroups`) replaces them. The
+  cap spares today's files; any other file put in by hand is read as current. A merge must
   consume every current file of its tag its range overlaps (`mergeGroups`),
   or the names stop telling which files it replaced. Archives are tagged
   (`.app.`: `_test` false, `.test.`: true; `archiveName`), and `commit`
@@ -395,6 +404,19 @@ float64 math.
   versions and are superseded once a higher-gen tagged file contains their
   range (rule 4). A current mixed file blocks its week's merges until the
   v5 finish splits it.
+- Imports never go through the writer (D-059). `store.ImportRequest`
+  numbers its records from id blocks (`Store.TakeIDs`) and writes them to
+  the import sink (`ImportSink`, `importsink.go`), whose scratch parts are
+  `duckdb-import/import-<n>.duckdb` on a connection of their own.
+  `publishImport` (`importpublish.go`) is the only writer of `.i<gen>`
+  files: export, journal, rename, side tables once under the
+  `import-applied:<gen>` marker, then the scratch file and marker go;
+  recovery at open finishes or re-attaches what a crash left. Scratch
+  parts are outside schema migration (`checkVersions` never sees
+  `duckdb-import/`): a `SchemaVersion` bump must publish or migrate any
+  pending part first, or it is read with the old columns. Lock order:
+  sink mutex → `impMu` → `wmu` → `schemaMu` (`e.mu` a leaf); never take
+  the sink mutex under `wmu` or `schemaMu`.
 - Each mode reads its own view: `all_app_records` / `all_test_records`
   (`recordsView(tests)`, `RecordsView` from package store) over the hot
   tables and that tag's archives (`archiveSelects(tag)`), with mixed files

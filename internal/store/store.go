@@ -149,11 +149,24 @@ func (s *Store) AddWait(r record.Record, received time.Time) {
 const liveDay = -1
 
 // add is Add with the id's day given; wait makes it wait for room in the
-// writer's queue rather than skip (input that must not be lost: replays, the text upgrade).
+// writer's queue rather than skip (input that must not be lost: replays, the
+// text upgrade). The wait is a reservation taken before s.mu: waiting under
+// s.mu would hold up every live Add (D-058). Ids and SetTime fills still
+// reach the writer in order, because both are queued under s.mu.
 func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 	put := s.e.Add
 	if wait {
-		put = s.e.AddWait
+		s.e.Reserve()
+		used := false
+		defer func() {
+			if !used {
+				s.e.Unreserve()
+			}
+		}()
+		put = func(r record.Record) {
+			used = true
+			s.e.AddReserved(r)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -203,6 +216,28 @@ func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 // both fail to read the same day still start here alike.)
 const seqUnread = 1 << 31
 
+// importIDBlock is how many ids an import request takes at a time
+// (TakeIDs): its records number within the block, so a request never takes
+// s.mu per record, and ids still follow arrival across requests and live
+// records.
+const importIDBlock = 4096
+
+// TakeIDs gives out the next importIDBlock ids of the arrival day: the
+// caller numbers records day<<32 + first .. first+n-1. Live records and later
+// blocks number after them.
+func (s *Store) TakeIDs() (day, first, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	day = max(DayNumber(s.now()), s.liveDay) // never back: the clock can step
+	s.liveDay = day
+	if !s.seqRead[day] {
+		s.readSeq(day)
+	}
+	first = s.seq[day] + 1
+	s.seq[day] += importIDBlock
+	return day, first, importIDBlock
+}
+
 // readSeq continues day's ids after the ones stored for it: a day first
 // seen here may hold ids from an earlier run (a clock that was ahead). When
 // they can't be read, the day's ids continue after the highest given out
@@ -232,6 +267,14 @@ func (s *Store) Synced() bool { return s.e.Sync(0) }
 
 // SetMaxQueue changes the writer's queue bound (for tests and tuning).
 func (s *Store) SetMaxQueue(n int) { s.e.SetMaxQueue(n) }
+
+// SetImportIdle changes how long imports wait, once none is under way,
+// before they are published (duckstore.Engine.SetImportIdle; for tests).
+func (s *Store) SetImportIdle(d time.Duration) { s.e.SetImportIdle(d) }
+
+// SetRejectRow makes the writers refuse the rows reject matches as bad data
+// (duckstore.Engine.SetRejectRow; for tests).
+func (s *Store) SetRejectRow(reject func(record.Record) bool) { s.e.SetRejectRow(reject) }
 
 // HasMode reports whether the store holds a record of a process in the mode
 // (tests: a test process; else an app one), by the instance index. An error

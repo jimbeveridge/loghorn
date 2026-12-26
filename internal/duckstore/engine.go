@@ -32,6 +32,9 @@ const (
 	MaxQueue = 200_000
 	// maxBatch caps the records written in one batch.
 	maxBatch = 20_000
+	// MaxBatch is maxBatch, for callers that batch their own writes (an
+	// import request's ImportSink.Write).
+	MaxBatch = maxBatch
 )
 
 // memoryLimit caps DuckDB's buffer pool in bytes (its default is 80% of
@@ -64,6 +67,7 @@ type Engine struct {
 	mu        sync.Mutex
 	cond      *sync.Cond
 	queue     []item
+	reserved  int    // queue slots held by Reserve, not yet filled
 	added     uint64 // records accepted by Add (queued or skipped)
 	committed uint64 // records written or given up on
 	closing   bool
@@ -86,10 +90,21 @@ type Engine struct {
 	rejectRow               func(record.Record) bool // tests: rows to refuse as bad data
 	tmpDir                  string                   // an in-memory engine's spill folder: made when DuckDB spills, removed at Close
 	failHotDays             bool                     // tests: the hot days can't be read
+	noHotFilter             bool                     // tests: archives are read without leaving out the hot ids (archiveSelects)
 	stopCommitAfter         int                      // tests: stop a commit after step 1 (first rename), 2 (renames) or 3 (view swap); see commit
 	failReplaceSync         bool                     // tests: the folder sync after commit removes the replaced files fails
+	failImport              bool                     // tests: writes and probes on an import part fail
+	stopImportAfter         int                      // tests: stop a publish at its step k (1-6); see publishImport
+	afterImportExport       func() error             // tests: runs after a publish's export; an error stops it there
+	importIdle              time.Duration            // how long the sink waits with no request before publishing (defaultImportIdle)
 	warned                  map[string]bool          // warnings already given
 	ix                      *indexer                 // assigns records to _instances rows
+
+	// impMu guards imp and impNext. It comes after the sink's mutex and
+	// before wmu in the lock order.
+	impMu   sync.Mutex
+	imp     *ImportSink // made by the first Import
+	impNext int         // the least scratch number not yet given out (nextImportN)
 
 	// modelMu guards the table model's views: WithModel replaces them
 	// holding it, and queries over them hold it for reading. model is the
@@ -188,9 +203,11 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 		warn = func(string) {}
 	}
 	e := &Engine{connector: c, db: db, wc: wc, in: in, parser: adapter.New(in), warn: warn,
-		warned: map[string]bool{}}
+		warned: map[string]bool{}, importIdle: defaultImportIdle}
 	e.cond = sync.NewCond(&e.mu)
-	e.ix = newIndexer(e.loadSession, e.loadTest)
+	e.ix = newIndexer(
+		func(k pidKey) (pidSession, bool) { return e.loadSessionOn(e.wc, e.warnOnce, k) },
+		func(k procKey) bool { return e.loadTestOn(e.wc, e.warnOnce, k) })
 	e.maxQueue = MaxQueue
 	for _, st := range []string{
 		"SET memory_limit = " + lit(strconv.FormatInt(memoryLimit>>20, 10)+"MiB"),
@@ -215,6 +232,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 func (e *Engine) start() {
 	e.wdone = make(chan struct{})
 	go e.writer()
+	e.armPending()
 }
 
 // ReadLock keeps the views' tables in place while a query runs; call the
@@ -246,20 +264,12 @@ func (e *Engine) Version() uint64 { return e.version.Load() }
 
 // Add queues r for writing; r.Seq is its _id. It never blocks on DuckDB:
 // past the queue bound the record is skipped, and so lost, and counted (see
-// closeFiles).
-func (e *Engine) Add(r record.Record) { e.add(r, false) }
-
-// AddWait is Add for input that must not be lost (replays, the one-time
-// import of old text logs): when the queue is full it waits for room instead
-// of skipping.
-func (e *Engine) AddWait(r record.Record) { e.add(r, true) }
-
-func (e *Engine) add(r record.Record, wait bool) {
+// closeFiles). Input that must not be lost reserves its slot first
+// (Reserve, then AddReserved); Store.AddWait does that before taking s.mu,
+// so its wait never holds up a live Add.
+func (e *Engine) Add(r record.Record) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for wait && len(e.queue) >= e.maxQueue && !e.closing {
-		e.cond.Wait()
-	}
 	e.added++
 	if e.closing {
 		e.committed++
@@ -278,6 +288,58 @@ func (e *Engine) add(r record.Record, wait bool) {
 	e.cond.Broadcast()
 }
 
+// Reserve waits for room in the writer's queue and holds one slot for a
+// later AddReserved (or Unreserve). Reservations stop at half the queue, so
+// a waiting producer always leaves the other half to Add (D-058). It
+// returns at once once the engine is closing.
+func (e *Engine) Reserve() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for len(e.queue)+e.reserved >= max(1, e.maxQueue/2) && !e.closing {
+		e.cond.Wait()
+	}
+	e.reserved++
+}
+
+// AddReserved queues r in a slot Reserve held. It never skips: the slot
+// was counted against the queue bound when it was reserved.
+func (e *Engine) AddReserved(r record.Record) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reserved--
+	e.added++
+	if e.closing {
+		e.committed++
+		return
+	}
+	e.queue = append(e.queue, item{r: r})
+	e.cond.Broadcast()
+}
+
+// Unreserve gives back a slot Reserve held without queueing anything.
+func (e *Engine) Unreserve() {
+	e.mu.Lock()
+	e.reserved--
+	e.cond.Broadcast()
+	e.mu.Unlock()
+}
+
+// PauseWriter holds the writer before its next batch until resume is
+// called (for tests, like SetMaxQueue). To park the writer: PauseWriter,
+// Add one record, wait for Queued() == 0; it then holds that batch on wmu
+// and takes nothing else.
+func (e *Engine) PauseWriter() (resume func()) {
+	e.wmu.Lock()
+	return e.wmu.Unlock
+}
+
+// Queued is the number of items in the writer's queue (for tests).
+func (e *Engine) Queued() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.queue)
+}
+
 // SetMaxQueue changes the queue bound (for tests and tuning).
 func (e *Engine) SetMaxQueue(n int) {
 	e.mu.Lock()
@@ -285,8 +347,27 @@ func (e *Engine) SetMaxQueue(n int) {
 	e.mu.Unlock()
 }
 
+// SetImportIdle changes how long the import sink waits, once no request is
+// under way, before it publishes (for tests, like SetMaxQueue). Set it before
+// imports begin.
+func (e *Engine) SetImportIdle(d time.Duration) {
+	e.impMu.Lock()
+	e.importIdle = d
+	e.impMu.Unlock()
+}
+
+// SetRejectRow makes the writers (live and import) refuse every row reject
+// matches as bad data; nil refuses none (for tests, like SetMaxQueue). Set
+// it before the rows it is meant for are added, and before imports begin.
+func (e *Engine) SetRejectRow(reject func(record.Record) bool) {
+	e.wmu.Lock()
+	e.rejectRow = reject
+	e.wmu.Unlock()
+}
+
 // SetTime gives recs, added earlier with no time, the time t. It is applied
-// in order with the records queued around it.
+// in order with the records queued around it. Its fill item is appended
+// without a bound check, so a fill can push the queue past maxQueue.
 func (e *Engine) SetTime(recs []record.Record, t time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -339,7 +420,7 @@ func (e *Engine) writer() {
 		if len(e.queue) == 0 {
 			e.queue = nil
 		}
-		e.cond.Broadcast() // room for AddWait
+		e.cond.Broadcast() // room for Reserve
 		e.mu.Unlock()
 
 		e.wmu.Lock()
@@ -367,9 +448,10 @@ func (e *Engine) writer() {
 	}
 }
 
-// Close writes what is queued, stops the writer and closes DuckDB, after
-// checkpointing the database file.
+// Close publishes the import parts (closeImports), writes what is queued,
+// stops the writer and closes DuckDB, after checkpointing the database file.
 func (e *Engine) Close() error {
+	e.closeImports()
 	return e.close(e.closeFiles)
 }
 
@@ -396,6 +478,12 @@ func (e *Engine) close(before func() error) error {
 }
 
 func (e *Engine) closeDB() error {
+	e.impMu.Lock()
+	k := e.imp
+	e.impMu.Unlock()
+	if k != nil {
+		k.closeConn()
+	}
 	e.wc.Close()
 	err := e.db.Close()
 	if cerr := e.connector.Close(); err == nil {

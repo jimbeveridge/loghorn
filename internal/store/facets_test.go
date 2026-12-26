@@ -593,3 +593,42 @@ func TestDefaultsRankByArrival(t *testing.T) {
 		t.Errorf("env list %+v, %v; want %s first", envs, err, record.EnvDefault)
 	}
 }
+
+// TestDefaultFocusFollowsArrival: the default focus follows the latest
+// arrival whether it came live or through an import: an import's ids come
+// from a block taken when it arrives, above the live ids before it.
+func TestDefaultFocusFollowsArrival(t *testing.T) {
+	c := newClock(dayNow)
+	s := openLive(t, t.TempDir(), c)
+	defer s.Close()
+	ctx := context.Background()
+	at := dayNow.Add(-time.Hour)
+	run := func(env, inst string) record.Record {
+		return wsRec("shop", "laptop", shopRepo, "main", inst, at, "test.run.id", inst, "deployment.environment.name", env)
+	}
+	live := func(env, inst string) {
+		s.Add(run(env, inst), time.Time{})
+		s.Flush()
+	}
+	imp := func(env, inst string) {
+		q := begin(t, s)
+		q.Add(run(env, inst), time.Time{})
+		flushImport(t, q)
+	}
+	want := func(env string) {
+		t.Helper()
+		f, err := s.DefaultFocus(ctx, "shop", true)
+		if err != nil || f == nil || f.Env() != "local/"+env {
+			t.Fatalf("default focus %+v, %v; want local/%s", f, err, env)
+		}
+	}
+	live("a", "A1")
+	imp("b", "B1")
+	want("b")
+	live("a", "A2")
+	want("a")
+	imp("c", "C1")
+	want("c")
+	live("a", "A3")
+	want("a")
+}

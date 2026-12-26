@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
@@ -159,8 +160,54 @@ func TestImportAnswersAfterCommit(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("got %d %q", code, body)
 	}
-	if !s.st.Synced() {
-		t.Error("the 200 came before everything was written")
+	// The answer follows the sink's commit: the rows are readable at once
+	// (Synced covers only the live writer's queue, not imports).
+	if got := len(records(s)); got != len(lines) {
+		t.Errorf("right after the 200, %d of %d lines readable", got, len(lines))
+	}
+}
+
+// TestImportSeenRightAfterAnswer: every line is readable as soon as the 200
+// comes, and still once, no more, after the idle publish has moved them to
+// import files and removed the scratch file.
+func TestImportSeenRightAfterAnswer(t *testing.T) {
+	o := testOpts(t)
+	s := start(t, o)
+	s.st.SetImportIdle(50 * time.Millisecond)
+	lines := make([]string, 50)
+	for i := range lines {
+		lines[i] = lineOf(fmt.Sprintf("seen %d", i))
+	}
+	code, body, res := postImport(t, s, sock.ImportHeader{App: "capture", RunID: "seen"}, append(lines, `{"span":`+importSpan+`}`)...)
+	if code != 200 || res.Records != len(lines) || res.Spans != 1 {
+		t.Fatalf("got %d %q %+v", code, body, res)
+	}
+	want := len(lines) + 1
+	if got := len(records(s)); got != want {
+		t.Fatalf("right after the 200, %d of %d records readable", got, want)
+	}
+	dir := filepath.Join(o.DataDir, duckstore.ImportDir)
+	waitFor(t, "the idle publish to empty "+dir, func() bool {
+		ents, err := os.ReadDir(dir)
+		return err == nil && len(ents) == 0
+	})
+	if got := len(records(s)); got != want {
+		t.Errorf("after the publish, %d records readable, want %d", got, want)
+	}
+}
+
+// TestImportRefusedRecordCounted: a record the sink refuses for its own
+// data is skipped, counted in the answer, and the rest are stored.
+func TestImportRefusedRecordCounted(t *testing.T) {
+	s := start(t, testOpts(t))
+	s.st.SetRejectRow(func(r record.Record) bool { return strings.Contains(string(r.Raw), "bad one") })
+	code, body, res := postImport(t, s, sock.ImportHeader{App: "capture", RunID: "rej"},
+		lineOf("good one"), lineOf("bad one"), lineOf("good two"))
+	if code != 200 || res.Skipped != 1 || res.Records != 3 {
+		t.Fatalf("got %d %q %+v; want 200 with one skipped", code, body, res)
+	}
+	if got := stored(s); got != "good one\ngood two\n" {
+		t.Errorf("stored %q", got)
 	}
 }
 

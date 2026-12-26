@@ -188,6 +188,14 @@ No Critical findings. Fixed:
 
 Left as known limits: below.
 
+### Imports as Parquet (2026-12-25, D-059)
+
+GitHub imports write a scratch DuckDB file in `duckdb-import/` and publish
+it as `.i<gen>` Parquet files, off the writer; five imports of a 213 MB build
+on one day grew `loghorn.duckdb` by no more than the live records' own
+share, and the worst live `Add` went from 0.13 to 1.05 ms, far under the
++50 ms bound (`TestImportAtScale`, `TestImportFilesSurviveRestart`).
+
 ### Known limits and gaps
 
 - DuckDB files don't shrink: after archiving, `loghorn.duckdb` keeps its

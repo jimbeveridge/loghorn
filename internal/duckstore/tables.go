@@ -82,11 +82,14 @@ func fieldsDDL(ref string) string {
 // recordsTable holds logs and spans alike; _source tells them apart.
 const recordsTable = "records"
 
-// part is one records table: in memory or in the database file.
+// part is one records table: in memory, in the database file, or in an
+// import sink's scratch file (imported: written by the sink, never by the
+// writer, and not hot).
 type part struct {
 	alias    string // catalog
 	writable bool
 	file     bool
+	imported bool
 }
 
 func (p *part) ref() string          { return ident(p.alias) + ".main." + recordsTable }
