@@ -328,4 +328,62 @@ func TestImportSinceRateLimit(t *testing.T) {
 	env, _ := withStubGH(t, map[string]string{"ratelimit12": "x"})
 	r := e.importGH(t, env, 1, "-gh-since", "3d", "https://github.com/o/r")
 	wantStderr(t, r, "loghorn: GitHub's API rate limit is used up; stored 1 job, 1 left, and 1 run not reached. Import again after it resets")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n1\t3\n" {
+		t.Errorf("after the stop: %q, want the job downloaded before it", got)
+	}
+}
+
+// A window is stored oldest run first, though it is downloaded newest first:
+// every span of run 901 (the older) is numbered before any of run 900.
+func TestImportSinceStoresOldestFirst(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r")
+	q := e.runIn(t, nil, nil, "query", "-sql", "SELECT trace_id, name FROM spans ORDER BY seq", "-tests")
+	if q.code != 0 {
+		t.Fatalf("query: code %d stderr %q", q.code, q.stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(q.stdout), "\n")[1:]
+	older := "" // run 901's trace, known by its lint job
+	for _, l := range lines {
+		if id, name, _ := strings.Cut(l, "\t"); name == "lint" {
+			older = id
+		}
+	}
+	if older == "" || len(lines) != 10 {
+		t.Fatalf("want 10 spans with a lint job:\n%s", q.stdout)
+	}
+	newer := false
+	for _, l := range lines {
+		id, _, _ := strings.Cut(l, "\t")
+		if id != older {
+			newer = true
+		} else if newer {
+			t.Fatalf("a span of the older run follows one of the newer:\n%s", q.stdout)
+		}
+	}
+}
+
+// -gh-max-mb is spent on the newest runs, though the oldest is stored first,
+// and the downloaded logs are removed.
+func TestImportSinceBudgetStoresNewestOldestFirst(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, map[string]string{"log11.txt": bigLog})
+	tmp := t.TempDir()
+	env = append(env, "TMPDIR="+tmp, "TMP="+tmp)
+	r := e.importGH(t, env, 0, "-gh-since", "3d", "-gh-max-mb", "1", "https://github.com/o/r")
+	wantStderr(t, r, "loghorn: stored 1 job of 1 run since ")
+	q := e.runIn(t, nil, nil, "query", "-sql", "SELECT DISTINCT loghorn.attr(attributes, 'gh.job_id') AS job FROM logs", "-tests")
+	if want := "job\n11\n"; q.stdout != want {
+		t.Errorf("%q, want only the newest run's job 11 (stderr %q)", q.stdout, q.stderr)
+	}
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("temp dir holds %v, want nothing", left)
+	}
 }
