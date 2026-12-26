@@ -135,6 +135,11 @@ func TestMergeGroupsKeepOverlapsTogether(t *testing.T) {
 	if g := mergeGroups([]archiveFile{a, hot, b}, map[string]bool{hot.path: true}, 100); len(g) != 0 {
 		t.Errorf("groups %v, want none across the blocked file", g)
 	}
+	// Files of one day are never merged alone: a .g file of one day reads as
+	// an export of it.
+	if g := mergeGroups([]archiveFile{file(d, d, 1, 1), file(d, d, 2, 1)}, nil, 100); len(g) != 0 {
+		t.Errorf("groups %v, want none for one day", g)
+	}
 }
 
 // warnRig opens dir's files and keeps the warnings given.

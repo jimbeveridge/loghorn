@@ -643,3 +643,29 @@ func TestRestartKeepsImportFilesCurrent(t *testing.T) {
 		t.Errorf("rows %d, want %d (%v)", n, total, err)
 	}
 }
+
+// A day the collapse failed on (its import files left as they are) must not
+// be merged by itself: the merged file would supersede the other tag's.
+func TestMergeLeavesOneDayOfImports(t *testing.T) {
+	dir := t.TempDir()
+	total := importDay(t, dir)
+	var r warnRig
+	o := FileOptions{Dir: dir, KeepDays: 60}
+	e := r.open(t, o)
+	defer func() { e.Close() }()
+	e.wmu.Lock()
+	err := e.mergeArchives(archDay + 3)
+	e.wmu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e = r.open(t, o)
+	var n int
+	if err := e.DB().QueryRow("SELECT count(*) FROM all_records").Scan(&n); err != nil || n != total {
+		t.Errorf("rows %d, want %d (%v)", n, total, err)
+	}
+	if w := r.superseded(); len(w) != 0 {
+		t.Errorf("warnings %q", w)
+	}
+}
