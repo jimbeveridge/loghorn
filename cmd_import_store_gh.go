@@ -354,7 +354,7 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 	res := &f.res
 	repo := repoOf(run, jobs)
 	app := importApp(o.app, o.src, repo)
-	topts := ghtrace.Options{Repo: run.Repo, Service: app}
+	topts := ghtrace.Options{Host: run.Host, Repo: run.Repo, Service: app}
 	picked := jobs
 	budget := o.gh.budget
 	if only != 0 {

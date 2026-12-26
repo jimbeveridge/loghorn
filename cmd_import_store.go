@@ -41,7 +41,8 @@ func importTarget(env cliEnv) (path string, sess sock.Session, code int, ok bool
 
 // importHeader is the request's first line: the app of records that name
 // none, the import's run id, serve-side input settings and the attributes
-// every record gets.
+// every log line gets. A span line is stored as it is, so it must carry its
+// own (ghtrace writes them).
 func importHeader(app, runID string, in config.Input, attrs map[string]string) sock.ImportHeader {
 	h := sock.ImportHeader{App: app, RunID: runID, Attrs: attrs}
 	// config.Input is plain data, so Marshal cannot fail.

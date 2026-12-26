@@ -159,7 +159,8 @@ const StopPath = "/api/stop"
 // ImportResult, sent once everything is written.
 const ImportPath = "/api/import"
 
-// ImportHeader is the first line of an import body.
+// ImportHeader is the first line of an import body. RunID and Attrs go to its
+// log lines only: a span is stored as sent.
 type ImportHeader struct {
 	App   string            `json:"app"`
 	RunID string            `json:"run_id"`

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -81,6 +82,27 @@ func TestImportGHRunAllJobs(t *testing.T) {
 	}
 	if got := e.ghCounts(t, false); got != "logs\tspans\n0\t0\n" {
 		t.Errorf("app mode: %q, want none", got)
+	}
+}
+
+// A run's logs and spans (root, jobs and steps) name one repository, branch
+// and commit, so the page's worktree shows the whole run: with the spans'
+// missing, each worktree hid a part of it.
+func TestImportGHOneWorktree(t *testing.T) {
+	const vcs = `"vcs.repository.url.full" AS repo, "vcs.ref.head.name" AS branch, "vcs.ref.head.revision" AS revision`
+	const sql = "SELECT src, repo, branch, revision, count(*) AS n FROM (SELECT 'log' AS src, " + vcs + " FROM logs UNION ALL SELECT 'span', " + vcs + " FROM spans) GROUP BY ALL ORDER BY src"
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	q := e.runIn(t, nil, nil, "query", "-sql", sql, "-tests")
+	rows := strings.Split(strings.TrimSpace(q.stdout), "\n")
+	if len(rows) != 3 {
+		t.Fatalf("want one worktree for the logs and the same one for the spans, got:\n%s%s", q.stdout, q.stderr)
+	}
+	log, span := strings.Split(rows[1], "\t"), strings.Split(rows[2], "\t")
+	if !slices.Equal(log[1:4], span[1:4]) || !slices.Equal(log[1:4], []string{"https://github.com/o/r", "main", "aaaa"}) {
+		t.Errorf("want o/r, main and aaaa on logs and spans:\n%s", q.stdout)
 	}
 }
 

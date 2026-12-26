@@ -301,27 +301,14 @@ func ghLogData(data []byte, l *ghLog) []byte {
 }
 
 // jobAttrs are the attrs every log line of job j carries: its run, its job
-// and the repository's identity (vcs.*), so the focus columns are filled as
-// they are for run's records. repo is "owner/name" ("" leaves the URL out).
+// and the repository's identity (vcs.*, Job.VCS), so the focus columns are
+// filled as they are for run's records.
 func jobAttrs(host, repo string, j ghjob.Job) map[string]string {
-	m := map[string]string{
-		"gh.job":    ghjob.CleanText(j.Name),
-		"gh.job_id": strconv.FormatInt(j.ID, 10),
-	}
+	m := j.VCS(host, repo)
+	m["gh.job"] = ghjob.CleanText(j.Name)
+	m["gh.job_id"] = strconv.FormatInt(j.ID, 10)
 	if j.RunID != 0 {
 		m["cicd.pipeline.run.id"] = strconv.FormatInt(j.RunID, 10)
-	}
-	if repo != "" {
-		if host == "" {
-			host = "github.com"
-		}
-		m["vcs.repository.url.full"] = "https://" + host + "/" + repo
-	}
-	if j.Branch != "" {
-		m["vcs.ref.head.name"] = ghjob.CleanText(j.Branch)
-	}
-	if j.HeadSHA != "" {
-		m["vcs.ref.head.revision"] = ghjob.CleanText(j.HeadSHA)
 	}
 	return m
 }
@@ -395,7 +382,7 @@ func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, budget *ghBu
 		fmt.Fprintf(stderr, "loghorn: warning: the trace has no error lines for %s: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)\n",
 			plural(unread, "failed job"), byteSize(budget.used))
 	}
-	spans, st := ghtrace.Spans(jobs, logs, ghtrace.Options{Repo: run.Repo, Service: app})
+	spans, st := ghtrace.Spans(jobs, logs, ghtrace.Options{Host: run.Host, Repo: run.Repo, Service: app})
 	if len(spans) == 0 {
 		return nil, nil, runSkip{fmt.Sprintf("no job of run %s ran: each was skipped or hasn't started", run.Run)}
 	}
