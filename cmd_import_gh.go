@@ -204,8 +204,8 @@ func windowJobs(run ghjob.RunRef, stderr io.Writer) ([]ghjob.Job, error) {
 }
 
 // limitWarning is the warning for logs and runs a window left out at the
-// -gh-max-mb limit; "" when it left none.
-func limitWarning(unread, runs, used int, again bool) string {
+// -gh-max-mb limit; "" when it left none. again ends it (continueHint).
+func limitWarning(unread, runs, used int, again string) string {
 	var left []string
 	if unread > 0 {
 		left = append(left, plural(unread, "job log"))
@@ -218,10 +218,7 @@ func limitWarning(unread, runs, used int, again bool) string {
 	}
 	s := fmt.Sprintf("loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)",
 		strings.Join(left, ", and "), byteSize(used))
-	if again {
-		s += "; import again to continue"
-	}
-	return s + "\n"
+	return s + again + "\n"
 }
 
 // tempSince loads the runs -gh-since lists, newest first, into one temporary
@@ -281,7 +278,7 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	load.from = plural(loaded, "run") + " since " + since
 	if budget.rateLimited() {
 		fmt.Fprintf(env.stderr, "loghorn: GitHub's API rate limit is used up; the store holds %s of the window, not all of it\n", plural(loaded, "run"))
-	} else if w := limitWarning(total.unread, notReached, budget.used, false); w != "" {
+	} else if w := limitWarning(total.unread, notReached, budget.used, ""); w != "" {
 		fmt.Fprint(env.stderr, w)
 	}
 	if total.logs > 0 {

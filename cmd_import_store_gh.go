@@ -150,7 +150,7 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 	}
 	res, err := storeGHRun(run, jobs, only, withRoot, o, path, sess, cfg, env)
 	if errors.Is(err, errRateLimit) {
-		rateLimitStop(env.stderr, res.stored, res.left, 0)
+		rateLimitStop(env.stderr, res.stored, res.left, 0, o.replace)
 		return 1
 	}
 	if err != nil {
@@ -158,8 +158,8 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 		return 1
 	}
 	if res.unread > 0 {
-		fmt.Fprintf(env.stderr, "loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit); import again to continue\n",
-			plural(res.unread, "job log"), byteSize(o.gh.budget.used))
+		fmt.Fprintf(env.stderr, "loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)%s\n",
+			plural(res.unread, "job log"), byteSize(o.gh.budget.used), continueHint(o.replace))
 	}
 	fmt.Fprintln(env.stderr, runSummary(run.Run, res))
 	if res.stored > 0 || res.spans > 0 {
@@ -172,13 +172,27 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 // rateLimitStop says a stored import stopped at GitHub's rate limit: stored
 // jobs are in, left jobs of the run it was on and runs of its window were not
 // reached.
-func rateLimitStop(w io.Writer, stored, left, runs int) {
+func rateLimitStop(w io.Writer, stored, left, runs int, replace bool) {
 	more := fmt.Sprintf("%d left", left)
 	if runs > 0 {
 		more += ", and " + plural(runs, "run") + " not reached"
 	}
-	fmt.Fprintf(w, "loghorn: GitHub's API rate limit is used up; stored %s, %s. Import again after it resets (gh api rate_limit shows when); jobs already stored are skipped.\n",
-		plural(stored, "job"), more)
+	next := "jobs already stored are skipped"
+	if replace {
+		next = "-replace fetches every job again, so name fewer at a time"
+	}
+	fmt.Fprintf(w, "loghorn: GitHub's API rate limit is used up; stored %s, %s. Import again after it resets (gh api rate_limit shows when); %s.\n",
+		plural(stored, "job"), more, next)
+}
+
+// continueHint ends the -gh-max-mb warning of a stored import: importing
+// again goes on where it stopped, but with -replace, which skips nothing, it
+// would stop at the same place.
+func continueHint(replace bool) string {
+	if replace {
+		return "; -replace starts over each time, so importing again needs a higher limit or fewer jobs"
+	}
+	return "; import again to continue"
 }
 
 // storeSince stores every job of the completed runs -gh-since lists. It
@@ -267,14 +281,14 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 		return 1
 	}
 	if limited {
-		rateLimitStop(env.stderr, tot.stored, left, notReached)
+		rateLimitStop(env.stderr, tot.stored, left, notReached, o.replace)
 		return 1
 	}
 	if fetchErr != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", fetchErr)
 		return 1
 	}
-	fmt.Fprint(env.stderr, limitWarning(tot.unread, unreadRuns, budget.used, true))
+	fmt.Fprint(env.stderr, limitWarning(tot.unread, unreadRuns, budget.used, continueHint(o.replace)))
 	s := fmt.Sprintf("loghorn: stored %s of %s since %s", plural(tot.stored, "job"), plural(stored, "run"), since)
 	if tot.bytes > 0 {
 		s += " (" + byteSize(tot.bytes) + ")"

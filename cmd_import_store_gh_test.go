@@ -148,6 +148,34 @@ func TestImportGHReplaceOneJob(t *testing.T) {
 	}
 }
 
+// -replace that a limit stops doesn't say that importing again goes on from
+// there: it skips nothing. The job it did store has replaced its copy.
+func TestImportGHReplaceStopped(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	if err := os.WriteFile(filepath.Join(dir, "ratelimit12"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := e.importGH(t, env, 1, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	wantStderr(t, r, "stored 1 job, 1 left. Import again after it resets (gh api rate_limit shows when); -replace fetches every job again, so name fewer at a time.\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("after the stop: %q, want 3 logs and 7 spans", got)
+	}
+}
+
+func TestLimitWarningContinueHint(t *testing.T) {
+	for replace, want := range map[bool]string{
+		false: "; import again to continue\n",
+		true:  "; -replace starts over each time, so importing again needs a higher limit or fewer jobs\n",
+	} {
+		if got := limitWarning(1, 0, 1<<20, continueHint(replace)); !strings.HasSuffix(got, want) {
+			t.Errorf("replace %v: %q, want it to end with %q", replace, got, want)
+		}
+	}
+}
+
 // The same import again at once stores nothing new and fetches no log: the
 // first import's last answer came after its commit, so dedup sees it all.
 func TestImportGHRunTwiceStoresNothingNew(t *testing.T) {

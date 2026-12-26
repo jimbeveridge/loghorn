@@ -196,7 +196,8 @@ loghorn import -gh-since 3d
 `-replace` imports GitHub jobs that are already stored again, for example after a
 loghorn update that reads more from a run. The new copy is stored first and the earlier
 one deleted after it, so nothing is lost if the import stops in between. A job whose log
-GitHub no longer has keeps its stored copy:
+GitHub no longer has keeps its stored copy. It skips nothing, so an import that
+`-gh-max-mb` or GitHub's rate limit stopped starts over the next time:
 
 ```sh
 loghorn import -replace -gh-all-jobs https://github.com/owner/repo/actions/runs/43954926722

@@ -3,6 +3,7 @@ package duckstore
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -201,4 +202,122 @@ func TestRemoveReplacedCrash(t *testing.T) {
 		}
 		e.Close()
 	}
+}
+
+// A removal that failed after its rows left the views is never taken for a
+// clean one: after a retry in the same session the index has no stamp, and
+// the next open rebuilds it.
+func TestRemoveReplacedRetrySameSession(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer func() { e.Close() }()
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	mustImport(t, e, append(ghJob(t, "11", archDay, 100, "old"), ghJob(t, "12", archDay, 200, "old")...))
+	mustImport(t, e, ghJob(t, "11", archDay, 5000, "new"))
+	e.wmu.Lock()
+	e.stopCommitAfter = 3
+	e.wmu.Unlock()
+	if _, err := e.RemoveReplaced(replaced11(archDay, 5000)); !errors.Is(err, errStopped) {
+		t.Fatalf("%v, want errStopped", err)
+	}
+	e.wmu.Lock()
+	e.stopCommitAfter = 0
+	e.wmu.Unlock()
+	mustImport(t, e, ghJob(t, "11", archDay, 9000, "newer"))
+	if n, err := e.RemoveReplaced(replaced11(archDay, 9000)); err != nil || n != 5 {
+		t.Fatalf("retry removed %d, %v; want 5", n, err)
+	}
+	e.Close()
+	e = openFiles(t, dir, nil)
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	rowsOnce(t, e, 10)
+	if n := queryInt(t, e, "SELECT sum(n) FROM all_instances"); n != 10 {
+		t.Errorf("the index counts %d records, want 10", n)
+	}
+}
+
+// A copy another import writes while the parts are published is published
+// and removed too, not only counted.
+func TestRemoveReplacedDuringImport(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	mustImport(t, e, append(ghJob(t, "11", archDay, 100, "old"), ghJob(t, "11", archDay, 5000, "new")...))
+	wrote := false
+	e.afterImportExport = func() error {
+		if !wrote {
+			wrote = true
+			mustImport(t, e, ghJob(t, "11", archDay, 300, "other"))
+		}
+		return nil
+	}
+	n, err := e.RemoveReplaced(replaced11(archDay, 5000))
+	if err != nil || n != 10 {
+		t.Fatalf("removed %d, %v; want 10", n, err)
+	}
+	rowsOnce(t, e, 5)
+	if n := queryInt(t, e, "SELECT sum(n) FROM all_instances"); n != 5 {
+		t.Errorf("the index counts %d records, want 5", n)
+	}
+	if n := queryInt(t, e, "SELECT sum(n) FROM all_fields WHERE path = 'gh.job_id'"); n != 5 {
+		t.Errorf("gh.job_id is counted %d times, want 5", n)
+	}
+}
+
+// Two sessions of a pid whose id ranges overlap, as a rebuild can leave
+// them: neither is touched, and the index is left for a rebuild.
+func TestRemoveReplacedUnclearPid(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	mustImport(t, e, append(ghJob(t, "11", archDay, 100, "old"), ghJob(t, "11", archDay, 5000, "new")...))
+	publish(t, e, takeOpen(t, e))
+	e.wmu.Lock()
+	err := e.exec("INSERT INTO loghorn_db.main._instances (" + instanceColumns + ") SELECT " +
+		"kind, key || 'x', " + instanceColumns[len("kind, key, "):] + " FROM loghorn_db.main._instances WHERE kind = 'pid'")
+	e.wmu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.RemoveReplaced(replaced11(archDay, 5000)); err != nil || n != 5 {
+		t.Fatalf("removed %d, %v; want 5", n, err)
+	}
+	if n := queryInt(t, e, "SELECT count(*) FROM all_instances WHERE kind = 'pid'"); n != 2 {
+		t.Errorf("%d pid sessions, want both kept", n)
+	}
+	if err := e.EnsureInstances(nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := queryInt(t, e, "SELECT sum(n) FROM all_instances"); n != 5 {
+		t.Errorf("rebuilt, the index counts %d records, want 5", n)
+	}
+}
+
+// When nothing is left of a day, a superseded file of it goes too: with no
+// newer name beside it, the next open would read it again.
+func TestRemoveReplacedTakesSuperseded(t *testing.T) {
+	dir := t.TempDir()
+	old := archDay - 3
+	rows := ghJob(t, "11", old, 100, "old")
+	for gen := 1; gen <= 2; gen++ {
+		writeImport(t, dir, old, tagTest, gen, rows)
+		a := filepath.Join(dir, ArchiveDir)
+		if err := os.Rename(filepath.Join(a, importArchiveName(old, tagTest, gen)), filepath.Join(a, archiveName(old, old, tagTest, gen))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := openFiles(t, dir, func(string) {})
+	defer func() { e.Close() }()
+	rowsOnce(t, e, 5)
+	if n, err := e.RemoveReplaced(replaced11(archDay, 1)); err != nil || n != 5 {
+		t.Fatalf("removed %d, %v; want 5", n, err)
+	}
+	e.Close()
+	e = openFiles(t, dir, nil)
+	rowsOnce(t, e, 0)
 }

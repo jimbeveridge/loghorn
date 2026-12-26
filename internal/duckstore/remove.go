@@ -31,14 +31,20 @@ const (
 // leaves a record stored twice, never not at all; calling it again finishes.
 //
 //  1. Publishes the import sink's parts, so that every import row is in an
-//     archive.
+//     archive (again when another import wrote meanwhile).
 //  2. Under wmu: finds the rows, and what they added to the tallies and the
 //     instance index. The index loses its stamp until step 4, so a crash
 //     before then has the next open rebuild it.
 //  3. Replaces each archive holding such rows with one that doesn't
 //     (rewriteWithout), and deletes the ones still in a table.
 //  4. Subtracts what the rows had added, and stamps the index again. An
-//     index row that other records share keeps its time bounds.
+//     index row that other records share keeps its time bounds. The index
+//     stays unstamped, for the next open to rebuild, when it had no stamp
+//     before (an earlier removal failed after step 2, and its rows were never
+//     subtracted) or a pid's rows don't tell which session they were in.
+//
+// _fields has no rebuild: after a crash or failure in step 3 its counts (the
+// field picker's) stay too high until the days expire.
 //
 // It holds the writer while it rewrites, as a merge does.
 func (e *Engine) RemoveReplaced(r Replaced) (int64, error) {
@@ -48,10 +54,9 @@ func (e *Engine) RemoveReplaced(r Replaced) (int64, error) {
 	if r.Before <= 0 || len(r.JobIDs)+len(r.JobSpans)+len(r.Roots) == 0 {
 		return 0, nil
 	}
-	if err := e.publishPending(); err != nil {
+	if err := e.lockPublished(); err != nil {
 		return 0, err
 	}
-	e.wmu.Lock()
 	defer e.wmu.Unlock()
 	if e.failed || !e.dest.file {
 		return 0, errors.New("duckdb: the database file failed this run; not replacing")
@@ -65,13 +70,36 @@ func (e *Engine) RemoveReplaced(r Replaced) (int64, error) {
 	if err != nil || n == 0 {
 		return 0, err
 	}
+	stamp, err := e.instancesStamp(e.dest.alias)
+	if err != nil {
+		return 0, err
+	}
 	if err := e.unstampInstances(e.dest.alias); err != nil {
 		return 0, err
 	}
 	if err := e.rewriteWithout(); err != nil {
 		return 0, err
 	}
-	return n, e.forgetGone()
+	return n, e.forgetGone(stamp != "")
+}
+
+// lockPublished publishes the import parts and takes wmu with none attached:
+// a part's rows are in the views but in no archive, so a removal would count
+// them gone and leave them. A part is attached only under wmu, so none
+// appears while the caller holds it. An import that keeps writing gives up
+// after a few tries.
+func (e *Engine) lockPublished() error {
+	for range 10 {
+		if err := e.publishPending(); err != nil {
+			return err
+		}
+		e.wmu.Lock()
+		if !slices.ContainsFunc(e.parts, func(p *part) bool { return p.imported }) {
+			return nil
+		}
+		e.wmu.Unlock()
+	}
+	return errors.New("another import is running")
 }
 
 // publishPending publishes every import part written so far, and waits for
@@ -107,7 +135,8 @@ func (e *Engine) publishPending() error {
 // their job's ID, which only attributes holds: that read is kept to the days
 // the spans arrived on and their neighbours (a request can cross midnight),
 // and the newer copy's day (an import cut off before its spans), in bounded
-// _id ranges. With wmu held.
+// _id ranges. Lines of an import cut off on any other day stay: finding them
+// would parse every day's attributes. With wmu held.
 func (e *Engine) findReplaced(r Replaced) (int64, error) {
 	tests := recordsView(true)
 	in := func(ids []string) string {
@@ -268,7 +297,7 @@ func (e *Engine) rewriteWithout() error {
 				out = append(out, newFile{name: archiveName(first, last, tagOf(test), gen), src: "SELECT * FROM (" + src + ") WHERE " + cond})
 			}
 		}
-		if err := e.commit(out, group, 0, 0); err != nil {
+		if err := e.commit(out, append(group, e.wouldReturn(group, out)...), 0, 0); err != nil {
 			return err
 		}
 	}
@@ -285,14 +314,42 @@ func (e *Engine) rewriteWithout() error {
 	return e.rebuildViews()
 }
 
+// wouldReturn are the superseded archives that would be read again once group
+// is replaced with out: when nothing is left of a group, no new name
+// supersedes them.
+func (e *Engine) wouldReturn(group []archiveFile, out []newFile) []archiveFile {
+	after := slices.DeleteFunc(slices.Clone(e.arch.files), func(f archiveFile) bool { return slices.Contains(group, f) })
+	was := map[string]bool{}
+	for _, f := range after {
+		was[f.path] = f.superseded
+	}
+	for _, o := range out {
+		var f archiveFile
+		f.first, f.last, f.tag, _, f.gen, _, _ = parseArchiveName(o.name)
+		after = append(after, f)
+	}
+	markSuperseded(after)
+	return slices.DeleteFunc(after, func(f archiveFile) bool { return f.superseded || !was[f.path] })
+}
+
 // forgetGone subtracts what the removed rows had added to the database
 // file's _fields and _instances, in one transaction with the index's stamp.
 // A pid session's key holds its first record's id, which the removed rows
-// alone don't tell: it is found by its process and id range. With wmu held.
-func (e *Engine) forgetGone() error {
+// alone don't tell: it is found by its process and id range. When not
+// exactly one session fits (a rebuild splits sessions by time, so their id
+// ranges can overlap), it is left as it is and the index gets no stamp, nor
+// without stamp. With wmu held.
+func (e *Engine) forgetGone(stamp bool) error {
 	e.schemaMu.Lock()
 	defer e.schemaMu.Unlock()
 	fields, inst := e.dest.fieldsRef(), e.dest.instancesRef()
+	fits := "SELECT x.kind, x.key, x.env_key, p.n, count(x.key) OVER (PARTITION BY p.id) AS fit FROM (SELECT *, row_number() OVER () AS id FROM " + goneInst +
+		" WHERE kind = 'pid') p LEFT JOIN " + inst + " x ON x.kind = 'pid' AND x.pid = p.pid AND x.env_key = p.env_key AND coalesce(x.app_key, '') = p.app" +
+		" AND x.host IS NOT DISTINCT FROM p.host AND x.service IS NOT DISTINCT FROM p.service AND x.first_id <= p.first_id AND p.last_id <= x.last_id"
+	var unclear int64
+	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM ("+fits+") WHERE fit <> 1").Scan(&unclear); err != nil {
+		return err
+	}
 	if err := e.exec("BEGIN TRANSACTION"); err != nil {
 		return err
 	}
@@ -303,9 +360,7 @@ func (e *Engine) forgetGone() error {
 		"DELETE FROM " + fields + " WHERE n <= 0",
 		"UPDATE " + inst + " AS i SET n = i.n - g.n FROM (SELECT kind, key, env_key, sum(n) AS n FROM " + goneInst +
 			" WHERE kind <> 'pid' GROUP BY ALL) g WHERE i.kind = g.kind AND i.key = g.key AND i.env_key = g.env_key",
-		"UPDATE " + inst + " AS i SET n = i.n - g.n FROM (SELECT x.kind, x.key, x.env_key, sum(p.n) AS n FROM " + inst + " x JOIN " + goneInst +
-			" p ON x.kind = 'pid' AND p.kind = 'pid' AND x.pid = p.pid AND x.env_key = p.env_key AND coalesce(x.app_key, '') = p.app" +
-			" AND x.host IS NOT DISTINCT FROM p.host AND x.service IS NOT DISTINCT FROM p.service AND x.first_id <= p.first_id AND p.last_id <= x.last_id" +
+		"UPDATE " + inst + " AS i SET n = i.n - g.n FROM (SELECT kind, key, env_key, sum(n) AS n FROM (" + fits + ") WHERE fit = 1" +
 			" GROUP BY ALL) g WHERE i.kind = g.kind AND i.key = g.key AND i.env_key = g.env_key",
 		"DELETE FROM " + inst + " WHERE n <= 0",
 	} {
@@ -313,7 +368,7 @@ func (e *Engine) forgetGone() error {
 			break
 		}
 	}
-	if err == nil {
+	if err == nil && stamp && unclear == 0 {
 		err = e.stampInstances(e.dest.alias)
 	}
 	if err == nil {
