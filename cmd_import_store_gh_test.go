@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -81,6 +82,97 @@ func TestImportGHRunAllJobs(t *testing.T) {
 	}
 	if got := e.ghCounts(t, false); got != "logs\tspans\n0\t0\n" {
 		t.Errorf("app mode: %q, want none", got)
+	}
+}
+
+// A run's logs and spans (root, jobs and steps) name one repository, branch
+// and commit, so the page's worktree shows the whole run: with the spans'
+// missing, each worktree hid a part of it.
+func TestImportGHOneWorktree(t *testing.T) {
+	const vcs = `"vcs.repository.url.full" AS repo, "vcs.ref.head.name" AS branch, "vcs.ref.head.revision" AS revision`
+	const sql = "SELECT src, repo, branch, revision, count(*) AS n FROM (SELECT 'log' AS src, " + vcs + " FROM logs UNION ALL SELECT 'span', " + vcs + " FROM spans) GROUP BY ALL ORDER BY src"
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	q := e.runIn(t, nil, nil, "query", "-sql", sql, "-tests")
+	rows := strings.Split(strings.TrimSpace(q.stdout), "\n")
+	if len(rows) != 3 {
+		t.Fatalf("want one worktree for the logs and the same one for the spans, got:\n%s%s", q.stdout, q.stderr)
+	}
+	log, span := strings.Split(rows[1], "\t"), strings.Split(rows[2], "\t")
+	if !slices.Equal(log[1:4], span[1:4]) || !slices.Equal(log[1:4], []string{"https://github.com/o/r", "main", "aaaa"}) {
+		t.Errorf("want o/r, main and aaaa on logs and spans:\n%s", q.stdout)
+	}
+}
+
+// -replace stores a stored run again and deletes the earlier copy: the store
+// then holds the run once, under new ids, and an import without it skips.
+func TestImportGHReplace(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	const ids = "SELECT (SELECT count(DISTINCT \"loghorn.run.id\") FROM logs) AS runs, (SELECT min(\"loghorn.run.id\") FROM logs) AS first"
+	before := e.runIn(t, nil, nil, "query", "-sql", ids, "-tests").stdout
+	resetCalls(t, dir)
+	r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	if n := stubCalls(t, dir, "/logs"); n != 2 {
+		t.Errorf("%d log requests, want both jobs' again", n)
+	}
+	wantStderr(t, r, "loghorn: run 900: stored 2 jobs (", "; replaced 2 already stored\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("test mode: %q, want 3 logs and 7 spans", got)
+	}
+	if after := e.runIn(t, nil, nil, "query", "-sql", ids, "-tests").stdout; after == before {
+		t.Errorf("the logs are still the first import's: %q", after)
+	}
+	r = e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	wantStderr(t, r, "loghorn: run 900: stored 0 jobs; 2 already stored\n")
+}
+
+// -replace with one job leaves the run's other job as it is, and with
+// nothing stored yet it is a plain import.
+func TestImportGHReplaceOneJob(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	if strings.Contains(r.stderr, "replaced") || strings.Contains(r.stderr, "deleting") {
+		t.Errorf("nothing was stored before: %q", r.stderr)
+	}
+	r = e.importGH(t, env, 0, "-gh-run", stubRunURL, "-replace")
+	wantStderr(t, r, "stored 1 job (", "; replaced 1 already stored\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("test mode: %q, want 3 logs and 7 spans", got)
+	}
+}
+
+// -replace that a limit stops doesn't say that importing again goes on from
+// there: it skips nothing. The job it did store has replaced its copy.
+func TestImportGHReplaceStopped(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	if err := os.WriteFile(filepath.Join(dir, "ratelimit12"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := e.importGH(t, env, 1, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	wantStderr(t, r, "stored 1 job, 1 left. Import again after it resets (gh api rate_limit shows when); -replace fetches every job again, so name fewer at a time.\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("after the stop: %q, want 3 logs and 7 spans", got)
+	}
+}
+
+func TestLimitWarningContinueHint(t *testing.T) {
+	for replace, want := range map[bool]string{
+		false: "; import again to continue\n",
+		true:  "; -replace starts over each time, so importing again needs a higher limit or fewer jobs\n",
+	} {
+		if got := limitWarning(1, 0, 1<<20, continueHint(replace)); !strings.HasSuffix(got, want) {
+			t.Errorf("replace %v: %q, want it to end with %q", replace, got, want)
+		}
 	}
 }
 

@@ -17,8 +17,9 @@ import (
 type ImportRequest struct {
 	s         *Store
 	sink      *duckstore.ImportSink
-	day       int // the block's day
-	next, end int // the next id of the block, and its last
+	day       int   // the block's day
+	next, end int   // the next id of the block, and its last
+	first     int64 // the first record's id; 0 before one
 	last      time.Time
 	fallback  string
 	buf       []record.Record
@@ -56,6 +57,9 @@ func (q *ImportRequest) Add(r record.Record, received time.Time) {
 	}
 	r.Seq = q.day<<32 + q.next
 	q.next++
+	if q.first == 0 {
+		q.first = int64(r.Seq)
+	}
 	if r.AppKey == "" {
 		r.AppKey = q.fallback
 	}
@@ -96,6 +100,13 @@ func (q *ImportRequest) Flush() (refused int, err error) {
 	q.write()
 	return q.refused, q.err
 }
+
+// FirstID is the id of the request's first record, 0 when it has none.
+func (q *ImportRequest) FirstID() int64 { return q.first }
+
+// RemoveReplaced deletes the earlier copies of GitHub jobs an import stored
+// again, and returns how many records went (duckstore.Engine.RemoveReplaced).
+func (s *Store) RemoveReplaced(r duckstore.Replaced) (int64, error) { return s.e.RemoveReplaced(r) }
 
 // End ends the request (its block is dropped with it). Records not Flushed
 // are dropped.

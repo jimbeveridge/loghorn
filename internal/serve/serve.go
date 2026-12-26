@@ -293,6 +293,7 @@ func (s *Server) socketHandler() http.Handler {
 		w.WriteHeader(http.StatusAccepted)
 	})
 	mux.HandleFunc("POST "+sock.ImportPath, s.handleImport)
+	mux.HandleFunc("POST "+sock.ReplacePath, s.handleReplace)
 	mux.Handle("/", s.handler)
 	return mux
 }

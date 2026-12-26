@@ -119,6 +119,28 @@ func (j Job) Repo() string {
 	return parts[0] + "/" + parts[1]
 }
 
+// VCS is the identity (vcs.*) of the commit j ran on, which every record of
+// the job carries, its log lines and its spans alike: the page shows one
+// worktree (repository and branch) at a time, so a record without it is
+// hidden from the rest of its run. repo is "owner/name" ("" leaves the URL
+// out) and host its server ("" is github.com); what GitHub omits is left out.
+func (j Job) VCS(host, repo string) map[string]string {
+	m := map[string]string{}
+	if repo != "" {
+		if host == "" {
+			host = "github.com"
+		}
+		m["vcs.repository.url.full"] = "https://" + host + "/" + repo
+	}
+	if j.Branch != "" {
+		m["vcs.ref.head.name"] = CleanText(j.Branch)
+	}
+	if j.HeadSHA != "" {
+		m["vcs.ref.head.revision"] = CleanText(j.HeadSHA)
+	}
+	return m
+}
+
 // Describe is a one-line summary: repo, job, run, workflow and outcome.
 func (j Job) Describe(id string) string {
 	outcome := j.Outcome()
