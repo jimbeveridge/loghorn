@@ -119,8 +119,15 @@ digit of one average (float addition order).
 Running a query takes 10–40 ms. The rest is planning: about 200 ms to bind
 and optimize the model view, whose two tables have 868 tallied fields on
 this store, plus the CLI. So no query of the view gets below about 230 ms.
-Logs by `event.name` still misses 500 ms. Its plan was not examined. A
-narrower view is later work.
+
+Logs by `event.name` misses 500 ms for that reason alone. The scan reads one
+column and no JSON, but planning takes 440 ms, as it does for
+`SELECT count(*) FROM logs`: the `logs` view has 609 of the 868 fields, and
+each field read from JSON is a large CASE expression. No single optimizer pass
+is to blame: of nine turned off one at a time, none saved more than 60 ms. A view
+with only the fields that a query names would fix it, but it has to be made
+again for every query, and handle `SELECT *` and the views built on it. That
+is later work, for every query's sake.
 
 ### What reaches the scan
 
@@ -193,7 +200,7 @@ what they show today:
 | column type | value | stored |
 |---|---|---|
 | VARCHAR | string | the string; `""` is NULL |
-| VARCHAR | number, boolean, array, object | its JSON text |
+| VARCHAR | number, boolean, array, object | its JSON text, as `attributes` has it |
 | BIGINT | integer, or a string that is one after trimming | the integer |
 | BIGINT | anything else (`1.5`, `"abc"`, past int64) | NULL |
 
