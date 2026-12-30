@@ -182,3 +182,43 @@ func TestExportKeepsOneCopyWhenTimesDiffer(t *testing.T) {
 		}
 	}
 }
+
+// TestArchiveWideQueryTextUnderLowMemory: a standard column's text counts
+// towards a row's width, so wide query texts don't run the export out of
+// memory.
+func TestArchiveWideQueryTextUnderLowMemory(t *testing.T) {
+	lowMemory(t, 256<<20)
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	const n = 60_000
+	first := (archDay-1)<<32 + 1
+	base := time.Date(2025, 11, 22, 0, 0, 0, 0, time.UTC)
+	// Parse one and copy it, as wideDay does.
+	tmpl := spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"SELECT items","kind":"client","start":"2025-11-22T00:00:00.000Z","duration_ms":3,"service.name":"svc","attributes":{"db.query.text":"q"}}`)
+	recs := make([]record.Record, n)
+	for i := range recs {
+		text := fmt.Sprintf("%08d", i) + strings.Repeat("x", 1492)
+		at := base.Add(time.Duration(i) * time.Millisecond)
+		r := tmpl
+		r.Seq, r.Time = first+i, at
+		r.Fields = maps.Clone(tmpl.Fields)
+		r.Fields["timestamp"], r.Fields["db.query.text"] = at.Format(time.RFC3339Nano), text
+		r.Raw = []byte(strings.Replace(string(tmpl.Raw), `"q"`, `"`+text+`"`, 1))
+		recs[i] = r
+	}
+	addSync(t, e, recs...)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	if h := hotCount(t, e); h != 0 {
+		t.Errorf("hot rows = %d, want 0", h)
+	}
+	var ids, lo, hi, texts int
+	if err := e.DB().QueryRow(`SELECT count(DISTINCT _id), min(_id), max(_id), count(DISTINCT hash("db.query.text")) FROM read_parquet(`+lit(archivePath(dir, archDay-1))+")").Scan(&ids, &lo, &hi, &texts); err != nil {
+		t.Fatal(err)
+	}
+	if ids != n || lo != first || hi != first+n-1 || texts != n {
+		t.Errorf("ids %d from %d to %d, texts %d; want %d from %d to %d, %d", ids, lo, hi, texts, n, first, first+n-1, n)
+	}
+}

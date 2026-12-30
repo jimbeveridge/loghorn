@@ -694,3 +694,71 @@ func TestMergeLeavesOneDayOfImports(t *testing.T) {
 		t.Errorf("warnings %q", w)
 	}
 }
+
+// TestMetadataCacheSeesReplacedFile: an archive replaced under its own name
+// is read again, not through a cached footer.
+func TestMetadataCacheSeesReplacedFile(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	addSync(t, e, appRows(t, archDay-1, 1, 5, "svc", "api")...)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := e.DB().QueryRow("SELECT count(*) FROM all_app_records").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Twice: the second query reads the footer from the cache.
+	for range 2 {
+		if n := count(); n != 5 {
+			t.Fatalf("rows = %d, want 5", n)
+		}
+	}
+	path := archivePath(dir, archDay-1)
+	next := filepath.Join(dir, ArchiveDir, "next")
+	if _, err := e.DB().Exec("COPY (SELECT * FROM read_parquet(" + lit(path) + ") LIMIT 2) TO " + lit(next) + " (FORMAT parquet)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 2 {
+		t.Errorf("rows after the file was replaced = %d, want 2", n)
+	}
+}
+
+// TestCompareRowsSeesEveryColumn: a copy that differs in a column other
+// than _raw and attributes is refused.
+func TestCompareRowsSeesEveryColumn(t *testing.T) {
+	g := newRig(t)
+	span := func(id string) record.Record {
+		return spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"`+id+`","name":"GET /x","kind":"server","start":"2026-11-17T17:01:01.000Z","duration_ms":3,"status":"error","service.name":"svc","attributes":{"http.route":"/x","server.port":80}}`)
+	}
+	g.add(span("a000000000000001"), span("a000000000000002"))
+	c, err := g.e.DB().Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	src := "SELECT * FROM " + g.e.mem.ref()
+	if err := g.e.compareRows(c, src, src); err != nil {
+		t.Fatalf("equal rows: %v", err)
+	}
+	for _, col := range []string{`"http.route"`, `"server.port"`, "status", "_test", "_ts"} {
+		if n := g.one("SELECT count(" + col + ") FROM " + g.e.mem.ref()).(int64); n != 2 {
+			t.Fatalf("%s: %d values, want 2", col, n)
+		}
+		dst := "SELECT * REPLACE (CASE WHEN _id = 1 THEN NULL ELSE " + col + " END AS " + col + ") FROM " + g.e.mem.ref()
+		if err := g.e.compareRows(c, src, dst); err == nil {
+			t.Errorf("%s: a copy with it NULL in one row passed", col)
+		}
+	}
+}

@@ -420,7 +420,8 @@ func (e *Engine) archiveDay(p *part, day int) error {
 
 // compareRows fails unless the rows of query dst are those of query src, one
 // per _id (dedup), as exportParquet writes them: the count, the ids, and
-// hashes of every _raw and every attributes. Each row is reduced to its _id
+// hashes of every _raw, every attributes and, together, every other column of
+// each row. Each row is reduced to its _id
 // and hashes before the dedup, so the dedup sorts narrow rows: over whole
 // rows it spilled, and took ~10 s for a day of 1M wide rows under 1 GB.
 func (e *Engine) compareRows(c *sql.Conn, src, dst string) error {
@@ -428,14 +429,15 @@ func (e *Engine) compareRows(c *sql.Conn, src, dst string) error {
 		return errors.New("validation refused (test)")
 	}
 	hashed := func(q string) string {
-		return "SELECT _id, hash(_raw) AS hr, hash(CAST(attributes AS VARCHAR)) AS ha FROM (" + q + ")"
+		return "SELECT _id, hash(_raw) AS hr, hash(CAST(attributes AS VARCHAR)) AS ha, hash(" +
+			strings.Join(otherColumns(), ", ") + ") AS ho FROM (" + q + ")"
 	}
-	const agg = "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hr), bit_xor(ha) FROM "
-	var a, b [6]any
-	if err := c.QueryRowContext(bg, agg+"("+dedup(hashed(src))+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
+	const agg = "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hr), bit_xor(ha), bit_xor(ho) FROM "
+	var a, b [7]any
+	if err := c.QueryRowContext(bg, agg+"("+dedup(hashed(src))+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6]); err != nil {
 		return fmt.Errorf("validating, reading the source: %w", err)
 	}
-	if err := c.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
+	if err := c.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6]); err != nil {
 		return fmt.Errorf("validating, reading the copy: %w", err)
 	}
 	if fmt.Sprint(a) != fmt.Sprint(b) {

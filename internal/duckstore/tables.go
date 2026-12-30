@@ -66,6 +66,17 @@ func columnList() string {
 	return strings.Join(names, ", ")
 }
 
+// otherColumns are the quoted names of every column but _raw and attributes.
+func otherColumns() []string {
+	var out []string
+	for _, c := range columns {
+		if c.name != "_raw" && c.name != "attributes" {
+			out = append(out, c.name)
+		}
+	}
+	return out
+}
+
 func tableDDL(ref string) string {
 	defs := make([]string, len(columns))
 	for i, c := range columns {

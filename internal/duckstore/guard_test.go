@@ -219,3 +219,24 @@ func TestNoCatalogShadowsModelSchemas(t *testing.T) {
 		}
 	}
 }
+
+// TestParquetMetadataCacheIsOn: every connection, not just the writer's,
+// keeps the archives' footers.
+func TestParquetMetadataCacheIsOn(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	for range 2 {
+		c, err := e.DB().Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		var on bool
+		if err := c.QueryRowContext(context.Background(), "SELECT current_setting('parquet_metadata_cache')").Scan(&on); err != nil {
+			t.Fatal(err)
+		}
+		if !on {
+			t.Error("parquet_metadata_cache is off")
+		}
+	}
+}

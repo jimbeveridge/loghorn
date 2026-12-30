@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // Archive files are written in (_time, _id) order, so a query's _time cut
@@ -33,8 +35,8 @@ var (
 // exportZstdLevel is the zstd level of every archive file.
 const exportZstdLevel = 9
 
-// exportRowOverhead is added to each row's _raw and attributes for its other
-// columns when sizing row groups and ranges.
+// exportRowOverhead is added to each row's _raw, attributes and standard
+// text columns for its other columns when sizing row groups and ranges.
 //
 // When the _raw column is removed, revisit the archive parameters: the row
 // width here (exportParquet's size query reads _raw), and so the row-group
@@ -50,7 +52,15 @@ const exportRowOverhead = 256
 // are extra COPY options, each starting ", " (kvMetadata). It runs on c.
 func (e *Engine) exportParquet(c *sql.Conn, src, path, opts string) error {
 	var n, bytes int64
-	q := "SELECT count(*), coalesce(sum(octet_length(_raw)), 0) + coalesce(sum(strlen(CAST(attributes AS VARCHAR))), 0) FROM (" + src + ")"
+	// The standard text columns repeat what attributes holds, and a query
+	// text can be most of a row.
+	q := "SELECT count(*), coalesce(sum(octet_length(_raw)), 0) + coalesce(sum(strlen(CAST(attributes AS VARCHAR))), 0)"
+	for _, c := range record.StandardColumns {
+		if !c.Int {
+			q += " + coalesce(sum(strlen(" + ident(c.Name) + ")), 0)"
+		}
+	}
+	q += " FROM (" + src + ")"
 	if err := c.QueryRowContext(bg, q).Scan(&n, &bytes); err != nil {
 		return fmt.Errorf("export size: %w", err)
 	}
