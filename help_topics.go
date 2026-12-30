@@ -298,9 +298,11 @@ Fast columns: some columns are stored on their own, and a query that filters,
 sorts or groups on them alone reads millions of records in under a second:
 time, seq, app_key, env_key, "service.name", "host.name", trace_id, span_id,
 on logs severity_text and severity_number, on spans name, "span.kind", status
-and duration_ms, and the standard OpenTelemetry attributes (http.*, url.*,
-server.*, db.*, messaging.*, rpc.*, error.type, exception.*, code.*,
-event.name, test.*, gen_ai.*). For the exact list:
+and duration_ms, and the common standard OpenTelemetry attributes among
+http.*, url.*, server.*, db.*, messaging.*, rpc.*, exception.*, code.*, test.*
+and gen_ai.*, with error.type, event.name, user.id, client.address,
+user_agent.original and vcs.ref.head.revision. Not every key with those
+prefixes is one. For the exact list:
   loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
 Every other column is parsed from each record's JSON, 5 to 40 times slower:
 the app's own attributes, and start. So is a standard one that you read

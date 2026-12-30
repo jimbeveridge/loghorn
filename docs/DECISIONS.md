@@ -1550,8 +1550,10 @@ or has not yet answered.
   - *The value.* What `schema.Convert` makes of it, as a string or an integer. A value
     that is empty or doesn't fit the column is NULL.
   - *A type mismatch.* A field whose type isn't the column's is read from the JSON, so
-    no value disappears from it. The one exception: in an integer field, a value that
-    doesn't fit reads as missing, not as bad.
+    no value disappears from it. Two exceptions: in an integer field, a value that
+    doesn't fit reads as missing, not as bad; and for `host.name` and
+    `vcs.ref.head.revision` a field of another type converts the column's string, so a
+    value that isn't a string is missing.
   - *Footers.* DuckDB's Parquet metadata cache is on: the wider files' footers would
     else slow every query.
   - *Tests.* The test views read the columns, so an empty `test.case.result.status` is
@@ -1560,7 +1562,8 @@ or has not yet answered.
     nothing in it.
 - **Why:** a filter or a group on an attribute parsed `attributes` in every row in
   range: 13 to 14 s over 10.8 million spans, past the 10 s limit of a query. The columns
-  answer the same queries in under half a second.
+  answer the same queries in under half a second, but for logs by `event.name` (564 ms)
+  and the page's p95 by span name (514 ms).
 - **Cost:** archives grow 9.1%, and writing a span takes about 35% longer. A semconv
   rename of a development name needs a new schema version.
 - **Rejected:** every attribute in per-file columns (each file has its own columns, so

@@ -549,7 +549,9 @@ float64 math.
   `TestStoredReadParity` case must cover any new one, and a writer change
   to such a column must keep it equal. A standard column
   (`record.StandardColumns`) holds `standardValue`, the JSON read's value;
-  read as another type, such a field reads the JSON. A JSON fallback for NULL rows goes in
+  read as another type, such a field reads the JSON, except `host.name` and
+  `vcs.ref.head.revision`, which convert their column's string (a value that
+  isn't a string is missing). A JSON fallback for NULL rows goes in
   its own `CASE WHEN c IS NULL THEN json_extract(…) END`, never in the shared
   `json_extract(attributes, [...])` list: that one sits below every filter
   and parses each row's attributes (a trace lookup stayed at 7 s).

@@ -21,9 +21,10 @@ stays in `attributes`. Two small changes go with it: DuckDB's Parquet
 metadata cache is turned on, and a span's `name` is read from the column
 that already holds it.
 
-The final build answers the same queries in 240–450 ms, with the same
-results. The archives grow by 9.1%. Two that read only columns miss the target:
-logs by `event.name` (564 ms) and the page's p95 by span name (514 ms).
+From the CLI, the final build answers the same attribute queries in 240–450 ms,
+and the page's requests take 160–480 ms, with the same results. The archives
+grow by 9.1%. Two that read only columns miss the target: logs by `event.name`
+(564 ms) and the page's p95 by span name (514 ms).
 
 ## What changed since the first draft
 
@@ -209,7 +210,7 @@ what they show today:
 | column type | value | stored |
 |---|---|---|
 | VARCHAR | string | the string; `""` is NULL |
-| VARCHAR | number, boolean, array, object | its JSON text, as `attributes` has it |
+| VARCHAR | number, boolean, array, object | the text DuckDB gives when it extracts it (`1e5` is stored as `100000.0`) |
 | BIGINT | integer, or a string that is one after trimming | the integer |
 | BIGINT | anything else (`1.5`, `"abc"`, past int64) | NULL |
 
@@ -331,8 +332,11 @@ go build ./cmd/loghorn-migrate-v7
 ```
 
 The first run prints the commands that put the new folder in place. `serve`
-must stay stopped from before the conversion until then: a record written to
-the old folder in between is not in the new one.
+must stay stopped from before the conversion until the new folder is in place
+and this branch has landed: a record written to the old folder in between is
+not in the new one, and main's build before the landing refuses a schema 7
+store as newer (it changes nothing). So: stop `serve`, convert, check, swap,
+land, start.
 
 The author's store is converted only when the user says so, and before the
 branch lands: the author's `serve` rebuilds and restarts when main changes,
