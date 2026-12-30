@@ -15,8 +15,10 @@ import (
 )
 
 // openStoredFixture is a file engine of spans over three days, two of them
-// archived, whose durations and service names vary within every part, so
-// DuckDB's statistics decide no filter on them.
+// archived, whose durations, service names, routes and HTTP statuses vary
+// within every part, so DuckDB's statistics decide no filter on them. A span
+// added to a store test needs a fraction in duration_ms, or the field is
+// inferred int and is not read from its column.
 func openStoredFixture(t *testing.T) *Engine {
 	t.Helper()
 	const today = 20415
@@ -27,8 +29,8 @@ func openStoredFixture(t *testing.T) *Engine {
 	t.Cleanup(func() { e.Close() })
 	for day := today - 2; day <= today; day++ {
 		for n := 1; n <= 8; n++ {
-			line := fmt.Sprintf(`{"trace_id":"%032x","span_id":"%016x","name":"GET /x","start":"2025-11-2%dT12:00:00Z","duration_ms":%d,"service.name":"svc-%d"}`,
-				day*100+n, n, day-today+3, n, n%3)
+			line := fmt.Sprintf(`{"trace_id":"%032x","span_id":"%016x","name":"GET /%d","start":"2025-11-2%dT12:00:00Z","duration_ms":%d,"service.name":"svc-%d","attributes":{"http.route":"/r%d","http.response.status_code":%d,"other":"o%d"}}`,
+				day*100+n, n, n%3, day-today+3, n, n%3, n%3, n*100, n%3)
 			r, ok := record.NormalizeSpan([]byte(line))
 			if !ok {
 				t.Fatal(line)
@@ -113,6 +115,52 @@ func TestStoredReadPushdown(t *testing.T) {
 		return nil
 	})
 	if err != nil {
+		t.Error(err)
+	}
+}
+
+// TestStandardColumnPushdown: a filter on a standard attribute, a string or
+// an int, reaches every records scan, through Relation and through the spans
+// view, and a group by one parses no attributes.
+func TestStandardColumnPushdown(t *testing.T) {
+	e := openStoredFixture(t)
+	min := plantest.Scans{Tables: 1, Parquet: 1}
+	check := func(q, col string, args []any, want int) {
+		t.Helper()
+		if got := countRows(t, e, q, args); got != want {
+			t.Errorf("%s: %d rows, want %d", q, got, want)
+		}
+		if _, err := plantest.Check(e.DB(), q, args, col, min); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	fs := []schema.Field{{Path: "http.route", Type: schema.TString}, {Path: "http.response.status_code", Type: schema.TInt}, {Path: "other", Type: schema.TString}, {Path: "name", Type: schema.TString}}
+	rel, args := e.Relation(record.SourceOtel, "*", false, fs, "", nil)
+	check("SELECT _id FROM ("+rel+") WHERE v0 = ?", "http.route", append(args[:len(args):len(args)], "/r1"), 9)
+	check("SELECT _id FROM ("+rel+") WHERE v1 >= ?", "http.response.status_code", append(args[:len(args):len(args)], 500), 12)
+
+	// Not json_extract: DuckDB's plan shows the extraction by its alias only.
+	parses := func(q string) (reading plantest.Scans) {
+		t.Helper()
+		reading, all, err := plantest.Reading(e.DB(), q, nil, "attributes")
+		if err != nil || all.Tables < min.Tables || all.Parquet < min.Parquet {
+			t.Fatalf("%s: scans %+v, %v", q, all, err)
+		}
+		return reading
+	}
+	core, views := ModelDDL(Model{Tables: []ModelTable{{Source: record.SourceOtel, Fields: fs}}})
+	if err := e.WithModel(context.Background(), core, views, func() error {
+		check(`SELECT seq FROM spans WHERE "http.route" = '/r1'`, "http.route", nil, 9)
+		check(`SELECT seq FROM spans WHERE name = 'GET /1'`, "message", nil, 9)
+		check(`SELECT seq FROM spans WHERE "http.response.status_code" >= 500`, "http.response.status_code", nil, 12)
+		if got := parses(`SELECT "http.route", count(*) FROM spans GROUP BY "http.route"`); got != (plantest.Scans{}) {
+			t.Errorf("a group by http.route reads the attributes in %+v", got)
+		}
+		if got := parses(`SELECT other, count(*) FROM spans GROUP BY other`); got.Tables == 0 || got.Parquet == 0 {
+			t.Errorf("a group by a field in the JSON reads the attributes in %+v: the check proves nothing", got)
+		}
+		return nil
+	}); err != nil {
 		t.Error(err)
 	}
 }

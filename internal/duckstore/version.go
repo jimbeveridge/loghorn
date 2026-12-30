@@ -17,7 +17,7 @@ import (
 // any other version stops loghorn (CheckVersions): there is no migration. A
 // test that needs a newer schema uses SchemaVersion+1, never a literal, or
 // the next bump breaks it.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 // MetaTable, in the DuckDB file, holds the file's schema version under the
 // key schema_version. A file without it, or without that key, is version 1:

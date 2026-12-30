@@ -477,12 +477,14 @@ func TestTestViews(t *testing.T) {
 		// I, J: results that arrive as logs: TestE skipped, TestF failed.
 		logRec(t, "shop-test", "x", `,"test.case.name":"TestE","test.case.result.status":"skip",`+vcs("c2", "feat")),
 		logRec(t, "shop-test", "x", `,"test.case.name":"TestF","test.case.result.status":"FAIL","exception.type":"AssertionError",`+vcs("c2", "feat")),
-		// L, M: logs with an empty result, judged by their level: TestG failed,
-		// TestH, whose level has no number, passed.
+		// L, M: logs with an empty result, which is a missing one: no test case.
 		levelLog(`"severity_text":"boom","severity_number":18,"test.case.name":"TestG"`),
 		levelLog(`"severity_text":"error?","test.case.name":"TestH"`),
 		// K: a result log that names no test: no test case.
 		logRec(t, "shop-test", "x", `,"test.case.result.status":"pass",`+vcs("c2", "feat")),
+		// N: a span named after its test with an empty result: one case, judged
+		// by its status.
+		testSpan(t, "9", "i", "", "TestI", 7, "error", `"test.case.name":"TestI","test.case.result.status":"",`+vcs("c2", "feat")),
 	)
 	spans := ModelTable{Source: record.SourceOtel, Fields: WithFixed(schema.Schema{Source: record.SourceOtel, Fields: spanTable().Fields}).Fields}
 	logs := ModelTable{Source: record.SourceLog, Fields: WithFixed(schema.Schema{Source: record.SourceLog}).Fields}
@@ -528,8 +530,7 @@ func TestTestViews(t *testing.T) {
 			"10:03 TestB <nil> fail <nil> 1003 c2 feat local/dev 3 c",
 			"10:04 TestC <nil> fail <nil> 1004 c9 feat local/dev 6 f",
 			"10:05 TestC <nil> pass <nil> 1005 c0 main local/dev 7 g",
-			"10:00 TestG <nil> fail <nil> <nil> <nil> <nil> local/dev <nil> <nil>",
-			"10:00 TestH <nil> pass <nil> <nil> <nil> <nil> local/dev <nil> <nil>",
+			"10:07 TestI <nil> fail <nil> 1007 c2 feat local/dev 9 i",
 			"10:00 TestE <nil> skip <nil> <nil> c2 feat local/dev <nil> <nil>",
 			"10:00 TestF <nil> fail AssertionError <nil> c2 feat local/dev <nil> <nil>",
 		}, "\n")

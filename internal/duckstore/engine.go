@@ -215,6 +215,12 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 	for _, st := range []string{
 		"SET memory_limit = " + lit(strconv.FormatInt(memoryLimit>>20, 10)+"MiB"),
 		"SET threads = " + strconv.Itoa(threadsFor(memoryLimit, runtime.NumCPU())),
+		// DuckDB parses an archive's footer at every bind, and with the
+		// standard columns the footers of 12 archives grew from 10.7 to
+		// 24.2 MB. A file replaced under its name is read again. GLOBAL: a
+		// plain SET changes only the writer's connection, not the ones that
+		// query (a first measurement showed no gain).
+		"SET GLOBAL parquet_metadata_cache = true",
 	} {
 		if err := e.exec(st); err != nil {
 			e.closeDB()

@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 func TestOddLinesAreStored(t *testing.T) {
 	num := func(s string) json.Number { return json.Number(s) }
 	in := config.Default().Input
-	for _, c := range []struct {
+	cases := []struct {
 		line string
 		want map[string]any
 	}{
@@ -58,7 +59,31 @@ func TestOddLinesAreStored(t *testing.T) {
 			"severity_text": "INFO", "severity_number": num("9"), "message": "caf\uFFFD", "pid": num("12"), "thread.name": "m\uFFFDin", "logger": "c.\uFFFD.App"}},
 
 		{`{"message":"m","labels":{"a":{"b":1},"a.b":2}}`, map[string]any{"message": "m", "labels.a.b": num("2"), "_nested.labels.a.b": num("1")}},
+	}
+	// The standard attributes are columns of their own, and DuckDB refuses the
+	// row for one bad value in any of them.
+	for _, c := range []struct{ json, want string }{
+		{"caf\xe9", "caf\uFFFD"},
+		{`a\u0000b`, "a\x00b"},
 	} {
+		line, want := `{"message":"m"`, map[string]any{"message": "m"}
+		for _, sc := range record.StandardColumns {
+			if !sc.Int {
+				line += `,"` + sc.Name + `":"` + c.json + `"`
+				want[sc.Name] = c.want
+			}
+		}
+		cases = append(cases, struct {
+			line string
+			want map[string]any
+		}{line + "}", want})
+	}
+	long := strings.Repeat("SELECT 1; ", 1<<20/10)
+	cases = append(cases, struct {
+		line string
+		want map[string]any
+	}{`{"message":"m","db.query.text":"` + long + `"}`, map[string]any{"message": "m", "db.query.text": long}})
+	for _, c := range cases {
 		s := New(ModeHistorical)
 		r, ok := record.Normalize(adapter.New(in).ParseLine([]byte(c.line)), in)
 		if !ok {

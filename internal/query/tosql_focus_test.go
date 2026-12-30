@@ -206,13 +206,15 @@ func TestToSQLFocusQuoting(t *testing.T) {
 // identity column would read the resource-first column, not its own value.
 func TestToSQLRefusesIdentityPathFields(t *testing.T) {
 	s := duckLogSchema
-	s.Fields = append(s.Fields, schemaField("host.name"), schemaField("service.name"))
-	_, err := ToSQL(Query{Range: Range{From: "all"}, Filters: []Filter{{Field: "host.name", Op: "=", Values: []string{"a"}}}}, s, &Result{})
+	s.Fields = append(s.Fields, schemaField("loghorn.run.id"), schemaField("host.name"), schemaField("service.name"))
+	_, err := ToSQL(Query{Range: Range{From: "all"}, Filters: []Filter{{Field: "loghorn.run.id", Op: "=", Values: []string{"a"}}}}, s, &Result{})
 	if err == nil || !strings.Contains(err.Error(), "identity column") {
-		t.Fatalf("host.name filter: %v", err)
+		t.Fatalf("loghorn.run.id filter: %v", err)
 	}
-	if _, err := ToSQL(Query{Range: Range{From: "all"}, Filters: []Filter{{Field: "service.name", Op: "=", Values: []string{"a"}}}}, s, &Result{}); err != nil {
-		t.Fatalf("promoted service.name refused: %v", err)
+	for _, path := range []string{"service.name", "host.name"} {
+		if _, err := ToSQL(Query{Range: Range{From: "all"}, Filters: []Filter{{Field: path, Op: "=", Values: []string{"a"}}}}, s, &Result{}); err != nil {
+			t.Fatalf("promoted %s refused: %v", path, err)
+		}
 	}
 }
 

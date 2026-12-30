@@ -285,12 +285,16 @@ func row(r record.Record, test bool) []driver.Value {
 	if raw == nil {
 		raw = []byte{}
 	}
-	return []driver.Value{int64(r.Seq), tm, r.TimeInherited, src, r.AppKey,
+	vals := append(make([]driver.Value, 0, len(columns)), int64(r.Seq), tm, r.TimeInherited, src, r.AppKey,
 		nullStr(pr.ServiceName), nullStr(pr.ServiceNamespace), nullStr(pr.ServiceInstanceID),
 		nullStr(pr.DeploymentEnvironmentName), pid, nullStr(pr.OtelScopeName),
 		nullStr(tid), nullStr(sid), parent, nullStr(pr.SpanKind),
 		sevText, sevNumber, status, msg, dur, json.RawMessage(attributes(r.Fields)), raw, ts,
-		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r), test}
+		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r), test)
+	for _, c := range record.StandardColumns {
+		vals = append(vals, standardValue(r, c))
+	}
+	return vals
 }
 
 func (e *Engine) appendRows(c *sql.Conn, p *part, recs []record.Record, test []bool) error {

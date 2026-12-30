@@ -284,9 +284,8 @@ page shows, with these notes:
   2500 rows, where 'loghorn query <url>' prints 100.
 - On logs with no sort chosen, the SQL is newest first where the page shows
   the rows oldest first.
-- A query on a field named "host.name", "loghorn.run.id" or
-  "vcs.ref.head.revision" (an identity column takes the name), or like one of
-  the tables' own columns, is refused.
+- A query on a field named "loghorn.run.id" (an identity column takes the
+  name), or like one of the tables' own columns, is refused.
 
 loghorn.instances has a row per instance, launch and group of records, by
 identity. Its run_key is run:<value> for an app's run attribute, else
@@ -295,17 +294,21 @@ cicd.pipeline.run.id, test.run.id, test.run_id and loghorn.run.id), else the
 row's key. For loghorn.favorites, the favorites' views and loghorn.fields see
 'loghorn help query favorites'.
 
-Fast columns: a few columns are stored on their own, and a query that filters,
+Fast columns: some columns are stored on their own, and a query that filters,
 sorts or groups on them alone reads millions of records in under a second:
-time, seq, app_key, env_key, "service.name" and other well-known
-OpenTelemetry attributes, trace_id, span_id, on logs severity_text and
-severity_number, and on spans "span.kind", status and duration_ms.
-List them all:
+time, seq, app_key, env_key, "service.name", "host.name", trace_id, span_id,
+on logs severity_text and severity_number, on spans name, "span.kind", status
+and duration_ms, and the common standard OpenTelemetry attributes among
+http.*, url.*, server.*, db.*, messaging.*, rpc.*, exception.*, code.*, test.*
+and gen_ai.*, with error.type, event.name, user.id, client.address,
+user_agent.original and vcs.ref.head.revision. Not every key with those
+prefixes is one. For the exact list:
   loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
 Every other column is parsed from each record's JSON, 5 to 40 times slower:
-the app's own attributes, but also name, start, "host.name" and
-"http.route". So filter on fast columns first: the rest are then parsed only
-for the rows that match. Use time for start.
+the app's own attributes, and start. So is a standard one that you read
+through loghorn.attr: loghorn.attr(attributes, 'http.route') parses every
+record's JSON where "http.route" doesn't. So filter on fast columns first:
+the rest are then parsed only for the rows that match. Use time for start.
 
 When picking the rows takes a sort, a window function or a join, pick their
 seq in a subquery that names only fast columns, and read the other columns
@@ -511,8 +514,8 @@ The built-ins Test failures and Slowest tests are listed in test mode only.
 Three views answer questions across runs. loghorn.test_cases has a row per
 test result: a span with test.case.result.status, a log with it and
 test.case.name, or a span named after its own test.case.name (a span that
-only carries the name is not one). Report each result once, on the span
-or as a log. Its test is test.case.name, else the span's name; its status
+only carries the name is not one). An empty result is no result. Report
+each result once, on the span or as a log. Its test is test.case.name, else the span's name; its status
 is test.case.result.status lowercased (pass, fail, skip…), else fail for a
 span with status error or a log with severity_number 17 or higher, else
 pass; its error is status_message, else

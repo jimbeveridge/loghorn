@@ -14,8 +14,9 @@ import (
 // columns are the fixed columns of the records table, in table order.
 // Every normalized field is in attributes; the common ones are copied to
 // their own columns for filtering and trace correlation. Columns named
-// after an OTel attribute (record.PromotedColumns) are quoted.
-var columns = []struct{ name, typ string }{
+// after an OTel attribute (record.PromotedColumns) are quoted. The order is
+// row's, and part of the stored layout (SchemaVersion).
+var columns = append([]struct{ name, typ string }{
 	{"_id", "BIGINT"}, {"_time", "TIMESTAMP_NS"}, {"_time_inherited", "BOOLEAN"},
 	{"_source", "VARCHAR"}, {"_app_key", "VARCHAR"},
 	{`"service.name"`, "VARCHAR"}, {`"service.namespace"`, "VARCHAR"}, {`"service.instance.id"`, "VARCHAR"},
@@ -41,6 +42,19 @@ var columns = []struct{ name, typ string }{
 	// _test: the record, or another of its process, marks a test
 	// (isTestMark, indexer.assign).
 	{"_test", "BOOLEAN"},
+}, standardColumns()...)
+
+// standardColumns are record.StandardColumns as columns, filled by
+// standardValue.
+func standardColumns() []struct{ name, typ string } {
+	out := make([]struct{ name, typ string }, len(record.StandardColumns))
+	for i, c := range record.StandardColumns {
+		out[i].name, out[i].typ = ident(c.Name), "VARCHAR"
+		if c.Int {
+			out[i].typ = "BIGINT"
+		}
+	}
+	return out
 }
 
 // columnList is the columns' names, comma separated.
@@ -50,6 +64,24 @@ func columnList() string {
 		names[i] = c.name
 	}
 	return strings.Join(names, ", ")
+}
+
+// otherColumns are the quoted names of every column but _raw and attributes.
+func otherColumns() []string {
+	var out []string
+	for _, c := range columns {
+		if c.name != "_raw" && c.name != "attributes" {
+			out = append(out, c.name)
+		}
+	}
+	return out
+}
+
+// otherHash is a row's hash of otherColumns. Copies of one _id can differ
+// there (their _time, say): the export keeps the one with the least, and
+// compareRows, which runs apart from it, expects that one.
+func otherHash() string {
+	return "hash(" + strings.Join(otherColumns(), ", ") + ")"
 }
 
 func tableDDL(ref string) string {
@@ -162,15 +194,18 @@ func (e *Engine) rebuildViews() error {
 }
 
 // attributes is r's fields as one flat JSON object, numbers as written.
-func attributes(fields map[string]any) string {
+func attributes(fields map[string]any) string { return encodeJSON(fields) }
+
+// encodeJSON is v as attributes holds it.
+func encodeJSON(v any) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	if enc.Encode(fields) != nil {
+	if enc.Encode(v) != nil {
 		// A json.Number that is not valid JSON (from YAML, say) is kept as
 		// text rather than losing the record's attributes.
 		b.Reset()
-		enc.Encode(numbersAsText(fields))
+		enc.Encode(numberText(v))
 	}
 	return strings.TrimSuffix(b.String(), "\n")
 }

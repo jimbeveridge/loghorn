@@ -73,7 +73,9 @@ func explain(db Querier, query string, args []any) (string, error) {
 }
 
 // Reading counts the records scans of query's plan (all), and those that name
-// col among what they read or filter on (reading).
+// col among what they read or filter on (reading). DuckDB's EXPLAIN here
+// never prints json_extract, only aliases: to prove a query parses no JSON,
+// ask for "attributes", with a control query that does read it.
 func Reading(db Querier, query string, args []any, col string) (reading, all Scans, err error) {
 	plan, err := explain(db, query, args)
 	if err != nil {

@@ -190,10 +190,14 @@ func (e *Engine) nextGen() int {
 	return e.arch.gen
 }
 
-// dedup selects src's rows with one row per _id (rows with one _id are one
-// record, so any copy will do).
-func dedup(src string) string {
-	return "SELECT * FROM (" + src + ") QUALIFY row_number() OVER (PARTITION BY _id ORDER BY _id) = 1"
+// dedup selects src's rows with one row per _id, any one of them: rows with one
+// _id are one record. Copies can still differ in a stored column, so what
+// compares two sides must pick the same copy on both (dedupBy with otherHash).
+func dedup(src string) string { return dedupBy(src, "_id") }
+
+// dedupBy is dedup keeping each _id's copy with the least key.
+func dedupBy(src, key string) string {
+	return "SELECT * FROM (" + src + ") QUALIFY row_number() OVER (PARTITION BY _id ORDER BY " + key + ") = 1"
 }
 
 // commit publishes the files out and replaces the archives replaces with

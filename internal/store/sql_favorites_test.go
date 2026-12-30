@@ -145,7 +145,7 @@ func TestFavoritesBadFilter(t *testing.T) {
 		{ID: "z", Name: "Z", Scope: "global", Query: query.Query{Filters: []query.Filter{{Field: "message", Op: ">", Values: []string{"m"}}}}},
 		{ID: "b", Name: "B", Scope: "global", Query: query.Query{Search: "m1"}},
 	}
-	for id, want := range map[string]string{"a": `"code" = 200`, "host": "<NULL>", "z": "<NULL>", "b": `raw ILIKE '%m1%' ESCAPE '\'`} {
+	for id, want := range map[string]string{"a": `"code" = 200`, "host": `"host.name" = 'x'`, "z": "<NULL>", "b": `raw ILIKE '%m1%' ESCAPE '\'`} {
 		if got := whereOf(t, s, favs, id); got != want {
 			t.Errorf("%s: where_sql %s, want %s", id, got, want)
 		}
@@ -430,7 +430,7 @@ func TestFavoriteViewAbsentColumn(t *testing.T) {
 func TestFavoriteViewSkipsBadFavorite(t *testing.T) {
 	s := viewStore(t)
 	favs := []SQLFavorite{
-		{ID: "bad", Name: "b", Scope: "global", Query: query.Query{Columns: []string{"message"}, Filters: []query.Filter{eqFilter("host.name", "x")}}},
+		{ID: "bad", Name: "b", Scope: "global", Query: query.Query{Columns: []string{"message"}, Filters: []query.Filter{eqFilter("loghorn.run.id", "x")}}},
 		slowCart(),
 	}
 	res := favSQL(t, s, `SELECT name FROM loghorn.tables WHERE name LIKE 'favorites.%' ORDER BY name`, favs)

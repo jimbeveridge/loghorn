@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // Archive files are written in (_time, _id) order, so a query's _time cut
@@ -33,8 +35,8 @@ var (
 // exportZstdLevel is the zstd level of every archive file.
 const exportZstdLevel = 9
 
-// exportRowOverhead is added to each row's _raw and attributes for its other
-// columns when sizing row groups and ranges.
+// exportRowOverhead is added to each row's _raw, attributes and standard
+// text columns for its other columns when sizing row groups and ranges.
 //
 // When the _raw column is removed, revisit the archive parameters: the row
 // width here (exportParquet's size query reads _raw), and so the row-group
@@ -48,9 +50,19 @@ const exportRowOverhead = 256
 // exportParquet writes the rows of src (the tables' columns), one per _id,
 // to the Parquet file path in (_time, _id) order, untimed rows first. opts
 // are extra COPY options, each starting ", " (kvMetadata). It runs on c.
+// Rows that share one _time all land in one range, so a test's wide fixture
+// must spread its times, or it runs out of memory.
 func (e *Engine) exportParquet(c *sql.Conn, src, path, opts string) error {
 	var n, bytes int64
-	q := "SELECT count(*), coalesce(sum(octet_length(_raw)), 0) + coalesce(sum(strlen(CAST(attributes AS VARCHAR))), 0) FROM (" + src + ")"
+	// The standard text columns repeat what attributes holds, and a query
+	// text can be most of a row.
+	q := "SELECT count(*), coalesce(sum(octet_length(_raw)), 0) + coalesce(sum(strlen(CAST(attributes AS VARCHAR))), 0)"
+	for _, c := range record.StandardColumns {
+		if !c.Int {
+			q += " + coalesce(sum(strlen(" + ident(c.Name) + ")), 0)"
+		}
+	}
+	q += " FROM (" + src + ")"
 	if err := c.QueryRowContext(bg, q).Scan(&n, &bytes); err != nil {
 		return fmt.Errorf("export size: %w", err)
 	}
@@ -69,7 +81,7 @@ func (e *Engine) exportParquet(c *sql.Conn, src, path, opts string) error {
 	// 2.6x as long (1.3 s to 3.5 s for 280 MB) and scans were no slower.
 	copyOpts := " (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL " + strconv.Itoa(exportZstdLevel) + ", ROW_GROUP_SIZE " + strconv.FormatInt(groupRows, 10)
 	sorted := func(where string) string {
-		return dedup("SELECT * FROM ("+src+") WHERE "+where) + " ORDER BY _time ASC NULLS FIRST, _id"
+		return dedupBy("SELECT * FROM ("+src+") WHERE "+where, otherHash()) + " ORDER BY _time ASC NULLS FIRST, _id"
 	}
 	bounds, err := e.exportBounds(c, src, rangeRows)
 	if err != nil {

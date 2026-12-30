@@ -63,7 +63,7 @@ func TestWhereSQL(t *testing.T) {
 func TestWhereSQLInvalid(t *testing.T) {
 	for _, f := range []Filter{
 		{Field: "message", Op: ">", Values: []string{"a"}},
-		{Field: "host.name", Op: "=", Values: []string{"x"}},
+		{Field: "loghorn.run.id", Op: "=", Values: []string{"x"}},
 	} {
 		if got, err := WhereSQL(Query{Filters: []Filter{f}}, whereSchema); err == nil {
 			t.Errorf("%+v: got %q, want an error", f, got)
