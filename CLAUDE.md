@@ -434,7 +434,8 @@ float64 math.
   raw value before trimming (see `durationSQL`).
 - The engine's config is locked at the end of `harden()`
   (`lock_configuration`). Tests can't `SET` anything (TimeZone etc.) on
-  `e.DB()`, and any new setting must be applied inside `harden()`.
+  `e.DB()`, and any new setting must be applied inside `harden()`. One for
+  the read queries needs `SET GLOBAL`: `SET` changes one connection.
 - `Engine.warned` (`warnOnce`/`warnKeyed`) has no lock of its own and is used
   only on the writer under `wmu`. Don't call it from `Store.add` (under
   `s.mu`); use `Engine.Warn` with a once flag on the store side.
@@ -546,7 +547,9 @@ float64 math.
 - `relation` reads a field from its own column where the writer (`row`)
   fills it with exactly what the JSON read gives (`storedRead`); a
   `TestStoredReadParity` case must cover any new one, and a writer change
-  to such a column must keep it equal. A JSON fallback for NULL rows goes in
+  to such a column must keep it equal. A standard column
+  (`record.StandardColumns`) holds `standardValue`, the JSON read's value;
+  read as another type, such a field reads the JSON. A JSON fallback for NULL rows goes in
   its own `CASE WHEN c IS NULL THEN json_extract(…) END`, never in the shared
   `json_extract(attributes, [...])` list: that one sits below every filter
   and parses each row's attributes (a trace lookup stayed at 7 s).

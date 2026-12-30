@@ -1533,3 +1533,37 @@ or has not yet answered.
   actions on one value, and icons on hover clutter a dense grid.
 - **Cost:** a right-click no longer opens the browser's menu on a cell without Shift.
 - **Spec:** [A right-click menu on Samples cells](superpowers/specs/2026-12-29-cell-menu-design.md).
+
+## D-081 Standard OTel attributes are stored as columns too
+
+- **Date:** 2026-12-30 · **Status:** Accepted · **Decided by:** the user (the copy stays,
+  NULL for a wrong type, hot table and archives, no mapping of older names), Claude (the
+  rest)
+- **Decision:**
+  - *A fixed list.* 54 standard OpenTelemetry attributes (HTTP, database, messaging,
+    RPC, errors, events, GenAI, `host.name`, `vcs.ref.head.revision`) are typed columns
+    of the records table, in the hot table and in every archive, each named as its
+    attribute. The list is fixed: adding a column needs a new schema version, and an
+    app's own keys are never in it.
+  - *The copy stays.* The attribute is still in `attributes`, so nothing that reads the
+    JSON changes.
+  - *The value.* What `schema.Convert` makes of it, as a string or an integer. A value
+    that is empty or doesn't fit the column is NULL.
+  - *A type mismatch.* A field whose type isn't the column's is read from the JSON, so
+    no value disappears from it. The one exception: in an integer field, a value that
+    doesn't fit reads as missing, not as bad.
+  - *Footers.* DuckDB's Parquet metadata cache is on: the wider files' footers would
+    else slow every query.
+  - *Tests.* The test views read the columns, so an empty `test.case.result.status` is
+    no result.
+  - *Schema 7.* No migration: serve refuses a store of another schema and changes
+    nothing in it.
+- **Why:** a filter or a group on an attribute parsed `attributes` in every row in
+  range: 13 to 14 s over 10.8 million spans, past the 10 s limit of a query. The columns
+  answer the same queries in under half a second.
+- **Cost:** archives grow 9.1%, and writing a span takes about 38% longer. A semconv
+  rename of a development name needs a new schema version.
+- **Rejected:** every attribute in per-file columns (each file has its own columns, so
+  readers need two forms, and writing cost 15 times more); DuckDB `VARIANT` (fast only
+  for some SQL shapes, and slow to write).
+- **Spec:** [standard OTel attributes as typed columns](superpowers/specs/2026-12-16-promoted-otel-attributes-rfc.md).
