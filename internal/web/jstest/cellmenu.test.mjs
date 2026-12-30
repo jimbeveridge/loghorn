@@ -41,6 +41,13 @@ const EDITS = [
   // Values given as numbers compare equal.
   [[f("=", 404, 500)], pick("=", "500"), [f("=", "500")]],
   [[f("!=", 500)], pick("!=", "500"), [f("!=", 500)]],
+  // A duration or a float is the same value however it is written.
+  [[f("=", "500ms", "1s")], pick("=", "0.5", "duration"), [f("=", "0.5")]],
+  [[f("=", "1m30s", "1s")], pick("=", "90", "duration"), [f("=", "90")]],
+  [[f("=", "500ms")], pick("!=", "0.5", "duration"), [f("!=", "0.5")]],
+  [[f("!=", "500us")], pick("!=", "0.0005", "duration"), [f("!=", "500us")]],
+  [[f("=", "1.50", "2")], pick("=", "1.5", "float"), [f("=", "1.5")]],
+  [[f("=", "9007199254740993")], pick("=", "9007199254740992"), [f("=", "9007199254740993", "9007199254740992")]],
 ];
 
 test("withCellFilter edits the field's rows", () => {
@@ -116,8 +123,11 @@ test("numbers can be bounded", () => {
 });
 
 test("an integer past 2^53 offers no filter and no copy", () => {
-  const v = Number("9007199254740993");
-  assert.deepEqual(labels({ type: "int", cell: { v } }), ["Group by method", "Around this time"]);
+  // The server sends it as text (exact digits, so Copy stays).
+  const text = "9007199254740993";
+  assert.deepEqual(brief({ type: "int", cell: { v: text } }).map((i) => i[0]), ["Group by method", "Around this time", "Copy value"]);
+  assert.equal(items({ type: "int", cell: { v: text } }).at(-1).act.text, text);
+  assert.deepEqual(labels({ type: "int", cell: { v: Number(text) } }), ["Group by method", "Around this time"]);
 });
 
 test("a boolean offers Only", () => {
@@ -155,8 +165,10 @@ test("Around this time needs the record's time", () => {
 });
 
 test("a JSON value has no filter without a selection", () => {
-  assert.deepEqual(labels({ type: "json", cell: { v: { a: 1 } } }), ["Group by method", "Around this time", "Copy value"]);
-  assert.equal(items({ type: "json", cell: { v: { a: 1 } } }).at(-1).act.text, '{"a":1}');
+  // The server sends JSON as text.
+  const cell = { v: '{"a":1}' };
+  assert.deepEqual(labels({ type: "json", cell }), ["Group by method", "Around this time", "Copy value"]);
+  assert.equal(items({ type: "json", cell }).at(-1).act.text, '{"a":1}');
 });
 
 test("no value", () => {
@@ -203,7 +215,9 @@ test("selected text", () => {
   const long = "abcdefghijklmnopqrstuvwxyz";
   assert.equal(items({ cell: { v: long }, selection: long })[0].label, 'Contains "abcdefghijklmnopqrstuvw…"');
   assert.equal(items({ cell: { v: long }, selection: long })[0].act.value, long);
-  assert.equal(labels({ type: "json", cell: { v: { a: "xyz" } }, selection: "xy" })[0], 'Contains "xy"');
+  assert.equal(labels({ type: "json", cell: { v: '{"a":"xyz"}' }, selection: "xy" })[0], 'Contains "xy"');
+  // A selection over an escape of the shown JSON isn't in the stored value.
+  assert.ok(!labels({ type: "json", cell: { v: '["a\\u003cb"]' }, selection: "a\\u003cb" }).some((l) => /contain/i.test(l)));
   for (const over of [{ cell: { v: "Timed out" }, selection: "out…" }, { cell: { v: "Timed out" }, selection: "  " }, { type: "int", cell: { v: 500 }, selection: "50" }]) {
     assert.ok(!labels(over).some((l) => /contain/i.test(l)), JSON.stringify(over));
   }

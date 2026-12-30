@@ -16,6 +16,34 @@ function cut(s) {
   return chars.length > HINT_LEN ? chars.slice(0, HINT_LEN - 1).join("") + "…" : chars.join("");
 }
 
+// The JSON text of a cell writes these characters as escapes; the stored value,
+// which a filter searches, holds the characters.
+const ESCAPED = /\\u(003[ce]|0026|202[89])/i;
+
+// Go's duration units (time.ParseDuration), in nanoseconds.
+const UNITS = { ns: 1, us: 1e3, "µs": 1e3, "μs": 1e3, ms: 1e6, s: 1e9, m: 6e10, h: 36e11 };
+const PART = /(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)/g;
+const DURATION = new RegExp("^[+-]?(?:" + PART.source + ")+$");
+
+// nanos is a duration filter value in nanoseconds: Go syntax ("500ms") or a
+// number of seconds, as the server reads it.
+function nanos(text) {
+  const s = text.trim();
+  if (!DURATION.test(s)) return Math.round(Number(s || NaN) * 1e9);
+  let sum = 0;
+  for (const [, n, unit] of s.matchAll(PART)) sum += Number(n) * UNITS[unit];
+  return Math.round(s.startsWith("-") ? -sum : sum);
+}
+
+// valueKey is equal for two filter values of type that mean the same: a
+// duration or float by its number, else its text (an int's digits can be more
+// than a number holds).
+function valueKey(type, v) {
+  if (type === "duration") return nanos(String(v));
+  if (type === "float") return Number(v);
+  return String(v);
+}
+
 const item = (group, label, hint, act) => ({ group, label, hint, act });
 
 // filterItem is an item that edits the filters of field.
@@ -55,7 +83,7 @@ function timeItems(path, v) {
   ];
 }
 
-function filterItems({ path, type, cell, row, selection }, v, unsafe) {
+function filterItems({ path, type, cell, row, selection }, v) {
   if (cell && cell.bad) return [];
   if (v === null || v === undefined) {
     const sev = rowSeverity({ path }, row);
@@ -63,12 +91,14 @@ function filterItems({ path, type, cell, row, selection }, v, unsafe) {
     if (path === "timestamp") return [];
     return [filterItem("Only empty", path, type, "empty"), filterItem("Exclude empty", path, type, "not-empty")];
   }
-  if (unsafe) return []; // the page lost digits: a filter would match nothing
+  // Past 2^53 the server sends an int as text; neither form gets a filter.
+  if (type === "int" && !Number.isSafeInteger(Number(v))) return [];
   if (type === "timestamp") return timeItems(path, v);
   if (type === "bool" || NUMBERS.has(type)) return valueItems(path, type, String(v));
   const out = [];
   const sel = (selection || "").trim();
-  if (sel && (type === "string" || type === "json") && asText(v).toLowerCase().includes(sel.toLowerCase())) {
+  const escaped = type === "json" && ESCAPED.test(sel);
+  if (sel && !escaped && (type === "string" || type === "json") && asText(v).toLowerCase().includes(sel.toLowerCase())) {
     const q = '"' + cut(sel) + '"';
     out.push(filterItem("Contains " + q, path, type, "contains", sel, ""), filterItem("Doesn't contain " + q, path, type, "not-contains", sel, ""));
   }
@@ -81,8 +111,9 @@ function filterItems({ path, type, cell, row, selection }, v, unsafe) {
 // the cell, and traceID the row's trace; "" for none.
 export function cellItems({ path, type, cell, row, source, selection, traceID }) {
   const v = cell ? cell.v : undefined;
-  const unsafe = type === "int" && typeof v === "number" && !Number.isSafeInteger(v);
-  const out = filterItems({ path, type, cell, row, selection }, v, unsafe);
+  // An int past 2^53 that arrived as a number has already lost digits.
+  const lost = type === "int" && typeof v === "number" && !Number.isSafeInteger(v);
+  const out = filterItems({ path, type, cell, row, selection }, v);
 
   if (path !== "timestamp" && type !== "timestamp" && !isOriginal(source, path)) {
     out.push(item("go", "Group by " + path, "", { kind: "group", field: path }));
@@ -95,7 +126,7 @@ export function cellItems({ path, type, cell, row, source, selection, traceID })
   if (traceID) out.push(item("go", "Open trace", "", { kind: "trace", id: traceID }));
 
   const text = asText(v);
-  if (text !== "" && !unsafe) out.push(item("copy", "Copy value", "", { kind: "copy", text }));
+  if (text !== "" && !lost) out.push(item("copy", "Copy value", "", { kind: "copy", text }));
   return out;
 }
 
@@ -106,7 +137,7 @@ export function cellItems({ path, type, cell, row, source, selection, traceID })
 export function withCellFilter(filters, { field, type, op, value }) {
   let out = filters.slice();
   const is = (f, ...ops) => f.field === field && !(f.or && f.or.length) && ops.includes(canonOp(f.op));
-  const same = (a) => String(a) === String(value);
+  const same = (a) => valueKey(type, a) === valueKey(type, value);
   // held is the values of the rows of o, read as one row.
   const held = (o) => [...new Set(out.filter((f) => is(f, o)).flatMap((f) => f.values || []))];
   // put replaces the rows of ops with one row, in the first one's place; with
