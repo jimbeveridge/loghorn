@@ -331,6 +331,13 @@ go build ./cmd/loghorn-migrate-v7
 ./loghorn-migrate-v7 -check -before <data folder> -after <new folder>
 ```
 
+On the author's store the first run ran out of memory while it validated the
+largest archive (5.0M rows): 16 threads, each extracting the attributes from
+JSON, were at the edge of DuckDB's 4 GB limit. It stopped and changed nothing.
+With `threadMemory` in `internal/duckstore/resources.go` set to 512 MB (8
+threads) it finished. The product's own validation reads stored columns and
+peaks at about 2.4 GB on that archive, as before this change.
+
 The first run prints the commands that put the new folder in place. `serve`
 must stay stopped from before the conversion until the new folder is in place
 and this branch has landed: a record written to the old folder in between is
