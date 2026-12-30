@@ -298,22 +298,36 @@ product gets no migration.
 
 The author's store was taken from schema 5 to 6 by a one-time program
 (`cmd/loghorn-migrate-v6`, added in `38cd31a`, deleted in `67faef8`), run by
-hand on a stopped store with a backup. **Proposed:** do the same, but
-simpler. No record is rebuilt from its line. Each archive is written again
-through `exportParquet`, with the columns computed from `attributes`, under
-its own name and with its commit key. The hot table is filled the same way.
+hand on a stopped store with a backup. This change does the same with
+`cmd/loghorn-migrate-v7`, which is simpler: no record is rebuilt from its
+line. Each archive is written again through `exportParquet`, with the columns
+computed from `attributes`, under its own name and with its commit key. The
+hot table is filled the same way.
 
-- One list extraction per row, `json_extract(attributes, [ptr1, …])`, then
-  `jsonConv` per column. One extraction per path ran out of memory in an
-  earlier experiment.
-- It writes a new folder and leaves the old one unchanged. It checks that
-  the other columns are equal and that every new column equals its JSON.
-- The prototype took 160–175 s for the whole store, 6.4 GB peak.
-- The program is run once and is not part of what lands on main.
+- It writes a new folder and leaves the records of the old one unchanged.
+- `-check` compares the two folders: the old columns by hash, and every new
+  column with what Go reads from the row's `attributes`.
+- On the clone it took 176 s with a peak of 6.7 GB, and the check 68 s. Every
+  check passed.
 
-The author's `serve` rebuilds and restarts when main changes. It must be stopped and the store
-converted before this lands, or it will refuse to start. Running the
-conversion on the real store needs the user's go-ahead.
+The program is deleted again on this branch. Commit `5fd25c9` is the last one
+that has it. To build and run it from there:
+
+```
+git worktree add --detach <dir> 5fd25c9
+cd <dir>
+go build ./cmd/loghorn-migrate-v7
+./loghorn-migrate-v7 -from <data folder> -to <new folder>
+./loghorn-migrate-v7 -check -before <data folder> -after <new folder>
+```
+
+The first run prints the commands that put the new folder in place. `serve`
+must stay stopped from before the conversion until then: a record written to
+the old folder in between is not in the new one.
+
+The author's store is converted only when the user says so, and before the
+branch lands: the author's `serve` rebuilds and restarts when main changes,
+and would refuse to start on a schema 6 store.
 
 ### Help and docs
 
