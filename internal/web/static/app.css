@@ -485,6 +485,13 @@ td .muted { color: var(--muted); }
 .th-menu:hover, .th-menu:focus-visible { color: var(--fg); background: var(--row-hover); }
 .col-menu { position: absolute; right: auto; top: 0; left: 0; z-index: 30; display: flex; flex-direction: column; gap: 2px; min-width: 220px; font-size: 13px; }
 .col-menu hr { width: 100%; border: none; border-top: 1px solid var(--line); margin: 4px 0; }
+/* The cell menu: one line an item, its hint at the right; taller than the window, it scrolls. */
+.cell-menu { max-height: calc(100vh - 16px); box-sizing: border-box; overflow-y: auto; }
+.cell-menu > * { flex: none; }
+.cell-menu > .menu-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell-menu .menu-item { display: flex; justify-content: space-between; gap: 16px; }
+.cell-label { overflow: hidden; text-overflow: ellipsis; }
+.cell-hint { flex: none; color: var(--muted); }
 .menu-title { color: var(--muted); font-size: 12px; padding: 0 4px 4px; }
 .col-menu > .menu-title { color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 3px; padding: 4px 6px; margin-bottom: 2px; }
 .menu-row { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); padding: 1px 4px; }

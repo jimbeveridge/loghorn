@@ -48,6 +48,20 @@ its own row and the other filters keep working). Three modes share it:
   columns. Drag a heading's edge to set its width, which lasts for the
   browser tab; double-click the edge to return to the natural width.
   See [The order of the rows](#the-order-of-the-rows).
+
+  Right-click a cell to act on its value: *Only this value*, *Exclude this
+  value*, *At least* and *At most* for a number or duration, *Contains* and
+  *Doesn't contain* for text selected in the cell, *Only empty* and *Exclude
+  empty* for a cell with no value, and *From here* and *Until here* on a time
+  (on the record's own `timestamp` they set the time range). The same menu has
+  *Group by* (opens Table), *Around this time* (a minute either side, filters
+  kept), *Open trace* and *Copy value*, which copies the whole value. A cell
+  offers only what applies to it. A pick runs the query at once, with any
+  filter or search not applied yet, and Back undoes it. The filters show in the
+  sidebar: the menu updates the field's row, with several values where needed,
+  and never adds a second `=` row for a field (two would match nothing). A row
+  with "or" alternatives is left as it is. Shift+right-click opens the
+  browser's own menu.
 - **Table** — one row per group. *Group by* takes one or more fields (records
   with an empty or bad value group as `(empty)`); *Metrics* always includes
   `count` and adds `sum`, `avg`, `min`, `max`, `p50`, `p95` or `p99` of a
