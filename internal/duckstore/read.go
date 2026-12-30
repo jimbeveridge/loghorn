@@ -136,11 +136,13 @@ const (
 	// readJSON: from the attributes JSON.
 	readJSON = iota
 	// readColumn: the column is the value, never bad. For a promoted column
-	// that is every value the field can hold; for a level and a span's
-	// status and IDs, every one the writer makes (storedRead).
+	// that is every value the field can hold, but for an int standard
+	// column's misfits; for a level and a span's status and IDs, every one
+	// the writer makes (storedRead).
 	readColumn
 	// readPromotedJSON: the column as JSON, converted as the attribute
-	// would be: a promoted column whose type is not the field's.
+	// would be: a promoted column whose type is not the field's, and which
+	// is not the record's own field alone (storedRead).
 	readPromotedJSON
 	// readColumnOrBad: the column is the value; where it is NULL, the JSON
 	// tells whether the value is bad.
@@ -164,7 +166,12 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 // fills it with exactly the value the JSON read gives:
 //   - a promoted column (promoted) is the field's value by definition,
 //     resource first; it is never "", so it is read as it is when its type
-//     is the field's.
+//     is the field's. A standard column (record.StandardColumns) that isn't
+//     resource first is the record's own field, as standardValue converts
+//     it. A value that doesn't fit an int one reads as missing, not as bad:
+//     finding it would parse the attributes of every row where the column is
+//     NULL. As another type such a field is read from JSON, because the
+//     column has dropped the values that don't fit it.
 //   - duration_ms of a span is schema.Convert's float (durationField).
 //   - severity_text and severity_number hold a log's level, a string and an
 //     integer: only package record writes the two fields (setLevel), and no
@@ -193,8 +200,13 @@ func storedRead(source string, f schema.Field) (string, int) {
 	t := norm(f.Type)
 	text := t == schema.TString || t == schema.TJSON
 	if promoted(source, f.Path) {
-		if text && f.Path != "process.pid" || t == schema.TInt && f.Path == "process.pid" {
+		std, isStd := record.Standard(f.Path)
+		isInt := std.Int || f.Path == "process.pid"
+		if isInt && t == schema.TInt || !isInt && text {
 			return f.Path, readColumn
+		}
+		if isStd && !std.Resource {
+			return "", readJSON
 		}
 		return f.Path, readPromotedJSON
 	}

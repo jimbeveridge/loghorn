@@ -141,6 +141,8 @@ func envCases() []envCase {
 		{"r6", map[string]any{"vcs.ref.head.name": json.Number("7")}, record.EnvDefault, nil, nil},
 		{"r6b", map[string]any{"vcs.ref.head.name": ""}, record.EnvDefault, nil, nil},
 		{"r7", map[string]any{"otel.resource.vcs.repository.url.full": "https://example.com/shop"}, record.EnvDefault, "https://example.com/shop", nil},
+		{"r8", map[string]any{"otel.resource.host.name": "box", "host.name": "other", "otel.resource.vcs.ref.head.revision": "c1", "vcs.ref.head.revision": "c2"}, record.EnvDefault, nil, nil},
+		{"r9", map[string]any{"otel.resource.host.name": json.Number("7"), "host.name": "own", "vcs.ref.head.revision": json.Number("7")}, record.EnvDefault, nil, nil},
 	}
 }
 
@@ -157,8 +159,8 @@ func envRecs(base int) []record.Record {
 }
 
 // TestPromotedVcsColumns: rows written through row() hold, per record, the
-// vcs columns equal to attrIdentitySQL(attr) over the same row's attributes
-// and _env = envSQL, for every shape in envCases.
+// vcs columns and host.name equal to attrIdentitySQL(attr) over the same
+// row's attributes and _env = envSQL, for every shape in envCases.
 func TestPromotedVcsColumns(t *testing.T) {
 	e, err := OpenMemory(config.Input{}, func(string) {})
 	if err != nil {
@@ -168,7 +170,9 @@ func TestPromotedVcsColumns(t *testing.T) {
 	addSync(t, e, envRecs(archDay<<32)...)
 	var n, bad int
 	q := `SELECT count(*), count(*) FILTER (WHERE "vcs.repository.url.full" IS DISTINCT FROM ` + attrIdentitySQL(record.AttrRepo) +
-		` OR "vcs.ref.head.name" IS DISTINCT FROM ` + attrIdentitySQL(record.AttrBranch) + ` OR _env IS DISTINCT FROM ` + envSQL + `) FROM all_records`
+		` OR "vcs.ref.head.name" IS DISTINCT FROM ` + attrIdentitySQL(record.AttrBranch) +
+		` OR "host.name" IS DISTINCT FROM ` + attrIdentitySQL(record.AttrHost) +
+		` OR "vcs.ref.head.revision" IS DISTINCT FROM ` + attrIdentitySQL(record.AttrCommit) + ` OR _env IS DISTINCT FROM ` + envSQL + `) FROM all_records`
 	if err := e.DB().QueryRow(q).Scan(&n, &bad); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +193,26 @@ func TestPromotedVcsColumns(t *testing.T) {
 		}
 		if env != c.env || got(repo) != c.repo || got(branch) != c.branch {
 			t.Errorf("%s: env %q repo %v branch %v, want %q %v %v", c.name, env, got(repo), got(branch), c.env, c.repo, c.branch)
+		}
+	}
+}
+
+// TestResourceFirstColumns: host.name and vcs.ref.head.revision hold the
+// resource's value, else the record's own, strings only.
+func TestResourceFirstColumns(t *testing.T) {
+	e, err := OpenMemory(config.Input{}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	addSync(t, e, envRecs(archDay<<32)...)
+	for name, want := range map[string]string{"r1": "NULL NULL", "r8": "box c1", "r9": "own NULL"} {
+		var got string
+		if err := e.DB().QueryRow(`SELECT coalesce("host.name", 'NULL') || ' ' || coalesce("vcs.ref.head.revision", 'NULL') FROM all_records WHERE decode(_raw) = ?`, "line "+name).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got != want {
+			t.Errorf("%s: host and commit %q, want %q", name, got, want)
 		}
 	}
 }

@@ -347,11 +347,11 @@ func TestColumnsView(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q", tbl, a, b)
 		}
 	}
-	const promoted = `"deployment.environment.name", "otel.scope.name", "process.pid", "service.instance.id", "service.name", "service.namespace", `
-	const vcs = `"vcs.ref.head.name", "vcs.repository.url.full"`
+	const env, promoted = `"deployment.environment.name", "host.name", `, `"otel.scope.name", "process.pid", "service.instance.id", "service.name", "service.namespace", `
+	const vcs = `"vcs.ref.head.name", "vcs.ref.head.revision", "vcs.repository.url.full"`
 	for tbl, want := range map[string]string{
-		"logs":  promoted + vcs + `, app_key, env_key, seq, severity_number, severity_text, span_id, test, "time", trace_id`,
-		"spans": promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity_number, severity_text, span_id, status, test, "time", trace_id`,
+		"logs":  env + `"http.route", ` + promoted + vcs + `, app_key, env_key, seq, severity_number, severity_text, span_id, test, "time", trace_id`,
+		"spans": env + promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity_number, severity_text, span_id, status, test, "time", trace_id`,
 	} {
 		got := fmt.Sprint(sqlRows(t, s, `SELECT string_agg(sql_name, ', ' ORDER BY trim(sql_name, '"') <> sql_name AND sql_name LIKE '%.%' DESC, trim(sql_name, '"')) FROM loghorn.columns WHERE fast AND source = '`+tbl+`'`, 1).Rows[0][0])
 		if got != want {
@@ -361,8 +361,8 @@ func TestColumnsView(t *testing.T) {
 	// n is the count of a field; unused is 0, and a column not read from the
 	// key of its name has none, whatever that key's own tally (here seq).
 	for col, want := range map[string]string{
-		`"http.route"`: "[[false 1]]", "trace_id": "[[true <nil>]]", "span_id": "[[true <nil>]]", "seq": "[[true <nil>]]",
-		`"process.pid"`: "[[true <nil>]]", `"service.namespace"`: "[[true <nil>]]", `"host.name"`: "[[false <nil>]]",
+		`"http.route"`: "[[true 1]]", "trace_id": "[[true <nil>]]", "span_id": "[[true <nil>]]", "seq": "[[true <nil>]]",
+		`"process.pid"`: "[[true <nil>]]", `"service.namespace"`: "[[true <nil>]]", `"host.name"`: "[[true <nil>]]",
 	} {
 		if got := fmt.Sprint(sqlRows(t, s, `SELECT fast, n FROM loghorn.columns WHERE source = 'logs' AND sql_name = '`+col+`'`, 5).Rows); got != want {
 			t.Errorf("%s: fast, n = %s, want %s", col, got, want)

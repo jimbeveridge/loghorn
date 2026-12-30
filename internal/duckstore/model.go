@@ -300,8 +300,8 @@ FROM ` + sessionSchema + `all_fields f LEFT JOIN ` + cols + ` ON c.src = f.sourc
 // records of both modes its path is tallied (n). Fast columns come first,
 // then the most used. n is NULL for a column that isn't read from the one
 // key it is named after, whose tally would be some other count: the model's
-// own (seq, raw), those read resource first (identity and promoted), and a
-// log's trace_id and span_id (isLogID).
+// own (seq, raw), the identity and promoted ones (but for the standard columns
+// that hold the record's own field), and a log's trace_id and span_id (isLogID).
 //
 // A fast column is read from a stored column of its own (storedRead,
 // isLogID); any other parses each record's attributes, and naming one
@@ -338,7 +338,11 @@ func columnsView(m Model) string {
 				continue
 			}
 			_, form := storedRead(t.Source, f)
-			add(f.Path, modelSQLType(f.Type), form != readJSON && form != readColumnElseJSON, !promoted(t.Source, f.Path))
+			counted := !promoted(t.Source, f.Path)
+			if c, ok := record.Standard(f.Path); ok {
+				counted = !c.Resource
+			}
+			add(f.Path, modelSQLType(f.Type), form != readJSON && form != readColumnElseJSON, counted)
 		}
 		add("attributes", "JSON", false, false)
 	}

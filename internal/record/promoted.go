@@ -13,15 +13,23 @@ import (
 const NestedPrefix = "_nested."
 
 // PromotedColumns are the OTel attributes the store keeps as columns of their
-// own, named exactly as the attribute.
-var PromotedColumns = []string{
-	"service.name", "service.namespace", "service.instance.id",
-	"deployment.environment.name", "process.pid", "otel.scope.name", "span.kind",
-	AttrRepo, AttrBranch,
-}
+// own, named exactly as the attribute: those of Promoted, then
+// StandardColumns.
+var PromotedColumns = func() []string {
+	names := []string{
+		"service.name", "service.namespace", "service.instance.id",
+		"deployment.environment.name", "process.pid", "otel.scope.name", "span.kind",
+		AttrRepo, AttrBranch,
+	}
+	for _, c := range StandardColumns {
+		names = append(names, c.Name)
+	}
+	return names
+}()
 
-// Promoted holds a record's values for PromotedColumns. A string is empty when
-// the record has none; ProcessPID is nil.
+// Promoted holds a record's values for the PromotedColumns that aren't
+// StandardColumns. A string is empty when the record has none; ProcessPID is
+// nil.
 type Promoted struct {
 	ServiceName               string
 	ServiceNamespace          string
@@ -41,10 +49,9 @@ type Promoted struct {
 // SpanKind is the lower-cased kind of an otel-source record only: a log's own
 // "kind" field is not a span kind. ProcessPID is set only from an integer
 // json.Number. The vcs.repository.url.full and vcs.ref.head.name columns hold
-// Identity's value (resource first, strings only). Only these are columns of
-// records: host.name, the other vcs.* and loghorn.run.id live in the
-// attributes JSON alone, so SQL that needs them reads JSON (resource first),
-// as the index rebuild does.
+// Identity's value (resource first, strings only). The standard columns, with
+// host.name and vcs.ref.head.revision, are filled apart, from StandardColumns.
+// loghorn.run.id and the other vcs.* live in the attributes JSON alone.
 func PromotedOf(r Record) Promoted {
 	str := func(k string) string {
 		for _, p := range []string{"otel.resource." + k, k} {
