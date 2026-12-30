@@ -1561,7 +1561,7 @@ or has not yet answered.
 - **Why:** a filter or a group on an attribute parsed `attributes` in every row in
   range: 13 to 14 s over 10.8 million spans, past the 10 s limit of a query. The columns
   answer the same queries in under half a second.
-- **Cost:** archives grow 9.1%, and writing a span takes about 38% longer. A semconv
+- **Cost:** archives grow 9.1%, and writing a span takes about 35% longer. A semconv
   rename of a development name needs a new schema version.
 - **Rejected:** every attribute in per-file columns (each file has its own columns, so
   readers need two forms, and writing cost 15 times more); DuckDB `VARIANT` (fast only

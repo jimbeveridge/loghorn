@@ -1,6 +1,6 @@
 # RFC: standard OTel attributes as typed columns
 
-Status: Accepted for implementation (its measurement gate passed).
+Status: Implemented on branch `promoted-attrs`; not landed yet (see "The existing store").
 Date: 2026-12-16, revised 2026-12-30 against `df4c3a9`. Issue: #32.
 
 Decisions marked **User** were settled with the user. Those marked
@@ -21,8 +21,9 @@ stays in `attributes`. Two small changes go with it: DuckDB's Parquet
 metadata cache is turned on, and a span's `name` is read from the column
 that already holds it.
 
-A prototype of all three answers the same queries in 230–460 ms, with
-the same results. The archives grow by 9.1%.
+The final build answers the same queries in 240–450 ms, with the same
+results. The archives grow by 9.1%. Two that read only columns miss the target:
+logs by `event.name` (564 ms) and the page's p95 by span name (514 ms).
 
 ## What changed since the first draft
 
@@ -71,7 +72,10 @@ Taken on 2026-12-30 on a clone of the author's store: 12 archives, 1.36 GB,
 11,985,678 records (10,799,665 spans, 1,186,013 logs), with an empty hot
 table. DuckDB 2.0.1, 18 cores, 48 GB. "Columns" is a prototype build of
 loghorn with the 54 columns, over the same archives rewritten by
-`exportParquet`. "All" adds the metadata cache and the `name` change.
+`exportParquet`. "All" is the final build, which adds the metadata cache and
+the `name` change, over the archives that the one-time conversion wrote.
+"Before" is main's build. The other numbers in this section are the
+prototype's unless the text says otherwise.
 
 ### Queries
 
@@ -80,39 +84,42 @@ wall time, CLI start included (5 runs before, 7 after).
 
 | query | before | columns | all |
 |---|---|---|---|
-| `SELECT 1` | 100 ms | 174 ms | 82 ms |
-| app and environment counts (stored columns) | 343 ms | 485 ms | 303 ms |
+| `SELECT 1` | 100 ms | 174 ms | 83 ms |
+| app and environment counts (stored columns) | 343 ms | 485 ms | 302 ms |
 | failing spans by test name | 417 ms | 478 ms | 303 ms |
-| group by `db.operation.name` | 13,520 ms | 497 ms | 300 ms |
-| same, with the average duration | 13,350 ms | 498 ms | 308 ms |
-| group by `http.response.status_code` | 13,132 ms | 477 ms | 302 ms |
-| `http.route` = value, count and average | 13,302 ms | 430 ms | 266 ms |
-| routes with a status >= 500 | 13,572 ms | 457 ms | 293 ms |
-| `db.query.text` ILIKE | 13,773 ms | 445 ms | 282 ms |
-| same, through `loghorn.attr` | 1,799 ms | 1,670 ms | 1,349 ms |
-| distinct traces by `server.address` | 13,384 ms | 493 ms | 302 ms |
-| latest 10 rows of a route | 13,442 ms | 731 ms | 454 ms |
-| group by `http.route`, one day | 1,376 ms | 462 ms | 301 ms |
-| failing tests, `loghorn.test_cases` | 3,119 ms | 1,105 ms | 230 ms |
-| span `name`: count, average, p95 | 13,378 ms | 10,643 ms | 331 ms |
-| logs by `event.name` | 3,787 ms | 749 ms | **567 ms** |
-| an attribute that is not promoted | 13,206 ms | 10,946 ms | not kept |
+| group by `db.operation.name` | 13,520 ms | 497 ms | 298 ms |
+| same, with the average duration | 13,350 ms | 498 ms | 303 ms |
+| group by `http.response.status_code` | 13,132 ms | 477 ms | 296 ms |
+| `http.route` = value, count and average | 13,302 ms | 430 ms | 262 ms |
+| routes with a status >= 500 | 13,572 ms | 457 ms | 289 ms |
+| `db.query.text` ILIKE | 13,773 ms | 445 ms | 281 ms |
+| same, through `loghorn.attr` | 1,799 ms | 1,670 ms | 1,329 ms |
+| distinct traces by `server.address` | 13,384 ms | 493 ms | 313 ms |
+| latest 10 rows of a route | 13,442 ms | 731 ms | 451 ms |
+| group by `http.route`, one day | 1,376 ms | 462 ms | 298 ms |
+| failing tests, `loghorn.test_cases` | 3,119 ms | 1,105 ms | 238 ms |
+| span `name`: count, average, p95 | 13,378 ms | 10,643 ms | 321 ms |
+| logs by `event.name` | 3,787 ms | 749 ms | **564 ms** |
+| an attribute that is not promoted | 13,206 ms | 10,946 ms | 9,520 ms |
 
-Every query returned the same rows before and after.
+Every query returned the same rows from main's build and from the final one.
 
 The page's requests (`POST /api/query`, all time, test spans):
 
 | request | before | columns | all |
 |---|---|---|---|
-| Samples, latest 100 | 417 ms | **783 ms** | 432 ms |
+| Samples, latest 100 | 417 ms | **783 ms** | 426 ms |
 | Samples, `db.operation.name` = value | 3,921 ms | 881 ms | 435 ms |
-| Samples, `http.route` = value | 3,608 ms | 860 ms | 399 ms |
-| Table by `db.operation.name`, average and p95 | 1,607 ms | 632 ms | 486 ms |
-| Table by route, status >= 500, p95 | 2,383 ms | 303 ms | 162 ms |
-| Table by `name`, p95 | 1,694 ms | 1,714 ms | 521 ms |
+| Samples, `http.route` = value | 3,608 ms | 860 ms | 400 ms |
+| Table by `db.operation.name`, average and p95 | 1,607 ms | 632 ms | 475 ms |
+| Table by route, status >= 500, p95 | 2,383 ms | 303 ms | 157 ms |
+| Table by `name`, p95 | 1,694 ms | 1,714 ms | **514 ms** |
 
-The answers were equal but for the request's own end time and the last
-digit of one average (float addition order).
+The final build's answers equal main's but for the request's own end time.
+
+The table by `name` misses 500 ms because of its p95. The page's percentile
+is exact, so it sorts every duration: in the final build the same request
+takes 166 ms without the p95 and 172 ms with an average instead.
 
 ### Where the remaining time goes
 
@@ -147,6 +154,7 @@ is later work, for every query's sake.
 | 54 columns, `db.query.text` left NULL | 1,464 MB | +7.6% |
 | 54 columns, all NULL | 1,374 MB | +1.0% |
 
+The archives that the one-time conversion wrote have the same total, 1,484 MB.
 The large test archives grew by 9–10%, the app archives by 4–5%. The gate was 25%.
 
 ### Footers, and why the cache is needed
@@ -165,11 +173,12 @@ cache and 617 MB without, so it costs nothing visible.
 
 | | before | after |
 |---|---|---|
-| `BenchmarkWrite`, 100,000 spans | 1.24 s | 1.71 s |
+| `BenchmarkWrite`, 100,000 spans | 1.24 s | 1.68 s |
 | `exportParquet` over the whole store | 85 s, 3.6 GB peak | 98 s, 4.3 GB peak |
 
 The "before" export wrote the 54 columns as NULLs. Ingest falls from about
-80,000 to 58,000 spans a second.
+80,000 to 60,000 spans a second. The `BenchmarkWrite` "after" is the final
+build's; the export numbers are the prototype's.
 
 ## Design
 
@@ -468,7 +477,7 @@ Both are identity columns of the model already, read from JSON today.
   growth, and its search goes from 13.8 s to 0.3 s.
 - **RPC and unused columns.** Keep all 54 (**Proposed**). 54 empty columns
   cost 1% together, and adding a column later costs a new schema version.
-- **Costs that stay:** writing a span takes about 38% longer, and a semconv rename of
+- **Costs that stay:** writing a span takes about 35% longer, and a semconv rename of
   a development name needs a new schema version. The JSON copy means a rename
   loses nothing.
 
@@ -525,4 +534,4 @@ the user.
 4. **Help and docs.**
 5. **The one-time conversion** and its check, run on a clone of the
    store. Then the queries above are run again through the real build and
-   compared with these numbers.
+   compared with these numbers. The conversion is then deleted.
