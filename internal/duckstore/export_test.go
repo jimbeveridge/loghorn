@@ -61,6 +61,10 @@ func wideDay(t *testing.T, n, first int, start time.Time, width int) []record.Re
 // (125 MB): DuckDB has no jemalloc there, and 4 threads in 256 MB (64 MB
 // each, a quarter of what threadsFor ever gives) ran a copy of wide
 // rows out of memory on CI, where Linux and macOS fit.
+//
+// A test's own check query can run out of memory too (count(DISTINCT) over
+// wide text): hash the text, and read the error's line before taking an
+// out-of-memory error for the failure under test.
 func lowMemory(t *testing.T, limit int64) {
 	old, oldThread := memoryLimit, threadMemory
 	memoryLimit, threadMemory = limit, 1

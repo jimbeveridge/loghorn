@@ -50,6 +50,8 @@ const exportRowOverhead = 256
 // exportParquet writes the rows of src (the tables' columns), one per _id,
 // to the Parquet file path in (_time, _id) order, untimed rows first. opts
 // are extra COPY options, each starting ", " (kvMetadata). It runs on c.
+// Rows that share one _time all land in one range, so a test's wide fixture
+// must spread its times, or it runs out of memory.
 func (e *Engine) exportParquet(c *sql.Conn, src, path, opts string) error {
 	var n, bytes int64
 	// The standard text columns repeat what attributes holds, and a query

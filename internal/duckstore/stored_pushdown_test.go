@@ -16,7 +16,9 @@ import (
 
 // openStoredFixture is a file engine of spans over three days, two of them
 // archived, whose durations, service names, routes and HTTP statuses vary
-// within every part, so DuckDB's statistics decide no filter on them.
+// within every part, so DuckDB's statistics decide no filter on them. A span
+// added to a store test needs a fraction in duration_ms, or the field is
+// inferred int and is not read from its column.
 func openStoredFixture(t *testing.T) *Engine {
 	t.Helper()
 	const today = 20415
