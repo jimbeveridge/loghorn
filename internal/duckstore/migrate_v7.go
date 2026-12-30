@@ -123,8 +123,8 @@ Converted. %s is unchanged. Check the new folder:
 Then, with loghorn serve stopped, put it in place. The other files of the
 data folder stay where they are:
 
-  mkdir %s
-  mv %s/%s %s/%s* %s/
+  mkdir %s &&
+  mv %s/%s %s/%s* %s/ &&
   mv %s/%s %s/%s* %s/
 `, from, f, t, old, f, ArchiveDir, f, FileName, old, t, ArchiveDir, t, FileName, f)
 	return nil
