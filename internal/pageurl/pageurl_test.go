@@ -107,6 +107,12 @@ func pageMap(t *testing.T, p Page) map[string]any {
 	if p.Query.View == "trace" {
 		out["query"].(map[string]any)["trace"] = jsonMap(t, p.Trace)
 	}
+	if p.Query.View == "sql" {
+		out["query"].(map[string]any)["sql"] = nil
+		if p.SQL.Text != "" {
+			out["query"].(map[string]any)["sql"] = jsonMap(t, sqlJSON(p.SQL))
+		}
+	}
 	return out
 }
 

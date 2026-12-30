@@ -106,8 +106,16 @@
   scratch `serve` by hand. The tests run under an agent, so binary tests
   that start serve must append `noAgent` to the command's environment, as
   `loghornCmd` and `serveEnv.environ` do.
-- The page holds `/api/events` (an SSE stream) open while visible, so stop a
+- The page holds `/api/events` (an SSE stream) open while visible (the last
+  used tab while hidden too: `tabuse.js`), so stop a
   web `http.Server` with `Close`: `Shutdown` would wait for the streams.
+- `loghorn mcp` (`cmd_mcp.go`) prints only the protocol on stdout, and its
+  tools never return record contents (D-080): counts, names and the URL only.
+  An error a SQL view returns to it goes through `store.SafeSQLError`, since
+  DuckDB quotes values in some messages.
+  A key added to the page's `q` that a model should set needs an argument in
+  `showViewArgs`. `/api/show` (`internal/web/show.go`) is answered on the
+  socket only; the page takes an offered view with `POST /api/show/{id}`.
 - gRPC exporters retry `Unavailable` for about a minute. An e2e test child
   that may hit the wrong port (or a closed one) needs a bounded context, or
   the test waits out the retries.
@@ -221,6 +229,14 @@
   Windows installer's `packaging/windows/loghorn.ico` and `wizard-*.png`
   are drawn from the favicon too: rerun
   `python packaging/windows/make-icon.py` after a change.
+- The SQL view (`state.view` `sql`, `sqlview.js`) keeps `state.sql` out of
+  `/api/query` and in `q` only while it shows. A link must never run SQL
+  (D-081): `mayRunSQL` (`viewstate.js`) lets it run only when the history
+  entry's `ranSQL` equals the text, so call `showSQL` through `runResultsIn`
+  only, and put values into the page with `textContent`.
+- A SQL view's chart is worked out in serve (`buildChart`, `sqlchart.go`), for
+  the page and `show_sql` alike; `sqlchart.js` only draws it. Its notes and
+  errors go to the model, so they name columns and counts, never a value.
 - Before checking a page in the browser, make sure the server you start is
   the one listening: a demo left on the port makes the new one exit with
   "address already in use" while the browser keeps showing the old build.
