@@ -58,7 +58,8 @@ type sqlRequest struct {
 // answer are left out (capCells, capBytes), with a note for each.
 // The tables hold the request's mode (tests) only; a query with no rows
 // gets a note when its mode has no records and the other has (modeHint).
-// It is served on serve's unix socket only: the page never sends SQL.
+// It is served on serve's unix socket only: the page's SQL goes to
+// /api/sql/view, whose limits a request can't raise.
 func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	if !onUnixSocket(r) {
 		writeError(w, http.StatusForbidden, "SQL is answered only on serve's socket; use 'loghorn query -sql'")
@@ -115,7 +116,12 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	favs, favNote := s.sqlFavorites(req.Tests)
 	res, err := s.o.Store.SQL(ctx, req.SQL, req.Limit, favs, store.SQLOptions{Tests: req.Tests, BaseBranch: req.BaseBranch})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+		if errors.Is(err, store.ErrSQLBusy) && ctx.Err() == context.DeadlineExceeded {
+			// App and test data are two models, and a saved field setting or
+			// favorite makes another.
+			err = fmt.Errorf("the query didn't start: it waited %v for another one to end, on test data or on tables that changed since. "+
+				"Run it again, or pass -timeout (at most %v)", timeout, store.MaxSQLTimeout)
+		} else if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
 			// Both bound what is read: seq is _id itself, and time is the
 			// stored _ts column, so a scan prunes by either.
 			err = fmt.Errorf("the query ran longer than %v and was stopped. Narrow it: name only the columns you need, and bound seq "+

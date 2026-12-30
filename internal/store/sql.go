@@ -15,11 +15,12 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-// SQLResult is the answer to a SQL query: its column names and at most the
-// asked number of rows, as export values. Truncated is true when the query
-// had more rows.
+// SQLResult is the answer to a SQL query: its columns' names and DuckDB types
+// and at most the asked number of rows, as export values. Truncated is true
+// when the query had more rows.
 type SQLResult struct {
 	Columns   []string
+	Types     []string // one per column, as "BIGINT"
 	Rows      [][]any
 	Truncated bool
 }
@@ -32,6 +33,10 @@ const SQLTimeout = 10 * time.Second
 // MaxSQLTimeout is the longest a caller may let one SQL query run (the
 // deadline /api/sql sets from its request), for that same reason.
 const MaxSQLTimeout = 60 * time.Second
+
+// ErrSQLBusy is a query whose time ran out while it waited for others that
+// need another table model: the other mode's, or one of changed fields.
+var ErrSQLBusy = duckstore.ErrModelBusy
 
 // errTrailingText is the answer to a query the row cap cannot wrap: most
 // often text after it, but any statement that can't run as a subquery.
@@ -284,6 +289,13 @@ func runCapped(ctx context.Context, conn *sql.Conn, q string, max int) (SQLResul
 	var res SQLResult
 	if res.Columns, err = rows.Columns(); err != nil {
 		return SQLResult{}, err
+	}
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return SQLResult{}, err
+	}
+	for _, t := range types {
+		res.Types = append(res.Types, t.DatabaseTypeName())
 	}
 	for rows.Next() {
 		if len(res.Rows) == max {

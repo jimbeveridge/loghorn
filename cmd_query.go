@@ -194,6 +194,8 @@ func runQuery(o opts, env queryEnv) int {
 	q := pageQuery(page)
 	isAgg := q.View == "aggregate"
 	switch {
+	case q.View == "sql":
+		return usage("a SQL view's link is not run here: read its SQL in the page, then pass it to 'loghorn query -sql'")
 	case q.View == "trace":
 		o.url = raw
 		return runTraceURL(o, env, page.Trace.IDs)

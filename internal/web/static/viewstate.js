@@ -123,3 +123,24 @@ export function sectionScales(sections, mode) {
     return v > 0 ? v : 0.001;
   });
 }
+
+// sqlFromQ reads q.sql, the SQL view's query, { text, title, base }, each
+// empty part left out; null without a text.
+export function sqlFromQ(raw) {
+  if (!raw || typeof raw !== "object" || typeof raw.text !== "string" || !raw.text.trim()) return null;
+  const part = (k) => (typeof raw[k] === "string" && raw[k] ? { [k]: raw[k] } : {});
+  return { text: raw.text, ...part("title"), ...part("base") };
+}
+
+// mayRunSQL reports whether the page may run sql without the user's Apply:
+// only when this history entry ran exactly that text before (ranSQLState).
+// Anyone can write a link, but only this page writes its history's state. So
+// Back and a reload run it again, while a link, or a remembered state, waits.
+export function mayRunSQL(historyState, sql) {
+  return !!(historyState && typeof historyState === "object" && sql && sql.text) && historyState.ranSQL === sql.text;
+}
+
+// ranSQLState is historyState marked as having run sql.
+export function ranSQLState(historyState, sql) {
+  return { ...(historyState && typeof historyState === "object" ? historyState : {}), ranSQL: sql.text };
+}

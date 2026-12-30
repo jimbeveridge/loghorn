@@ -11,12 +11,12 @@
 // A page is {last, tests, app, query, env, branch, fav, span, focus, bare}:
 // last: "/", the last app, mode and query (nothing else is set then); app: ""
 // for none, "*" for All apps; query: app.js's state without its app, trace
-// only in the Trace view; env and fav: undefined when left out (the default
+// only in the Trace view and sql in the SQL view; env and fav: undefined when left out (the default
 // built-in is open; "" is none); branch: undefined, null or a name, as in
 // branches.js; span and focus: the Trace view's; bare: no parameters at all.
 
 import { DEFAULT_FAV, canonOp, fillOn, nameRow, stable } from "./columns.js";
-import { normTrace } from "./viewstate.js";
+import { normTrace, sqlFromQ } from "./viewstate.js";
 
 const COLUMNS = { otel: ["timestamp", "name", "duration_ms", "service.name"], log: ["timestamp", "severity_text", "message"] };
 export const BUCKETS = ["auto", "1s", "5s", "10s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"];
@@ -206,7 +206,7 @@ function readTo(v) {
 // spans.
 function viewOf(v, source) {
   if (v === "heatmap" || v === "aggregate") return source !== "log";
-  return ["samples", "table", "graph", "trace", "live"].includes(v);
+  return ["samples", "table", "graph", "trace", "live", "sql"].includes(v);
 }
 
 // The readers below give a value in the normal form, and throw what is wrong
@@ -285,6 +285,11 @@ function trace(v) {
   return normTrace({ ids: listOf(text)(o.ids), op: text(o.op) });
 }
 
+function sql(v) {
+  const o = object(v);
+  return sqlFromQ({ text: text(o.text), title: text(o.title), base: text(o.base) });
+}
+
 // SETTINGS reads each key of q.
 const SETTINGS = {
   filters: listOf(filter),
@@ -302,13 +307,15 @@ const SETTINGS = {
   chart: oneOf(CHARTS),
   top: count(DEFAULT_TOP),
   trace,
+  sql,
 };
 
 // ---- the normal form ----
 
 // normal is a query in the one form both languages compare and write, a fresh
 // copy: every key present, a value the page wouldn't take at its empty value,
-// and fill as fillOn has it. trace is there in the Trace view alone.
+// and fill as fillOn has it. trace is there in the Trace view alone, and sql in
+// the SQL view, null for none.
 function normal(query) {
   const source = query.source === "log" ? "log" : "otel";
   const range = query.range || {};
@@ -326,6 +333,7 @@ function normal(query) {
   }
   out.fill = fillOn(query);
   if (out.view !== "trace") delete out.trace;
+  if (out.view !== "sql") delete out.sql;
   return out;
 }
 
@@ -360,7 +368,7 @@ export function formatPageURL(page) {
   const defaults = defaultQuery(source);
   for (const k of Object.keys(SETTINGS)) {
     if (!has(query, k)) continue;
-    if (stable(query[k]) !== stable(k === "trace" ? trace(null) : defaults[k])) q[k] = query[k];
+    if (stable(query[k]) !== stable(k === "trace" ? trace(null) : k === "sql" ? null : defaults[k])) q[k] = query[k];
   }
 
   const params = [];
