@@ -95,6 +95,9 @@ type server struct {
 	// page offers a reload when it changes (serve restarted, say by air
 	// after a rebuild).
 	instance string
+	// pages are the pages holding /api/events, which POST /api/show shows a
+	// view on.
+	pages pageHub
 }
 
 // instanceHeader names the response header that carries server.instance.
@@ -133,6 +136,8 @@ func New(o Options) http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("POST /api/show", s.show)
+	mux.HandleFunc("POST /api/show/{id}", s.takeShow)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/apps", s.apps)
 	mux.HandleFunc("GET /api/schema", s.getSchema)
@@ -315,16 +320,28 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 }
 
 // events answers GET /api/events with a Server-Sent Events stream: an
-// "instance" event at once, then nothing until the client leaves or serve
-// closes. With ?live=1 a "data" event, what the writer has stored, follows at
-// once and again whenever that changes, checked every liveTick. The page holds it while visible; when serve restarts the stream
-// drops, EventSource reconnects after retry, and the new instance arrives.
+// "instance" event at once, then a "show" event for each view offered to this
+// page (see show), until the client leaves or serve closes. With ?live=1 a
+// "data" event, what the writer has stored, follows at once and again whenever
+// that changes, checked every liveTick. The page holds the stream while
+// visible, and the last used page while hidden too; when serve restarts the
+// stream drops, EventSource reconnects after retry, and the new instance
+// arrives.
 // Callers stop the HTTP server with Close, which ends open streams;
-// Shutdown would wait for them.
+// Shutdown would wait for them. used is when the page was last used, in ms.
+// Another site's page gets no stream: it can't read one, but would be offered
+// the views meant for loghorn's page.
 func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		writeError(w, http.StatusForbidden, "forbidden origin")
+		return
+	}
+	used, _ := strconv.ParseInt(r.URL.Query().Get("used"), 10, 64) // none: never used
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+	offers := s.pages.join(used) // before the first event: a page that has it can be offered a view
+	defer s.pages.leave(offers)
 	if _, err := fmt.Fprintf(w, "retry: 1000\nevent: instance\ndata: %s\n\n", s.instance); err != nil {
 		return
 	}
@@ -332,32 +349,40 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	if err := rc.Flush(); err != nil {
 		return
 	}
-	if r.URL.Query().Get("live") != "1" {
-		<-r.Context().Done()
-		return
-	}
-	tick := time.NewTicker(liveTick)
-	defer tick.Stop()
-	var last liveData
-	for first := true; ; first = false {
-		st := s.o.Store.LiveState()
-		if d := (liveData{st.Written, st.Skipped}); first || d != last {
-			last = d
-			b, err := json.Marshal(d)
-			if err != nil {
-				return
-			}
-			if _, err := fmt.Fprintf(w, "event: data\ndata: %s\n\n", b); err != nil {
-				return
-			}
-			if err := rc.Flush(); err != nil {
-				return
-			}
+	send := func(event string, data any) bool {
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
+			return false
 		}
+		return rc.Flush() == nil
+	}
+	var last liveData
+	stored := func(first bool) bool {
+		st := s.o.Store.LiveState()
+		d := liveData{st.Written, st.Skipped}
+		if !first && d == last {
+			return true
+		}
+		last = d
+		b, err := json.Marshal(d)
+		return err == nil && send("data", b)
+	}
+	var ticks <-chan time.Time // none without live
+	if r.URL.Query().Get("live") == "1" {
+		tick := time.NewTicker(liveTick)
+		defer tick.Stop()
+		ticks = tick.C
+		if !stored(true) {
+			return
+		}
+	}
+	for ok := true; ok; {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-tick.C:
+		case id := <-offers:
+			ok = send("show", id)
+		case <-ticks:
+			ok = stored(false)
 		}
 	}
 }

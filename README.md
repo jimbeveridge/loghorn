@@ -158,7 +158,7 @@ reputation comes from somewhere else:
 ## Works with your AI coding agent
 
 Claude Code, Codex and other terminal agents already run shell commands, so they
-can use loghorn the same way you do. No plugin or MCP server is needed. You and the
+can use loghorn the same way you do. Reading records needs no plugin or MCP server. You and the
 agent see the same records: what you spot in the browser, the agent can query, and the
 other way round.
 
@@ -177,6 +177,11 @@ other way round.
   tree, with each span's self time, wait and critical path; `-view aggregate` merges up
   to 1,000 traces, named by ID or picked by `-sql`, into one breakdown of where the time
   goes. A Trace or Aggregate page URL works as it is (`loghorn help query views`).
+- **Let it drive the page.** Ask in plain words ("show me the failed checkouts of the last
+  hour") and the open web page shows them, with filters you can edit; Back returns to the
+  view before. Add loghorn's MCP server once: `claude mcp add --scope user loghorn -- loghorn mcp`, or
+  `codex mcp add loghorn -- loghorn mcp`. The agent gets the number of matches, not the
+  records ([details](docs/guide/web-view.md#views-from-an-ai-client)).
 - **It sees its own branch.** Inside a git checkout, `loghorn query` on a URL with no
   `env` or `branch` reads only that worktree's records in its environment, so an agent working on
   `fix-checkout` isn't misled by what `main` logged an hour ago. `loghorn here` shows that focus, and
@@ -258,6 +263,7 @@ Capture
 
 Read
   ui               open the web explorer in your browser
+  mcp              let an AI client (Claude Code, Codex) show views in it
   here             show the focus ui and query use in this directory
   query <url>      print a web view's data as TSV, CSV, Markdown, JSON, ...
   status           show serve's state, its data folder and the OTEL env
