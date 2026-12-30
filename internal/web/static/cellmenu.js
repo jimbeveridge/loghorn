@@ -18,7 +18,10 @@ function cut(s) {
 
 // The JSON text of a cell writes these characters as escapes; the stored value,
 // which a filter searches, holds the characters.
-const ESCAPED = /\\u(003[ce]|0026|202[89])/i;
+const ESCAPED = /\\u(003[ce]|0026|202[89])/gi;
+
+// stored is the text a filter searches, from a cell's shown text.
+const stored = (type, text) => (type === "json" ? text.replace(ESCAPED, (_, hex) => String.fromCharCode(parseInt(hex, 16))) : text);
 
 // Go's duration units (time.ParseDuration), in nanoseconds.
 const UNITS = { ns: 1, us: 1e3, "µs": 1e3, "μs": 1e3, ms: 1e6, s: 1e9, m: 6e10, h: 36e11 };
@@ -97,8 +100,8 @@ function filterItems({ path, type, cell, row, selection }, v) {
   if (type === "bool" || NUMBERS.has(type)) return valueItems(path, type, String(v));
   const out = [];
   const sel = (selection || "").trim();
-  const escaped = type === "json" && ESCAPED.test(sel);
-  if (sel && !escaped && (type === "string" || type === "json") && asText(v).toLowerCase().includes(sel.toLowerCase())) {
+  // A selection that takes in any part of a JSON escape isn't in the stored text.
+  if (sel && (type === "string" || type === "json") && stored(type, asText(v)).toLowerCase().includes(sel.toLowerCase())) {
     const q = '"' + cut(sel) + '"';
     out.push(filterItem("Contains " + q, path, type, "contains", sel, ""), filterItem("Doesn't contain " + q, path, type, "not-contains", sel, ""));
   }

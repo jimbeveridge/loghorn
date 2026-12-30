@@ -122,7 +122,7 @@ test("numbers can be bounded", () => {
   }
 });
 
-test("an integer past 2^53 offers no filter and no copy", () => {
+test("an integer past 2^53 offers no filter", () => {
   // The server sends it as text (exact digits, so Copy stays).
   const text = "9007199254740993";
   assert.deepEqual(brief({ type: "int", cell: { v: text } }).map((i) => i[0]), ["Group by method", "Around this time", "Copy value"]);
@@ -217,7 +217,9 @@ test("selected text", () => {
   assert.equal(items({ cell: { v: long }, selection: long })[0].act.value, long);
   assert.equal(labels({ type: "json", cell: { v: '{"a":"xyz"}' }, selection: "xy" })[0], 'Contains "xy"');
   // A selection over an escape of the shown JSON isn't in the stored value.
-  assert.ok(!labels({ type: "json", cell: { v: '["a\\u003cb"]' }, selection: "a\\u003cb" }).some((l) => /contain/i.test(l)));
+  for (const selection of ["a\\u003cb", "u003c", "003cb", "a\\"]) {
+    assert.ok(!labels({ type: "json", cell: { v: '["a\\u003cb"]' }, selection }).some((l) => /contain/i.test(l)), selection);
+  }
   for (const over of [{ cell: { v: "Timed out" }, selection: "out…" }, { cell: { v: "Timed out" }, selection: "  " }, { type: "int", cell: { v: 500 }, selection: "50" }]) {
     assert.ok(!labels(over).some((l) => /contain/i.test(l)), JSON.stringify(over));
   }
