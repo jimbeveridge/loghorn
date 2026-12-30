@@ -31,7 +31,7 @@ var storedValues = []string{
 // storedFields are the fields storedRead may read from a column.
 var storedFields = append([]string{
 	"severity_text", "severity_number", "status", "message", "trace_id", "span_id", "parent_span_id", "duration_ms",
-	"service.name", "service.namespace", "process.pid", "otel.scope.name", "span.kind",
+	"service.name", "service.namespace", "process.pid", "otel.scope.name", "span.kind", "name",
 	"deployment.environment.name",
 }, standardNames()...)
 
@@ -63,7 +63,11 @@ func TestStoredReadParity(t *testing.T) {
 		if strings.HasPrefix(v, `"`) && v != `""` {
 			sid = v
 		}
-		line.WriteString(sid + `,"start":"2026-11-23T10:00:00Z","name":"n","kind":"Client"`)
+		name := v
+		if name == "" {
+			name = `"n"`
+		}
+		line.WriteString(sid + `,"start":"2026-11-23T10:00:00Z","name":` + name + `,"kind":"Client"`)
 		if v != "" {
 			var x any
 			dec := json.NewDecoder(strings.NewReader(v))
@@ -74,7 +78,7 @@ func TestStoredReadParity(t *testing.T) {
 			for _, f := range storedFields {
 				// The fields share x; nothing changes it.
 				fields[f] = x
-				if f != "span_id" && f != "span.kind" {
+				if f != "span_id" && f != "span.kind" && f != "name" {
 					line.WriteString(`,"` + f + `":` + v)
 				}
 			}
@@ -242,6 +246,10 @@ func TestStoredReadForms(t *testing.T) {
 		{record.SourceLog, "severity_number", schema.TString, readJSON},
 		{record.SourceLog, "severity_number", schema.TFloat, readJSON},
 		{record.SourceLog, "severity", schema.TString, readJSON},
+		{record.SourceOtel, "name", schema.TString, readColumn},
+		{record.SourceOtel, "name", schema.TJSON, readColumn},
+		{record.SourceOtel, "name", schema.TInt, readJSON},
+		{record.SourceLog, "name", schema.TString, readJSON},
 		{record.SourceLog, "status", schema.TString, readJSON},
 		{record.SourceLog, "status", schema.TInt, readJSON},
 		{record.SourceOtel, "status", schema.TString, readColumn},

@@ -191,11 +191,14 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 //   - a log's message holds the field when it is a string, and is read
 //     column first (readColumnElseJSON): a JSON log may carry a number or a
 //     bool as its message, and the Logs table must show it.
+//   - a span's name is held by the message column, and is read bare from it:
+//     the span line writes a string. A value of another kind would be NULL. A
+//     log's name is a field of its own: read from JSON.
 //
 // A log's trace and span IDs are normalized from other fields (trace,
-// spanId), a span's message column holds its name, and a log's duration_ms
-// column is empty: those are read from JSON. (The SQL table model reads a
-// log's IDs from their columns all the same: isLogID.)
+// spanId) and a log's duration_ms column is empty: those are read from JSON.
+// (The SQL table model reads a log's IDs from their columns all the same:
+// isLogID.)
 func storedRead(source string, f schema.Field) (string, int) {
 	t := norm(f.Type)
 	text := t == schema.TString || t == schema.TJSON
@@ -231,6 +234,10 @@ func storedRead(source string, f schema.Field) (string, int) {
 	case "message":
 		if text && !spans {
 			return f.Path, readColumnElseJSON
+		}
+	case "name":
+		if text && spans {
+			return "message", readColumn
 		}
 	case "trace_id", "span_id", "parent_span_id":
 		if text && spans {

@@ -511,8 +511,8 @@ The built-ins Test failures and Slowest tests are listed in test mode only.
 Three views answer questions across runs. loghorn.test_cases has a row per
 test result: a span with test.case.result.status, a log with it and
 test.case.name, or a span named after its own test.case.name (a span that
-only carries the name is not one). Report each result once, on the span
-or as a log. Its test is test.case.name, else the span's name; its status
+only carries the name is not one). An empty result is no result. Report
+each result once, on the span or as a log. Its test is test.case.name, else the span's name; its status
 is test.case.result.status lowercased (pass, fail, skip…), else fail for a
 span with status error or a log with severity_number 17 or higher, else
 pass; its error is status_message, else

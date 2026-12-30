@@ -158,6 +158,9 @@ FROM ` + sessionSchema + `all_instances WHERE test = ` + boolLit(tests)
 // only as a log would also show that pass (rows aren't matched across sources:
 // that needs a join the caller's range can't bound).
 //
+// An attribute that is empty ("") is a missing one, as its stored column has
+// it: a log with an empty result is no test case.
+//
 // test_cases reads the records view itself (testCaseSelect), once per
 // source, with no self-join or shared CTE, so a "time" filter on it reaches
 // every records scan: a check across a trace (does any span of it name a
@@ -171,7 +174,7 @@ func testViews(tests bool, base string) []string {
 	parts := []string{testCaseSelect(record.SourceOtel, tests), testCaseSelect(record.SourceLog, tests)}
 	cases := `CREATE VIEW memory.loghorn.test_cases AS
 SELECT "time", trace_id, span_id, coalesce(case_name, name) AS test, suite,
-  CASE WHEN coalesce(result, '') <> '' THEN lower(result)
+  CASE WHEN result IS NOT NULL THEN lower(result)
     WHEN failed THEN 'fail' ELSE 'pass' END AS status,
   coalesce(nullif(status_message, ''), nullif(exception_message, ''), nullif(exception_type, '')) AS error,
   duration_ms, "commit", branch, env_key, app_key, repo
@@ -204,26 +207,26 @@ WHERE h.branch <> ` + b + ` AND h.status = 'fail' AND o.branch = ` + b + ` AND o
 // testCaseSelect is one source's part of loghorn.test_cases: the test
 // records of source in the mode's records view with
 // test.case.result.status, and for spans also those named after their own
-// test.case.name. It reads the stored columns and single attributes, never
-// the logs and spans model views: a model column there comes from one
-// extraction of every field the model has (relation), and over every test
-// span of a large store that ran out of memory. The condition is in the
-// same SELECT as the extracted columns, on the raw expressions, so only the
-// records it keeps pay for the other extractions.
+// test.case.name. It reads stored columns (the standard ones, and message
+// for a span's name) and one attribute, status_message, never the logs and
+// spans model views: a model column there may come from one extraction of
+// every JSON field the model has (relation), and over every test span of a
+// large store that ran out of memory. The condition is in the same SELECT as
+// the columns, on the stored ones, so only the records it keeps pay for the
+// extraction.
 func testCaseSelect(source string, tests bool) string {
-	attr := func(key string) string { return "memory.loghorn.attr(attributes, " + lit(key) + ")" }
-	result, caseName := attr("test.case.result.status"), attr("test.case.name")
+	result, caseName := ident("test.case.result.status"), ident("test.case.name")
 	// A log has no name of its own: it is a result only with the test's.
 	name, failed := "NULL", "severity_number >= "+itoa(severity.Error)
 	cond := "(" + result + " IS NOT NULL AND " + caseName + " IS NOT NULL)"
 	if source == record.SourceOtel {
-		name, failed = attr("name"), "status = 'error'"
+		name, failed = "message", "status = 'error'"
 		cond = "(" + result + " IS NOT NULL OR " + name + " = " + caseName + ")"
 	}
-	return `  SELECT _ts AS "time", trace_id, span_id, ` + failed + ` AS failed, ` + attr("status_message") + ` AS status_message,
+	return `  SELECT _ts AS "time", trace_id, span_id, ` + failed + ` AS failed, memory.loghorn.attr(attributes, 'status_message') AS status_message,
     duration_ms, ` + caseName + ` AS case_name, ` + name + ` AS name,
-    ` + result + ` AS result, ` + attr("test.suite.name") + ` AS suite,
-    ` + attr("exception.message") + ` AS exception_message, ` + attr("exception.type") + ` AS exception_type,
+    ` + result + ` AS result, ` + ident("test.suite.name") + ` AS suite,
+    ` + ident("exception.message") + ` AS exception_message, ` + ident("exception.type") + ` AS exception_type,
     ` + identityColumn(record.AttrCommit) + ` AS "commit", ` + ident(record.AttrBranch) + ` AS branch,
     _env AS env_key, _app_key AS app_key, ` + ident(record.AttrRepo) + ` AS repo
   FROM ` + recordsView(tests) + ` WHERE _source = ` + lit(source) + ` AND _test AND ` + cond

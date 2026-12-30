@@ -27,8 +27,8 @@ func openStoredFixture(t *testing.T) *Engine {
 	t.Cleanup(func() { e.Close() })
 	for day := today - 2; day <= today; day++ {
 		for n := 1; n <= 8; n++ {
-			line := fmt.Sprintf(`{"trace_id":"%032x","span_id":"%016x","name":"GET /x","start":"2025-11-2%dT12:00:00Z","duration_ms":%d,"service.name":"svc-%d","attributes":{"http.route":"/r%d","http.response.status_code":%d,"other":"o%d"}}`,
-				day*100+n, n, day-today+3, n, n%3, n%3, n*100, n%3)
+			line := fmt.Sprintf(`{"trace_id":"%032x","span_id":"%016x","name":"GET /%d","start":"2025-11-2%dT12:00:00Z","duration_ms":%d,"service.name":"svc-%d","attributes":{"http.route":"/r%d","http.response.status_code":%d,"other":"o%d"}}`,
+				day*100+n, n, n%3, day-today+3, n, n%3, n%3, n*100, n%3)
 			r, ok := record.NormalizeSpan([]byte(line))
 			if !ok {
 				t.Fatal(line)
@@ -132,7 +132,7 @@ func TestStandardColumnPushdown(t *testing.T) {
 			t.Errorf("%s: %v", q, err)
 		}
 	}
-	fs := []schema.Field{{Path: "http.route", Type: schema.TString}, {Path: "http.response.status_code", Type: schema.TInt}, {Path: "other", Type: schema.TString}}
+	fs := []schema.Field{{Path: "http.route", Type: schema.TString}, {Path: "http.response.status_code", Type: schema.TInt}, {Path: "other", Type: schema.TString}, {Path: "name", Type: schema.TString}}
 	rel, args := e.Relation(record.SourceOtel, "*", false, fs, "", nil)
 	check("SELECT _id FROM ("+rel+") WHERE v0 = ?", "http.route", append(args[:len(args):len(args)], "/r1"), 9)
 	check("SELECT _id FROM ("+rel+") WHERE v1 >= ?", "http.response.status_code", append(args[:len(args):len(args)], 500), 12)
@@ -149,6 +149,7 @@ func TestStandardColumnPushdown(t *testing.T) {
 	core, views := ModelDDL(Model{Tables: []ModelTable{{Source: record.SourceOtel, Fields: fs}}})
 	if err := e.WithModel(context.Background(), core, views, func() error {
 		check(`SELECT seq FROM spans WHERE "http.route" = '/r1'`, "http.route", nil, 9)
+		check(`SELECT seq FROM spans WHERE name = 'GET /1'`, "message", nil, 9)
 		check(`SELECT seq FROM spans WHERE "http.response.status_code" >= 500`, "http.response.status_code", nil, 12)
 		if got := parses(`SELECT "http.route", count(*) FROM spans GROUP BY "http.route"`); got != (plantest.Scans{}) {
 			t.Errorf("a group by http.route reads the attributes in %+v", got)

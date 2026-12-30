@@ -329,6 +329,12 @@ func TestModelAttributesColumn(t *testing.T) {
 func TestColumnsView(t *testing.T) {
 	s := New(ModeLive)
 	s.Add(logRecord(t, sqlLine(1, "api", `,"http.route":"/a","end":"x","seq":7,"process.pid":5`)), time.Time{})
+	// A span, so that name is a column of spans.
+	span, ok := record.NormalizeSpan([]byte(`{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"GET /a","start":"2026-11-17T17:00:00Z","duration_ms":1.5,"service.name":"api"}`))
+	if !ok {
+		t.Fatal("bad span")
+	}
+	s.Add(span, time.Time{})
 	s.Flush()
 	for _, tbl := range []string{"logs", "spans"} {
 		got := sqlRows(t, s, `SELECT sql_name, sql_type FROM loghorn.columns WHERE source = '`+tbl+`' ORDER BY ALL`, 500).Rows
@@ -351,7 +357,7 @@ func TestColumnsView(t *testing.T) {
 	const vcs = `"vcs.ref.head.name", "vcs.ref.head.revision", "vcs.repository.url.full"`
 	for tbl, want := range map[string]string{
 		"logs":  env + `"http.route", ` + promoted + vcs + `, app_key, env_key, seq, severity_number, severity_text, span_id, test, "time", trace_id`,
-		"spans": env + promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity_number, severity_text, span_id, status, test, "time", trace_id`,
+		"spans": env + promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, name, parent_span_id, seq, severity_number, severity_text, span_id, status, test, "time", trace_id`,
 	} {
 		got := fmt.Sprint(sqlRows(t, s, `SELECT string_agg(sql_name, ', ' ORDER BY trim(sql_name, '"') <> sql_name AND sql_name LIKE '%.%' DESC, trim(sql_name, '"')) FROM loghorn.columns WHERE fast AND source = '`+tbl+`'`, 1).Rows[0][0])
 		if got != want {
