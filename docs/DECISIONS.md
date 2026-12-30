@@ -1513,3 +1513,23 @@ or has not yet answered.
   could not be kept at all); global settings with a layer per app (useful only when two
   apps use one name for different things, and each save would have to ask where it goes).
 - **Spec:** [Columns tab and global field settings](superpowers/specs/2026-12-29-columns-tab-design.md).
+
+## D-080 The cell menu edits the field's filter row
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user (the menu, and
+  updating rows with several values), Claude (the rest)
+- **Decision:**
+  - *A menu in the page.* A right-click on a Samples cell offers actions on its value. A
+    pick runs the query at once, applying unapplied filter and search edits with it, and
+    Back undoes it. Shift+right-click opens the browser's menu.
+  - *One row per field and operator.* The field never gets a second `=` row: a value is
+    added to the row it has, or the row narrows to it. Exclude adds to the `!=` row, or
+    takes the value out of the `=` row. Bounds replace the field's row of that operator.
+    Each *Contains* is a row of its own.
+  - *Favorites' "or" rows.* A row with "or" alternatives is never changed.
+- **Why:** rows are ANDed and a row's values ORed (D-076), so two `=` rows on one field
+  match nothing. The server has every operator, and the result shows in the sidebar, where
+  it can be changed. More items in the column menu would mix a column's settings with
+  actions on one value, and icons on hover clutter a dense grid.
+- **Cost:** a right-click no longer opens the browser's menu on a cell without Shift.
+- **Spec:** [A right-click menu on Samples cells](superpowers/specs/2026-12-29-cell-menu-design.md).

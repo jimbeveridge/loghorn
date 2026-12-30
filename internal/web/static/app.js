@@ -8,6 +8,7 @@ import { carryValues, filterWords, opLabel, takesMany, withPending } from "./fil
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
+import { cellItems, withCellFilter } from "./cellmenu.js";
 import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, canHide, exactRange, fieldBox, fillOn, firstChoice, headings, isModified, isOriginal, ORIGINAL, pickedPath, listMove, liveFrom, liveStart, noFormatWhy, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide, withToggles } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, rowSeverity, severityClass, severityName, toDate } from "./celltext.js";
 import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
@@ -4202,13 +4203,19 @@ async function submitQuery(e) {
     if (commitViewRow()) runQuery(); // the query's own rows wait for their views
     return;
   }
+  takePendingRows();
+  runQuery();
+}
+
+// takePendingRows takes every filter row and the search box as typed into the
+// state, without running the query.
+function takePendingRows() {
   const rows = allTriples();
   for (const t of rows) {
     if (takeTyped(t)) drawValue(t);
   }
   state.search = $("search").value;
   for (const t of rows) commitTriple(t);
-  runQuery();
 }
 
 // resetQuery is the Query pane's Reset: no filters, search or branch, From and
@@ -5049,6 +5056,156 @@ function menuButton(text, onClick, disabled) {
   return b;
 }
 
+// ---- cell menu ----
+// The right-click menu on a Samples cell. What it offers, and what a pick
+// does to the filters, is cellmenu.js's.
+
+// cellScrollArmed: a scroll event now is one that happened with the menu open
+// (setting scrollTop fires its event later, at the next frame).
+let cellScrollArmed = false;
+let cellRows = null; // closes the menu when rows are redrawn, added or replaced
+
+function closeCellMenu() {
+  const menu = $("cell-menu");
+  if (menu.hidden) return;
+  menu.hidden = true;
+  menu.replaceChildren();
+}
+
+// openCellMenu opens the menu of cell td at x, y; false when it has none.
+function openCellMenu(td, x, y) {
+  closeCellMenu();
+  closeColumnMenu(); // it may save a label being typed: before the row is read
+  const tr = td.parentElement;
+  const row = tr && lastResult && (lastResult.rows || []).find((r) => String(r.seq) === tr.dataset.seq);
+  const column = row && lastResult.columns[td.cellIndex];
+  if (!column) return false;
+  const cell = row.cells[td.cellIndex];
+  const path = column.path;
+  const sel = document.getSelection();
+  const inCell = sel && !sel.isCollapsed && td.contains(sel.anchorNode) && td.contains(sel.focusNode);
+  const items = cellItems({
+    path,
+    type: (fieldByPath(path) || column).type,
+    cell,
+    row,
+    source: state.source,
+    selection: inCell ? sel.toString() : "",
+    traceID: rowTraceID(row, lastResult.columns),
+  });
+  if (!items.length) return false;
+  const v = cell ? cell.v : undefined;
+  const value = v === null || v === undefined ? td.textContent : asText(v);
+  const title = el("div", "menu-title", path + "  " + value);
+  const out = [title];
+  let group = items[0].group;
+  for (const it of items) {
+    if (it.group !== group) out.push(el("hr"));
+    group = it.group;
+    const b = menuButton("", () => {
+      closeCellMenu();
+      runCellAction(it.act);
+    });
+    b.setAttribute("role", "menuitem");
+    b.append(el("span", "cell-label", it.label));
+    if (it.hint) b.append(el("span", "cell-hint", it.hint));
+    out.push(b);
+  }
+  const menu = $("cell-menu");
+  menu.replaceChildren(...out);
+  menu.style.left = menu.style.top = "0"; // measure it with all its width
+  placeMenu(menu, { getBoundingClientRect: () => ({ left: x, bottom: y - 4 }) });
+  cellRows.takeRecords(); // changes made before the menu opened
+  cellScrollArmed = false;
+  requestAnimationFrame(() => { cellScrollArmed = true; });
+  menu.querySelector("button").focus({ preventScroll: true });
+  return true;
+}
+
+// rowTraceID is the first trace ID among the row's columns; "" with none.
+function rowTraceID(row, columns) {
+  for (let i = 0; i < columns.length; i++) {
+    const cell = row.cells[i];
+    const v = TRACE_PATHS.has(columns[i].path) && cell && !cell.bad ? cell.v : undefined;
+    if (typeof v === "string" && v.trim()) return v;
+  }
+  return "";
+}
+
+// runCellAction does what a picked item of the menu says, and runs it at once.
+// pushEntry comes before the state changes: it may save the page left.
+function runCellAction(act) {
+  switch (act.kind) {
+    case "filter":
+      pushEntry();
+      takePendingRows();
+      state.filters = withCellFilter(state.filters, act);
+      rebuildTriples();
+      break;
+    case "range":
+      pushEntry();
+      takePendingRows();
+      if (act.from !== undefined) state.range.from = act.from;
+      if (act.to !== undefined) state.range.to = act.to;
+      syncRangeControl("from", state.range.from || DEFAULT_FROM, FROM_PRESETS);
+      syncRangeControl("to", state.range.to || "now", TO_PRESETS);
+      markPending(true); // the app and branch lists follow the range
+      break;
+    case "group":
+      pushEntry();
+      takePendingRows();
+      state.groupBy = [act.field];
+      drawGroupBy();
+      state.view = "table";
+      syncView();
+      break;
+    case "trace":
+      openView("trace", { ids: [act.id], op: "=" }); // pushes its own entry
+      return;
+    case "copy":
+      copyText(act.text).catch((err) => showError(err.message));
+      return;
+  }
+  runQuery();
+}
+
+function wireCellMenu() {
+  const menu = $("cell-menu");
+  const body = $("body");
+  // Shift leaves the browser's menu, as do other views and an opened record.
+  body.addEventListener("contextmenu", (e) => {
+    if (e.shiftKey || state.view !== "samples" || lastResultKey !== resultKey()) return;
+    const td = e.target.closest("td");
+    if (!td || !td.parentElement.matches("tr.row") || td.parentElement.parentElement !== body) return;
+    if (openCellMenu(td, e.clientX, e.clientY)) e.preventDefault();
+  });
+  cellRows = new MutationObserver(closeCellMenu);
+  cellRows.observe(body, { childList: true });
+  menu.addEventListener("contextmenu", (e) => e.preventDefault());
+  menu.addEventListener("keydown", (e) => {
+    const items = Array.from(menu.querySelectorAll("button"));
+    const at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    items[(to + items.length) % items.length].focus();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || menu.hidden) return;
+    e.preventDefault(); // the menu takes this Esc
+    e.stopPropagation();
+    closeCellMenu();
+  }, true);
+  document.addEventListener("pointerdown", (e) => {
+    if (!menu.contains(e.target)) closeCellMenu();
+  }, true);
+  document.addEventListener("scroll", (e) => {
+    if (cellScrollArmed && e.target !== menu) closeCellMenu();
+  }, true);
+  window.addEventListener("resize", closeCellMenu);
+  window.addEventListener("popstate", closeCellMenu);
+}
+
 function menuRow(label, control) {
   const l = el("label", "menu-row");
   l.append(el("span", "", label), control);
@@ -5057,6 +5214,7 @@ function menuRow(label, control) {
 
 function openColumnMenu(path, anchorEl) {
   if (lastResultKey !== resultKey()) return;
+  closeCellMenu();
   if (menuPath === path && menuAnchor === anchorEl) {
     closeColumnMenu();
     return;
@@ -6013,6 +6171,7 @@ async function init() {
   initHeatSplit();
   wireHeatList();
   wireColumns();
+  wireCellMenu();
   wireLimit();
   wireSchema();
   wireFavorites();
