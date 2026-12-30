@@ -166,12 +166,18 @@ func TestExportKeepsOneCopyWhenTimesDiffer(t *testing.T) {
 		"SELECT " + columnList() + " FROM " + ref + " UNION ALL SELECT * REPLACE (CAST(NULL AS TIMESTAMP_NS) AS _time) FROM (SELECT " + columnList() + " FROM " + ref + " WHERE _id % 2 = 0)",
 	} {
 		path := filepath.Join(dir, "x.parquet")
-		os.Remove(path)
-		e.wmu.Lock()
-		err := e.exportParquet(e.wc, src, path, "")
-		e.wmu.Unlock()
-		if err != nil {
-			t.Fatal(err)
+		// Several times: the copy kept must be the one compareRows expects.
+		for range 5 {
+			os.Remove(path)
+			e.wmu.Lock()
+			err := e.exportParquet(e.wc, src, path, "")
+			if err == nil {
+				err = e.compareRows(e.wc, src, "SELECT * FROM read_parquet("+lit(path)+")")
+			}
+			e.wmu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		var rows, ids int
 		if err := e.DB().QueryRow("SELECT count(*), count(DISTINCT _id) FROM read_parquet("+lit(path)+")").Scan(&rows, &ids); err != nil {

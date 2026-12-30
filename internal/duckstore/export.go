@@ -79,7 +79,7 @@ func (e *Engine) exportParquet(c *sql.Conn, src, path, opts string) error {
 	// 2.6x as long (1.3 s to 3.5 s for 280 MB) and scans were no slower.
 	copyOpts := " (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL " + strconv.Itoa(exportZstdLevel) + ", ROW_GROUP_SIZE " + strconv.FormatInt(groupRows, 10)
 	sorted := func(where string) string {
-		return dedup("SELECT * FROM ("+src+") WHERE "+where) + " ORDER BY _time ASC NULLS FIRST, _id"
+		return dedupBy("SELECT * FROM ("+src+") WHERE "+where, otherHash()) + " ORDER BY _time ASC NULLS FIRST, _id"
 	}
 	bounds, err := e.exportBounds(c, src, rangeRows)
 	if err != nil {

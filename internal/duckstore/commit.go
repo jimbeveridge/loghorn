@@ -192,8 +192,11 @@ func (e *Engine) nextGen() int {
 
 // dedup selects src's rows with one row per _id (rows with one _id are one
 // record, so any copy will do).
-func dedup(src string) string {
-	return "SELECT * FROM (" + src + ") QUALIFY row_number() OVER (PARTITION BY _id ORDER BY _id) = 1"
+func dedup(src string) string { return dedupBy(src, "_id") }
+
+// dedupBy is dedup keeping each _id's copy with the least key.
+func dedupBy(src, key string) string {
+	return "SELECT * FROM (" + src + ") QUALIFY row_number() OVER (PARTITION BY _id ORDER BY " + key + ") = 1"
 }
 
 // commit publishes the files out and replaces the archives replaces with

@@ -77,6 +77,13 @@ func otherColumns() []string {
 	return out
 }
 
+// otherHash is a row's hash of otherColumns. Copies of one _id can differ
+// there (their _time, say): the export keeps the one with the least, and
+// compareRows, which runs apart from it, expects that one.
+func otherHash() string {
+	return "hash(" + strings.Join(otherColumns(), ", ") + ")"
+}
+
 func tableDDL(ref string) string {
 	defs := make([]string, len(columns))
 	for i, c := range columns {
