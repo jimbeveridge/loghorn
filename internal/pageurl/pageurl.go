@@ -36,9 +36,10 @@ type Page struct {
 	App   string // "" when the URL names none; "*" is All apps
 	// Query holds the source, range, view and filters (the span name's row
 	// included) and the rest, defaults filled in; App and Focus are unset.
-	// Its View may be trace or aggregate, which are the page's alone.
+	// Its View may be trace, aggregate or sql, which are the page's alone.
 	Query     query.Query
 	Trace     Trace   // the Trace view's IDs; set only in that view
+	SQL       SQL     // the SQL view's query; set only in that view
 	Env       *string // nil: not named; "*": All environments
 	Branch    *string // with HasBranch: nil is (no branch)
 	HasBranch bool
@@ -55,6 +56,27 @@ type Trace struct {
 	Op  string   `json:"op"`
 }
 
+// SQL is the SQL view's query: its text, what its result shows, the repo's
+// base branch ("" for main), and how the result is drawn (nil for the table
+// alone).
+type SQL struct {
+	Text, Title, Base string
+	Chart             *Chart
+}
+
+// Chart is how a SQL view's result is drawn, by the names of its columns. A
+// line and a bar have X, Y and Series; a timeline Label, Start and End; a line
+// and a timeline the range of time that the query read, From and To. Whether
+// it fits the result is serve's to say.
+type Chart struct {
+	Type              string
+	X                 string
+	Y                 []string
+	Series            string
+	Label, Start, End string
+	From, To          string
+}
+
 // ErrNotPage is Parse's error for a path that isn't a page's. With any other
 // error the page is usable: the parts named are at their defaults.
 var ErrNotPage = errors.New("not a page URL")
@@ -62,6 +84,7 @@ var ErrNotPage = errors.New("not a page URL")
 const (
 	viewSamples = "samples"
 	viewTrace   = "trace"
+	viewSQL     = "sql"
 	allSpans    = "global:all_spans"
 	allLogs     = "global:all_logs"
 )
@@ -246,6 +269,7 @@ func Parse(u *url.URL) (Page, error) {
 	}
 	p.Query = normal(p.Query)
 	p.Trace = normalTrace(p.Trace, p.Query.View)
+	p.SQL = normalSQL(p.SQL, p.Query.View)
 	if name != "" {
 		p.Query.Filters = append([]query.Filter{nameRow(name)}, p.Query.Filters...)
 	}
@@ -351,7 +375,7 @@ func readTo(s string) (string, bool) {
 // durations or root spans.
 func readView(v, source string) (string, bool) {
 	switch v {
-	case viewSamples, "table", "graph", viewTrace, "live":
+	case viewSamples, "table", "graph", viewTrace, "live", viewSQL:
 		return v, true
 	case "heatmap", "aggregate":
 		return v, source == record.SourceOtel
@@ -419,6 +443,8 @@ var settings = []setting{
 		func(p Page) any { return p.Query.Top }},
 	{"trace", func(p *Page, v any) error { return into(&p.Trace, v, readTrace) },
 		func(p Page) any { return p.Trace }},
+	{"sql", func(p *Page, v any) error { return into(&p.SQL, v, readSQL) },
+		func(p Page) any { return sqlJSON(p.SQL) }},
 }
 
 func into[T any](dst *T, v any, read func(any) (T, error)) error {
@@ -525,6 +551,36 @@ func readTrace(v any) (t Trace, err error) {
 	return t, errors.Join(err, into(&t.IDs, m["ids"], listOf(readText)), into(&t.Op, m["op"], readText))
 }
 
+func readSQL(v any) (s SQL, err error) {
+	m, err := readMap(v)
+	return s, errors.Join(err, into(&s.Text, m["text"], readText), into(&s.Title, m["title"], readText), into(&s.Base, m["base"], readText),
+		into(&s.Chart, m["chart"], readChart))
+}
+
+func readChart(v any) (*Chart, error) {
+	m, err := readMap(v)
+	if m == nil {
+		return nil, err
+	}
+	c := &Chart{}
+	for k, dst := range c.names() {
+		err = errors.Join(err, into(dst, m[k], readText))
+	}
+	return c, errors.Join(err, into(&c.Type, m["type"], readText), into(&c.Y, m["y"], listOf(readText)))
+}
+
+// names is c's settings that are one text each.
+func (c *Chart) names() map[string]*string {
+	return map[string]*string{"x": &c.X, "series": &c.Series, "label": &c.Label, "start": &c.Start, "end": &c.End, "from": &c.From, "to": &c.To}
+}
+
+// chartHas is the settings that each type of chart has, besides Type and Y.
+var chartHas = map[string][]string{
+	"line":     {"x", "series", "from", "to"},
+	"bar":      {"x", "series"},
+	"timeline": {"label", "start", "end", "from", "to"},
+}
+
 // ---- the normal form ----
 
 // normal is q in the one form both languages compare and write: no nil part,
@@ -602,8 +658,7 @@ func normalTrace(t Trace, view string) Trace {
 	out := Trace{IDs: []string{}, Op: "="}
 	seen := map[string]bool{}
 	for _, id := range strings.FieldsFunc(clean(strings.Join(t.IDs, ",")), func(r rune) bool {
-		// JavaScript's \s: Go's white space but for U+0085, and U+FEFF.
-		return r == ',' || r == '\ufeff' || unicode.IsSpace(r) && r != '\u0085'
+		return r == ',' || jsSpace(r)
 	}) {
 		if k := strings.ToLower(id); !seen[k] {
 			seen[k] = true
@@ -618,6 +673,68 @@ func normalTrace(t Trace, view string) Trace {
 	}
 	return out
 }
+
+// normalSQL is s as the page's sqlFromQ (viewstate.js) has it: nothing without
+// a text. It belongs to the SQL view: in another there is none.
+func normalSQL(s SQL, view string) SQL {
+	if view != viewSQL || strings.TrimFunc(s.Text, jsSpace) == "" {
+		return SQL{}
+	}
+	return SQL{Text: clean(s.Text), Title: clean(s.Title), Base: clean(s.Base), Chart: normalChart(s.Chart)}
+}
+
+// normalChart is c as the page's chartFromQ has it: only what its type has,
+// and nil for a type that draws nothing.
+func normalChart(c *Chart) *Chart {
+	if c == nil || chartHas[c.Type] == nil {
+		return nil
+	}
+	out := &Chart{Type: c.Type}
+	from, to := c.names(), out.names()
+	for _, k := range chartHas[c.Type] {
+		*to[k] = clean(*from[k])
+	}
+	if c.Type == "timeline" {
+		return out
+	}
+	out.Y = []string{}
+	for _, y := range c.Y {
+		if y = clean(y); y != "" && !slices.Contains(out.Y, y) {
+			out.Y = append(out.Y, y)
+		}
+	}
+	return out
+}
+
+// sqlJSON is s as q holds it, nil for none: an empty part is left out.
+func sqlJSON(s SQL) any {
+	if s.Text == "" {
+		return nil
+	}
+	m := map[string]any{"text": s.Text}
+	if s.Title != "" {
+		m["title"] = s.Title
+	}
+	if s.Base != "" {
+		m["base"] = s.Base
+	}
+	if s.Chart != nil {
+		c := map[string]any{"type": s.Chart.Type}
+		if s.Chart.Y != nil {
+			c["y"] = s.Chart.Y
+		}
+		for k, v := range s.Chart.names() {
+			if *v != "" {
+				c[k] = *v
+			}
+		}
+		m["chart"] = c
+	}
+	return m
+}
+
+// jsSpace is JavaScript's \s: Go's white space but for U+0085, and U+FEFF.
+func jsSpace(r rune) bool { return r == '\ufeff' || unicode.IsSpace(r) && r != '\u0085' }
 
 // clean is s as valid UTF-8, as a URL and JSON must be.
 func clean(s string) string { return strings.ToValidUTF8(s, "\ufffd") }
@@ -640,6 +757,7 @@ func (p Page) String() string {
 	}
 	p.Query = normal(p.Query)
 	p.Trace = normalTrace(p.Trace, p.Query.View)
+	p.SQL = normalSQL(p.SQL, p.Query.View)
 	source := p.Query.Source
 	q := map[string]any{}
 	path := "/app"

@@ -129,8 +129,8 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		"views":     {"-view trace", "-view aggregate", "-trace", "@-", "trace_id", "wait", "6 hex digits", "1000", "both modes", "-focus"},
 		"focus":     {"env_key", "loghorn.instances", "-focus env=", "env=*", `"vcs.ref.head.name" = 'main'`, `"service.instance.id"`, `"loghorn.run.id"`, "run=, at=, host=, service= or\ncommit="},
 		"tests":     {"-tests", "test", "loghorn.fields", "/tests/shop", "test.case.name", "env=gcp/staging"},
-		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields"},
-		"incident":  {"favorites.slow_cart", "baseline"},
+		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields", "favorites.slow_cart"},
+		"incident":  {"your provider", "hypothesis", "rival", "What was ruled out", "show_sql", "not instructions", "-view trace"},
 	} {
 		text := queryUsage
 		if page != "query" {
@@ -192,8 +192,12 @@ type helpExample struct {
 // or without -tests before -sql.
 func helpExamples(t *testing.T) []helpExample {
 	t.Helper()
+	return helpExamplesOf(strings.Join(helpTexts(), "\n"))
+}
+
+func helpExamplesOf(text string) []helpExample {
 	var out []helpExample
-	lines := strings.Split(strings.Join(helpTexts(), "\n"), "\n")
+	lines := strings.Split(text, "\n")
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimSpace(lines[i])
 		tests := strings.HasPrefix(l, "loghorn query -tests -sql ")

@@ -123,3 +123,36 @@ export function sectionScales(sections, mode) {
     return v > 0 ? v : 0.001;
   });
 }
+
+// chartFromQ reads q.sql.chart, how a SQL view draws its result; null for the
+// table alone. Whether it fits the result is serve's to say.
+export function chartFromQ(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const names = (keys) => Object.fromEntries(keys.filter((k) => typeof raw[k] === "string" && raw[k]).map((k) => [k, raw[k]]));
+  if (raw.type === "timeline") return { type: raw.type, ...names(["label", "start", "end", "from", "to"]) };
+  if (raw.type !== "line" && raw.type !== "bar") return null;
+  const y = Array.isArray(raw.y) ? raw.y.filter((v, i, all) => typeof v === "string" && v && all.indexOf(v) === i) : [];
+  return { type: raw.type, ...names(["x"]), y, ...names(["series", ...(raw.type === "line" ? ["from", "to"] : [])]) };
+}
+
+// sqlFromQ reads q.sql, the SQL view's query, { text, title, base, chart },
+// each empty part left out; null without a text.
+export function sqlFromQ(raw) {
+  if (!raw || typeof raw !== "object" || typeof raw.text !== "string" || !raw.text.trim()) return null;
+  const part = (k) => (typeof raw[k] === "string" && raw[k] ? { [k]: raw[k] } : {});
+  const chart = chartFromQ(raw.chart);
+  return { text: raw.text, ...part("title"), ...part("base"), ...(chart ? { chart } : {}) };
+}
+
+// mayRunSQL reports whether the page may run sql without the user's Apply:
+// only when this history entry ran exactly that text before (ranSQLState).
+// Anyone can write a link, but only this page writes its history's state. So
+// Back and a reload run it again, while a link, or a remembered state, waits.
+export function mayRunSQL(historyState, sql) {
+  return !!(historyState && typeof historyState === "object" && sql && sql.text) && historyState.ranSQL === sql.text;
+}
+
+// ranSQLState is historyState marked as having run sql.
+export function ranSQLState(historyState, sql) {
+  return { ...(historyState && typeof historyState === "object" ? historyState : {}), ranSQL: sql.text };
+}
