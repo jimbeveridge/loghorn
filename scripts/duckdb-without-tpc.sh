@@ -10,7 +10,7 @@
 # links the same prebuilt archives without those two: nothing of DuckDB is
 # compiled except its short loader, which names the extensions to register.
 # OUTDIR (kept until the build is done) gets that loader. For Linux and macOS;
-# Windows links duckdb.dll.
+# Windows links duckdb.dll. On macOS, GOARCH may name the other architecture.
 #
 # The archives and flags come from the module that go.mod pins, so a DuckDB
 # upgrade needs no change here unless it changes how the module links.
@@ -52,7 +52,15 @@ if [[ $kept != *" -lduckdb_static "* ]] || grep -qi tpc "$out/loader.c" || [[ $k
 	exit 1
 fi
 
-"${CC:-cc}" -O2 -I"$dir" -c "$out/loader.c" -o "$out/loader.o"
+# The loader must be of the target's architecture, not this machine's. Go passes
+# -arch to its own C compiles.
+target=
+case $(go env GOOS)-$(go env GOARCH) in
+darwin-arm64) target="-arch arm64" ;;
+darwin-amd64) target="-arch x86_64" ;;
+esac
+# shellcheck disable=SC2086 # two words, or none
+"${CC:-cc}" $target -O2 -I"$dir" -c "$out/loader.c" -o "$out/loader.o"
 rm -f "$out/libloghorn_duckdb_loader.a"
 ar rcs "$out/libloghorn_duckdb_loader.a" "$out/loader.o"
 

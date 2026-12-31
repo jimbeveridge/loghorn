@@ -1,16 +1,16 @@
 # Releasing loghorn
 
-`.github/workflows/build.yml` tests a commit on every platform below and builds its
-files there, since loghorn needs cgo (DuckDB) and nothing cross-compiles. The release
-and nightly workflows call it, so what they publish is what was just tested. On the Intel
-Mac, which is slow, it runs only the root package's tests, which include those of the
-real binary.
+`.github/workflows/build.yml` tests a commit on the platforms below and builds its
+files there, since loghorn needs cgo (DuckDB). The release and nightly workflows call it,
+so what they publish is what was just tested, but for macOS ARM (below). On the Intel Mac,
+which is slow, it runs only the root package's tests, which include those of the real
+binary.
 
 | Files | Runner |
 |---|---|
 | `loghorn_linux_amd64.tar.gz` | `ubuntu-24.04`: needs glibc 2.39 or newer |
 | `loghorn_linux_arm64.tar.gz` | `ubuntu-24.04-arm`: the same |
-| `loghorn_darwin_arm64.tar.gz` | `macos-latest`, built for macOS 13 or newer |
+| `loghorn_darwin_arm64.tar.gz` | `macos-26-intel`, cross-built for macOS 13 or newer, not run |
 | `loghorn_darwin_amd64.tar.gz` | `macos-26-intel`, the same |
 | `loghorn_X.Y.Z_windows_amd64.zip`, `loghorn-setup-X.Y.Z.exe` | `windows-2025` |
 | `loghorn-ci_<os>_<arch>.tar.gz`, the same five platforms | `ubuntu-latest`: no cgo, so it cross-compiles |
@@ -83,6 +83,16 @@ The binary's version comes from the tag: `go build` stamps it into the build inf
 `scripts/check-version.sh` checks it. Go stamps a commit's highest tag, so a prerelease
 and then the stable release can share a commit, but not the other way round: a
 prerelease's builds fail once the stable tag is there.
+
+## macOS ARM
+
+GitHub's ARM Macs are often short, and it cancels a job that has waited 15 minutes for a
+runner, which stops the release. `build.yml` therefore cross-builds `darwin_arm64` on the
+Intel Mac, where it checks the file but can't run it. So on an ARM Mac:
+
+- run `go test ./...` before pushing to `main`;
+- after a prerelease, and before a stable tag, run the published file: `loghorn serve` and a query,
+  with a scratch `LOGHORN_DATA_DIR` and `LOGHORN_SOCKET`, and other ports than your serve's.
 
 ## The Linux runners
 

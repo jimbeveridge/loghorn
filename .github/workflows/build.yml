@@ -1,6 +1,6 @@
 name: build
 
-# Tests one commit on every platform a release has files for, and builds and
+# Tests one commit on the platforms a release has files for, and builds and
 # checks those files. release.yml and nightly.yml call it and publish what it
 # uploads, so a release is exactly what was tested here:
 #   loghorn_{linux,darwin}_{amd64,arm64}.tar.gz   loghorn, LICENSE, THIRD_PARTY_NOTICES, README.md, docs/guide/*.md
@@ -10,7 +10,8 @@ name: build
 # The README links into docs/guide/, which describes this version: ship it
 # alongside. The rest of docs/ is for working on loghorn and stays out.
 #
-# loghorn needs cgo (DuckDB), so each platform builds on its own runner.
+# loghorn needs cgo (DuckDB), so each platform builds on its own runner, but for
+# darwin_arm64, which is cross-built on the Intel Mac and not run here.
 # loghorn-ci doesn't, so one job builds it for all of them.
 
 on:
@@ -39,16 +40,23 @@ jobs:
           # that the README and install.sh (min_glibc) promise.
           - { target: linux_amd64, runner: ubuntu-24.04, tests: ./... }
           - { target: linux_arm64, runner: ubuntu-24.04-arm, tests: ./... }
-          - { target: darwin_arm64, runner: macos-latest, tests: ./... }
+          # Cross-built, and so not tested: GitHub's ARM Macs are often short,
+          # and it cancels a job that has no runner after 15 minutes, which
+          # stops the whole release. The maintainer's Mac runs these tests.
+          - { target: darwin_arm64, runner: macos-26-intel, goarch: arm64 }
           # Only the root package, which has the tests of the real binary: these
-          # machines are about ten times slower than a developer's, and the
-          # other runners cover both macOS and x86-64.
+          # machines are about ten times slower than a developer's. Linux covers
+          # x86-64, and the maintainer's Mac the other packages on macOS.
           - { target: darwin_amd64, runner: macos-26-intel, tests: . }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       # The oldest macOS the binary runs on, whatever the runner has.
       MACOSX_DEPLOYMENT_TARGET: "13.0"
+      # Set only for a cross-build; Go reads an empty one as the runner's own.
+      GOARCH: ${{ matrix.goarch }}
+      # Go turns cgo off in a cross-build unless told.
+      CGO_ENABLED: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,6 +65,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # The cache's key has the runner's architecture, not GOARCH: the
+          # cross-build would save its objects as darwin_amd64's.
+          cache: ${{ !matrix.goarch }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -64,6 +75,7 @@ jobs:
         # For the tests and the build below: test what ships (D-071).
         run: bash scripts/duckdb-without-tpc.sh "$RUNNER_TEMP/duckdb" >> "$GITHUB_ENV"
       - name: test
+        if: ${{ !matrix.goarch }}
         # A slow runner can pass go test's limit of 10 minutes for a package.
         run: go test -timeout 30m ${{ matrix.tests }}
       - name: build
@@ -74,7 +86,6 @@ jobs:
         # its C++ library on every system.
         run: |
           mkdir -p dist
-          export CGO_ENABLED=1
           if [ "$RUNNER_OS" = Linux ]; then
             mkdir -p "$RUNNER_TEMP/static"
             ln -s "$(g++ -print-file-name=libstdc++.a)" "$RUNNER_TEMP/static/libstdc++.a"
@@ -100,8 +111,22 @@ jobs:
             otool -L dist/loghorn
             if otool -L dist/loghorn | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then exit 1; fi
             xcrun vtool -show-build dist/loghorn | grep -E "minos $MACOSX_DEPLOYMENT_TARGET\$"
+            # The target's architecture.
+            arch=$(lipo -archs dist/loghorn)
+            target=${{ matrix.target }}
+            case $target:$arch in
+            darwin_arm64:arm64) codesign --verify --strict dist/loghorn ;; # macOS kills an unsigned one
+            darwin_amd64:x86_64) ;;
+            *) exit 1 ;;
+            esac
           fi
           bash scripts/check-version.sh dist/loghorn "$RELEASE"
+          # The TPC extensions must not be linked in (D-071).
+          if grep -aqE 'TpchExtension|TpcdsExtension' dist/loghorn; then exit 1; fi
+      - name: run the binary
+        if: ${{ !matrix.goarch }}
+        run: |
+          set -x
           # serve starts (DuckDB loads) and answers a query.
           tmp=$(mktemp -d /tmp/lh.XXXXXX)
           export HOME=$tmp LOGHORN_DATA_DIR=$tmp/data LOGHORN_SOCKET=$tmp/sock
@@ -110,9 +135,8 @@ jobs:
           dist/loghorn status
           dist/loghorn query -sql 'select 42 as answer' | grep -x 42
           # Of these functions only read_parquet is there: the others are the
-          # TPC extensions', which must not be linked in (D-071).
+          # TPC extensions' (D-071).
           dist/loghorn query -sql "select string_agg(distinct function_name, ' ') as f from duckdb_functions() where function_name in ('dbgen', 'dsdgen', 'read_parquet')" | grep -x read_parquet
-          if grep -aqE 'TpchExtension|TpcdsExtension' dist/loghorn; then exit 1; fi
           kill %1
           wait %1 || true
           cat "$tmp/serve.log"
